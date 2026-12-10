@@ -288,7 +288,9 @@ export function OverviewTab({
 
   const storageLabel =
     data?.storageStatus.mode === 'gcp'
-      ? 'Cloud Run · BigQuery + Firestore'
+      ? data.storageStatus.workflowBackend === 'bigquery'
+        ? 'Cloud Run · BigQuery'
+        : 'Cloud Run · BigQuery + Firestore'
       : 'Lưu cục bộ SQLite'
 
   const kpis = data?.kpis

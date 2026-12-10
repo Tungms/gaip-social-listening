@@ -18,6 +18,7 @@ import {
   DEFAULT_BQ_LOCATION,
   buildDailyPressReportFromMentions,
 } from './bigquery-repo.ts'
+import { BigQueryWorkflowStore } from './bigquery-workflow-store.ts'
 import { FirestoreWorkflowStore } from './firestore-store.ts'
 import {
   AccessTokenProvider,
@@ -231,11 +232,13 @@ function computeStats(items: readonly MentionWithOverride[]): MentionQueryStats 
 }
 
 /**
- * Creates the hybrid durable storage layer:
- * - `storageMode === 'local'` -> SQLite + LocalWorkflowStore.
- * - `storageMode === 'auto' | 'gcp'` -> probes GCP ADC + BigQuery + Firestore;
- *   on success returns `mode: 'gcp'`, on any failure falls back cleanly to `local`
- *   with a clear `fallbackReason` without crashing startup.
+ * Creates the hybrid durable storage layer with 3-tier resolution:
+ * - Tier 1 (`storageMode !== 'local'`, BigQuery OK + Firestore OK) -> `mode: 'gcp'`,
+ *   `mentionsBackend: 'bigquery'`, `workflowBackend: 'firestore'`.
+ * - Tier 2 (`storageMode !== 'local'`, BigQuery OK + Firestore failed) -> `mode: 'gcp'`,
+ *   `mentionsBackend: 'bigquery'`, `workflowBackend: 'bigquery'` using `BigQueryWorkflowStore`.
+ * - Tier 3 (`storageMode === 'local'`, no ADC token/project, or BigQuery failed) -> `mode: 'local'`,
+ *   `mentionsBackend: 'sqlite'`, `workflowBackend: 'local'` without crashing startup.
  */
 export async function createHybridStorage(
   options: CreateHybridStorageOptions,
@@ -313,9 +316,7 @@ export async function createHybridStorage(
         const [bqProbe, fsProbe] = await Promise.all([bqRepo.probe(), firestoreStore.probe()])
         if (!bqProbe.ok) {
           fallbackReason = bqProbe.error ?? 'BigQuery probe failed'
-        } else if (!fsProbe.ok) {
-          fallbackReason = fsProbe.error ?? 'Firestore probe failed'
-        } else {
+        } else if (fsProbe.ok) {
           await bqRepo.ensureTables()
           mentions = bqRepo
           workflow = firestoreStore
@@ -328,6 +329,30 @@ export async function createHybridStorage(
           }
           logger?.info?.(
             `[gaip-social-listening] Cloud storage active: BigQuery (${projectId}.${datasetId}) + Firestore`,
+          )
+        } else {
+          const bqWorkflow = new BigQueryWorkflowStore({
+            projectId,
+            datasetId,
+            location,
+            tokenProvider,
+            fetchImpl,
+          })
+          await Promise.all([bqRepo.ensureTables(), bqWorkflow.ensureTables()])
+          const fsReason = fsProbe.error ?? 'Firestore probe failed'
+          const bqFallbackReason = `Firestore unavailable (${fsReason}); using BigQuery workflow store`
+          mentions = bqRepo
+          workflow = bqWorkflow
+          status = {
+            mode: 'gcp',
+            mentionsBackend: 'bigquery',
+            workflowBackend: 'bigquery',
+            gcpProjectId: projectId,
+            bigQueryDataset: datasetId,
+            fallbackReason: bqFallbackReason,
+          }
+          logger?.warn?.(
+            `[gaip-social-listening] Cloud storage active (BigQuery-only workflow): ${bqFallbackReason}`,
           )
         }
       }

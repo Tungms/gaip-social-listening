@@ -126,7 +126,7 @@ export interface PluginConfig {
 export interface StorageBackendStatus {
   mode: 'gcp' | 'local'
   mentionsBackend: 'bigquery' | 'sqlite'
-  workflowBackend: 'firestore' | 'local'
+  workflowBackend: 'firestore' | 'bigquery' | 'local'
   gcpProjectId?: string
   bigQueryDataset?: string
   fallbackReason?: string
@@ -507,7 +507,7 @@ export const storageModeSchema = z.enum(['auto', 'gcp', 'local'])
 export const storageBackendStatusSchema: z.ZodType<StorageBackendStatus> = z.object({
   mode: z.enum(['gcp', 'local']),
   mentionsBackend: z.enum(['bigquery', 'sqlite']),
-  workflowBackend: z.enum(['firestore', 'local']),
+  workflowBackend: z.enum(['firestore', 'bigquery', 'local']),
   gcpProjectId: z.string().optional(),
   bigQueryDataset: z.string().optional(),
   fallbackReason: z.string().optional(),

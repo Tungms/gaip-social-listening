@@ -6,6 +6,10 @@ import {
   BigQueryMentionRepository,
 } from '../src/storage/bigquery-repo.ts'
 import {
+  BQ_WORKFLOW_TABLES,
+  BigQueryWorkflowStore,
+} from '../src/storage/bigquery-workflow-store.ts'
+import {
   FIRESTORE_COLLECTIONS,
   FirestoreWorkflowStore,
   decodeFirestoreFields,
@@ -31,6 +35,7 @@ import type {
   MentionRecord,
   PluginConfig,
   PressDigestRecord,
+  WatchlistRecord,
 } from '../src/types.ts'
 
 function makeBaseConfig(overrides: Partial<PluginConfig> = {}): PluginConfig {
@@ -260,10 +265,15 @@ describe('AccessTokenProvider & resolveGcpProjectId (Task 2.1)', () => {
 })
 
 describe('BigQueryMentionRepository (Task 2.2)', () => {
-  it('auto-creates gaip_sl_* tables idempotently (ignoring 409), uses NAMED params, and computes dailyPressReport', async () => {
+  it('auto-creates gaip_sl_* tables idempotently (ignoring 409), uses DML MERGE + NAMED params, and computes dailyPressReport', async () => {
     const tableInsertCalls: string[] = []
-    const queryPayloads: Array<{ query: string; parameterMode: string; queryParameters: unknown[] }> = []
-    const insertAllCalls: Array<{ table: string; rows: unknown[] }> = []
+    const queryPayloads: Array<{
+      query: string
+      parameterMode: string
+      useLegacySql: boolean
+      queryParameters: Array<{ name: string; parameterValue?: { value?: string } }>
+    }> = []
+    let insertAllCount = 0
 
     const mRelevant = makeSampleMention({
       id: 'm-rel-1',
@@ -374,11 +384,9 @@ describe('BigQueryMentionRepository (Task 2.2)', () => {
         return new Response(JSON.stringify({ id: tableId }), { status: 200 })
       }
 
-      // Streaming insertAll
+      // Streaming insertAll must NEVER be called
       if (url.includes('/insertAll') && init?.method === 'POST') {
-        const match = url.match(/\/tables\/([^/]+)\/insertAll/)
-        const table = match?.[1] ?? ''
-        insertAllCalls.push({ table, rows: body.rows })
+        insertAllCount += 1
         return new Response(JSON.stringify({}), { status: 200 })
       }
 
@@ -467,10 +475,15 @@ describe('BigQueryMentionRepository (Task 2.2)', () => {
     await Promise.all([repo.ensureTables(), repo.ensureTables()])
     expect(tableInsertCalls).toEqual([BQ_MENTIONS_TABLE, BQ_DIGESTS_TABLE])
 
-    // Upsert streams into gaip_sl_mentions
+    // Upsert uses DML MERGE into gaip_sl_mentions (never streaming insertAll)
     const upsertRes = await repo.upsertMany([mRelevant])
     expect(upsertRes.inserted).toBe(1)
-    expect(insertAllCalls[0]?.table).toBe(BQ_MENTIONS_TABLE)
+    expect(insertAllCount).toBe(0)
+    expect(
+      queryPayloads.some(
+        (p) => p.query.includes('MERGE') && p.query.includes(`.${BQ_MENTIONS_TABLE}\``),
+      ),
+    ).toBe(true)
 
     // dailyPressReport filters dateUncertain and matches Vietnamese keyword "đầu tư"
     const report = await repo.dailyPressReport({
@@ -483,10 +496,15 @@ describe('BigQueryMentionRepository (Task 2.2)', () => {
     expect(report.totals.readCountTotal).toBeNull()
     expect(report.totals.metricSources).toEqual(['social_engagement_proxy'])
 
-    // countByPublishedWindow & saveDigest / listDigests
+    // countByPublishedWindow & saveDigest / listDigests (DML MERGE on gaip_sl_digests)
     expect(await repo.countByPublishedWindow('2026-12-08T00:00:00Z', '2026-12-09T23:59:59Z')).toBe(7)
     await repo.saveDigest(makeSampleDigest())
-    expect(insertAllCalls.some((c) => c.table === BQ_DIGESTS_TABLE)).toBe(true)
+    expect(insertAllCount).toBe(0)
+    expect(
+      queryPayloads.some(
+        (p) => p.query.includes('MERGE') && p.query.includes(`.${BQ_DIGESTS_TABLE}\``),
+      ),
+    ).toBe(true)
     const digests = await repo.listDigests(10)
     expect(digests).toHaveLength(1)
     expect(digests[0]?.id).toBe('digest-2026-12-09')
@@ -495,11 +513,274 @@ describe('BigQueryMentionRepository (Task 2.2)', () => {
     expect(queryPayloads.length).toBeGreaterThan(0)
     for (const payload of queryPayloads) {
       expect(payload.parameterMode).toBe('NAMED')
+      expect(payload.useLegacySql).toBe(false)
       expect(
         payload.query.includes(`.${BQ_MENTIONS_TABLE}\``) ||
           payload.query.includes(`.${BQ_DIGESTS_TABLE}\``),
       ).toBe(true)
     }
+  })
+})
+
+describe('BigQueryWorkflowStore (V2 Cloud Run BigQuery Fallback)', () => {
+  it('creates all gaip_sl_* workflow tables idempotently via mutex and performs full CRUD with NAMED params', async () => {
+    const tableInsertCalls: string[] = []
+    const queryPayloads: Array<{
+      query: string
+      parameterMode: string
+      useLegacySql: boolean
+      location: string
+      queryParameters: Array<{
+        name: string
+        parameterValue?: { value?: string; arrayValues?: Array<{ value: string }> }
+      }>
+    }> = []
+    let insertAllCount = 0
+
+    const casesDb = new Map<string, string>()
+    const overridesDb = new Map<string, string>()
+    const watchlistsDb = new Map<string, string>()
+    const alertsDb = new Map<string, string>()
+    const digestsDb = new Map<string, Record<string, unknown>>()
+
+    const getParam = (
+      params: Array<{
+        name: string
+        parameterValue?: { value?: string; arrayValues?: Array<{ value: string }> }
+      }>,
+      name: string,
+    ): string => params.find((p) => p.name === name)?.parameterValue?.value ?? ''
+
+    const getArrayParam = (
+      params: Array<{
+        name: string
+        parameterValue?: { value?: string; arrayValues?: Array<{ value: string }> }
+      }>,
+      name: string,
+    ): string[] =>
+      (params.find((p) => p.name === name)?.parameterValue?.arrayValues ?? []).map((x) => x.value)
+
+    const payloadRows = (values: string[]) => ({
+      jobComplete: true,
+      schema: { fields: [{ name: 'payload_json', type: 'STRING' }] },
+      rows: values.map((v) => toBqRow(['payload_json'], [v])),
+    })
+
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const url = String(input)
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined
+
+      if (url.includes('/insertAll')) {
+        insertAllCount += 1
+        return new Response('{}', { status: 200 })
+      }
+
+      if (url.endsWith('/tables') && init?.method === 'POST') {
+        const tableId = body.tableReference.tableId as string
+        tableInsertCalls.push(tableId)
+        if (tableId === BQ_WORKFLOW_TABLES.digests) {
+          return new Response('Already Exists', { status: 409 })
+        }
+        return new Response(JSON.stringify({ id: tableId }), { status: 200 })
+      }
+
+      if (url.endsWith('/queries') && init?.method === 'POST') {
+        queryPayloads.push(body)
+        const sql = body.query as string
+        const params = (body.queryParameters ?? []) as Array<{
+          name: string
+          parameterValue?: { value?: string; arrayValues?: Array<{ value: string }> }
+        }>
+
+        const handleIdTable = (table: string, map: Map<string, string>) => {
+          if (sql.startsWith('MERGE') && sql.includes(`.${table}\``)) {
+            map.set(getParam(params, 'id'), getParam(params, 'payloadJson'))
+            return new Response(JSON.stringify({ jobComplete: true, rows: [] }), { status: 200 })
+          }
+          if (sql.startsWith('DELETE') && sql.includes(`.${table}\``)) {
+            map.delete(getParam(params, 'id'))
+            return new Response(JSON.stringify({ jobComplete: true, rows: [] }), { status: 200 })
+          }
+          if (sql.includes(`.${table}\``) && sql.includes('WHERE id = @id')) {
+            const val = map.get(getParam(params, 'id'))
+            return new Response(JSON.stringify(payloadRows(val ? [val] : [])), { status: 200 })
+          }
+          if (sql.includes(`.${table}\``)) {
+            return new Response(JSON.stringify(payloadRows([...map.values()])), { status: 200 })
+          }
+          return null
+        }
+
+        const caseRes = handleIdTable(BQ_WORKFLOW_TABLES.cases, casesDb)
+        if (caseRes) return caseRes
+        const wlRes = handleIdTable(BQ_WORKFLOW_TABLES.watchlists, watchlistsDb)
+        if (wlRes) return wlRes
+        const alertRes = handleIdTable(BQ_WORKFLOW_TABLES.alerts, alertsDb)
+        if (alertRes) return alertRes
+
+        // Overrides table
+        if (sql.startsWith('MERGE') && sql.includes(`.${BQ_WORKFLOW_TABLES.overrides}\``)) {
+          overridesDb.set(getParam(params, 'mentionId'), getParam(params, 'payloadJson'))
+          return new Response(JSON.stringify({ jobComplete: true, rows: [] }), { status: 200 })
+        }
+        if (sql.includes(`.${BQ_WORKFLOW_TABLES.overrides}\``) && sql.includes('WHERE mention_id = @mentionId')) {
+          const val = overridesDb.get(getParam(params, 'mentionId'))
+          return new Response(JSON.stringify(payloadRows(val ? [val] : [])), { status: 200 })
+        }
+        if (sql.includes(`.${BQ_WORKFLOW_TABLES.overrides}\``) && sql.includes('IN UNNEST(@mentionIds)')) {
+          const ids = new Set(getArrayParam(params, 'mentionIds'))
+          const vals = [...overridesDb.entries()]
+            .filter(([k]) => ids.has(k))
+            .map(([, v]) => v)
+          return new Response(JSON.stringify(payloadRows(vals)), { status: 200 })
+        }
+        if (sql.includes(`.${BQ_WORKFLOW_TABLES.overrides}\``)) {
+          return new Response(JSON.stringify(payloadRows([...overridesDb.values()])), { status: 200 })
+        }
+
+        // Digests table (shared gaip_sl_digests schema)
+        if (sql.startsWith('MERGE') && sql.includes(`.${BQ_WORKFLOW_TABLES.digests}\``)) {
+          const id = getParam(params, 'id')
+          const html = getParam(params, 'html')
+          digestsDb.set(id, {
+            id,
+            title: getParam(params, 'title'),
+            date_from: getParam(params, 'dateFrom'),
+            date_to: getParam(params, 'dateTo'),
+            generated_at: getParam(params, 'generatedAt'),
+            total_articles: Number(getParam(params, 'totalArticles')),
+            markdown: getParam(params, 'markdown'),
+            html: html.length > 0 ? html : null,
+            report_meta_json: getParam(params, 'reportMetaJson'),
+          })
+          return new Response(JSON.stringify({ jobComplete: true, rows: [] }), { status: 200 })
+        }
+        if (sql.includes(`.${BQ_WORKFLOW_TABLES.digests}\``)) {
+          const fields = [
+            'id',
+            'title',
+            'date_from',
+            'date_to',
+            'generated_at',
+            'total_articles',
+            'markdown',
+            'html',
+            'report_meta_json',
+          ]
+          const rows = [...digestsDb.values()].map((d) =>
+            toBqRow(
+              fields,
+              fields.map((f) => d[f]),
+            ),
+          )
+          return new Response(
+            JSON.stringify({
+              jobComplete: true,
+              schema: { fields: fields.map((name) => ({ name, type: 'STRING' })) },
+              rows,
+            }),
+            { status: 200 },
+          )
+        }
+      }
+
+      return new Response('Not Found', { status: 404 })
+    })
+
+    const store = new BigQueryWorkflowStore({
+      projectId: 'sgr-hack-agentcore',
+      tokenProvider: new AccessTokenProvider({ staticToken: 'test-bq-wf-token' }),
+      fetchImpl: fetchMock,
+    })
+
+    // Concurrent ensureTables mutex must create each table only once
+    await Promise.all([store.ensureTables(), store.ensureTables()])
+    expect(tableInsertCalls).toEqual([
+      BQ_WORKFLOW_TABLES.cases,
+      BQ_WORKFLOW_TABLES.overrides,
+      BQ_WORKFLOW_TABLES.watchlists,
+      BQ_WORKFLOW_TABLES.alerts,
+      BQ_WORKFLOW_TABLES.digests,
+    ])
+
+    // Cases CRUD
+    const c1 = makeSampleCase('case-bq-1')
+    await store.upsertCase(c1)
+    expect(await store.getCase('case-bq-1')).toEqual(c1)
+    expect(await store.listCases({ status: 'verifying', minSeverity: 2 })).toEqual([c1])
+    expect(await store.listCases({ status: 'resolved' })).toEqual([])
+    expect(await store.deleteCase('case-bq-1')).toBe(true)
+    expect(await store.deleteCase('case-bq-1')).toBe(false)
+    expect(await store.getCase('case-bq-1')).toBeUndefined()
+
+    // Overrides CRUD
+    const ov1: LabelOverride = {
+      mentionId: 'm-bq-1',
+      isRelevant: true,
+      sentiment: 'negative',
+      crisisLevel: 3,
+      socialCareTag: 'real_customer',
+      handledStatus: 'in_progress',
+      userOverridden: true,
+      updatedAt: '2026-12-09T06:00:00Z',
+      note: 'Xác minh khách thật tại Phú Quốc',
+    }
+    const ov2: LabelOverride = {
+      mentionId: 'm-bq-2',
+      sentiment: 'positive',
+      userOverridden: true,
+      updatedAt: '2026-12-09T05:00:00Z',
+    }
+    await store.upsertOverride(ov1)
+    await store.upsertOverride(ov2)
+    expect(await store.getOverride('m-bq-1')).toEqual(ov1)
+    expect(await store.listOverrides()).toEqual([ov1, ov2])
+    expect(await store.listOverrides(['m-bq-1'])).toEqual([ov1])
+
+    // Watchlists CRUD
+    const wl: WatchlistRecord = {
+      id: 'wl-bq-1',
+      name: 'Phú Quốc APEC 2027',
+      keywords: ['Phú Quốc', 'APEC 2027'],
+      excludeKeywords: ['bất động sản ảo'],
+      sources: ['rss_news', 'apify'],
+      enabled: true,
+      crisisNegativeRatio: 0.35,
+      crisisSpikeMultiplier: 2.5,
+    }
+    await store.upsertWatchlist(wl)
+    expect(await store.getWatchlist('wl-bq-1')).toEqual(wl)
+    expect(await store.listWatchlists()).toEqual([wl])
+    expect(await store.deleteWatchlist('wl-bq-1')).toBe(true)
+    expect(await store.getWatchlist('wl-bq-1')).toBeUndefined()
+
+    // Alerts CRUD
+    const alert = makeSampleAlert('alert-bq-1')
+    await store.recordAlert(alert)
+    expect(await store.listAlerts()).toEqual([alert])
+    expect(await store.listUnreadAlerts()).toEqual([alert])
+    expect(await store.findAlertByDedupKey(alert.dedupKey)).toEqual(alert)
+    expect(await store.markAlertRead('alert-bq-1')).toBe(true)
+    expect(await store.listUnreadAlerts()).toEqual([])
+    expect(await store.markAlertRead('alert-missing')).toBe(false)
+
+    // Digests CRUD (shared gaip_sl_digests table)
+    const digest = makeSampleDigest('digest-bq-1')
+    await store.saveDigest(digest)
+    expect(await store.listDigests(10)).toEqual([digest])
+
+    // Verify zero insertAll calls, NAMED params, Standard SQL, and strict gaip_sl_* table isolation
+    expect(insertAllCount).toBe(0)
+    expect(queryPayloads.length).toBeGreaterThan(0)
+    const allowedTables = Object.values(BQ_WORKFLOW_TABLES)
+    for (const payload of queryPayloads) {
+      expect(payload.parameterMode).toBe('NAMED')
+      expect(payload.useLegacySql).toBe(false)
+      expect(payload.location).toBe('asia-southeast1')
+      expect(allowedTables.some((t) => payload.query.includes(`.${t}\``))).toBe(true)
+    }
+
+    store.close()
   })
 })
 
@@ -704,6 +985,67 @@ describe('LocalWorkflowStore & hybrid-factory (Tasks 2.3 & 2.4)', () => {
         gcpProjectId: 'sgr-hack-agentcore',
         bigQueryDataset: 'marcom_social_listening',
       })
+    } finally {
+      await hybrid.close()
+    }
+  })
+
+  it('activates Tier 2 BigQuery-only Cloud mode when BigQuery probe succeeds (200) and Firestore API is disabled (403)', async () => {
+    const warnMock = vi.fn()
+    const createdTables = new Set<string>()
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const url = String(input)
+      if (url.includes('bigquery.googleapis.com') && init?.method === 'GET') {
+        return new Response(JSON.stringify({ id: 'sgr-hack-agentcore:marcom_social_listening' }), {
+          status: 200,
+        })
+      }
+      if (url.includes('bigquery.googleapis.com') && url.endsWith('/tables')) {
+        const body = JSON.parse(String(init?.body)) as { tableReference: { tableId: string } }
+        createdTables.add(body.tableReference.tableId)
+        return new Response('Already Exists', { status: 409 })
+      }
+      if (url.includes('firestore.googleapis.com')) {
+        return new Response(
+          JSON.stringify({
+            error: {
+              code: 403,
+              message:
+                'Cloud Firestore API has not been used in project sgr-hack-agentcore before or it is disabled.',
+            },
+          }),
+          { status: 403 },
+        )
+      }
+      return new Response('Not Found', { status: 404 })
+    })
+
+    const hybrid = await createHybridStorage({
+      config: makeBaseConfig({
+        storageMode: 'auto',
+        gcpProjectId: 'sgr-hack-agentcore',
+      }),
+      logger: { warn: warnMock },
+      fetchImpl: fetchMock,
+      env: { GCP_ACCESS_TOKEN: 'live-adc-token' },
+    })
+
+    try {
+      expect(hybrid.status.mode).toBe('gcp')
+      expect(hybrid.status.mentionsBackend).toBe('bigquery')
+      expect(hybrid.status.workflowBackend).toBe('bigquery')
+      expect(hybrid.status.gcpProjectId).toBe('sgr-hack-agentcore')
+      expect(hybrid.status.bigQueryDataset).toBe('marcom_social_listening')
+      expect(hybrid.status.fallbackReason).toContain('Firestore')
+      expect(hybrid.status.fallbackReason).toContain('BigQuery')
+      expect(hybrid.workflow).toBeInstanceOf(BigQueryWorkflowStore)
+      expect(warnMock).toHaveBeenCalled()
+      expect(createdTables.has(BQ_MENTIONS_TABLE)).toBe(true)
+      expect(createdTables.has(BQ_WORKFLOW_TABLES.cases)).toBe(true)
+      expect(createdTables.has(BQ_WORKFLOW_TABLES.overrides)).toBe(true)
+      expect(createdTables.has(BQ_WORKFLOW_TABLES.watchlists)).toBe(true)
+      expect(createdTables.has(BQ_WORKFLOW_TABLES.alerts)).toBe(true)
+      expect(createdTables.has(BQ_WORKFLOW_TABLES.digests)).toBe(true)
     } finally {
       await hybrid.close()
     }

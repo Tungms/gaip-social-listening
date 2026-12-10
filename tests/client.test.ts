@@ -649,6 +649,24 @@ describe('lib/client.js bundle & slot registration tests', () => {
     expect(ovDataHtml).toContain('Đã kiểm duyệt')
     expect(ovDataHtml).toContain('<svg')
 
+    const ovBqOnlyHtml = renderToStaticMarkup(
+      h(OverviewTab, {
+        initialData: {
+          ...SAMPLE_OVERVIEW,
+          storageStatus: {
+            mode: 'gcp',
+            mentionsBackend: 'bigquery',
+            workflowBackend: 'bigquery',
+            gcpProjectId: 'sgr-hack-agentcore',
+            bigQueryDataset: 'marcom_social_listening',
+            fallbackReason: 'Firestore disabled',
+          },
+        },
+      }),
+    )
+    expect(ovBqOnlyHtml).toContain('Cloud Run · BigQuery')
+    expect(ovBqOnlyHtml).not.toContain('Cloud Run · BigQuery + Firestore')
+
     const ovEmptyHtml = renderToStaticMarkup(
       h(OverviewTab, {
         initialData: {

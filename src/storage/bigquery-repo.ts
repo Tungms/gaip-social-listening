@@ -62,13 +62,6 @@ interface BqQueryResponse {
   errors?: Array<{ message?: string; reason?: string }>
 }
 
-interface BqInsertAllResponse {
-  insertErrors?: Array<{
-    index: number
-    errors?: Array<{ reason?: string; message?: string }>
-  }>
-}
-
 const MENTIONS_TABLE_SCHEMA = {
   fields: [
     { name: 'id', type: 'STRING', mode: 'REQUIRED' },
@@ -101,7 +94,7 @@ const MENTIONS_TABLE_SCHEMA = {
   ],
 }
 
-const DIGESTS_TABLE_SCHEMA = {
+export const DIGESTS_TABLE_SCHEMA = {
   fields: [
     { name: 'id', type: 'STRING', mode: 'REQUIRED' },
     { name: 'title', type: 'STRING', mode: 'REQUIRED' },
@@ -651,34 +644,87 @@ export class BigQueryMentionRepository implements AsyncMentionRepository {
     return parseBqRows(payload)
   }
 
-  private async streamInsert(
-    tableId: typeof BQ_MENTIONS_TABLE | typeof BQ_DIGESTS_TABLE,
-    rows: Array<{ insertId: string; json: Record<string, unknown> }>,
+  private async mergeMentions(
+    records: ReadonlyArray<{ mention: MentionRecord; updatedAt: string }>,
   ): Promise<void> {
-    if (rows.length === 0) return
-    await this.ensureTables()
-    const url = `${BQ_API_BASE}/projects/${encodeURIComponent(this.projectId)}/datasets/${encodeURIComponent(this.datasetId)}/tables/${encodeURIComponent(tableId)}/insertAll`
-    const res = await this.authorizedFetch(url, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        ignoreUnknownValues: true,
-        skipInvalidRows: false,
-        rows,
-      }),
-    })
-    if (!res.ok) {
-      const text = await res.text().catch(() => '')
-      throw new Error(`BigQuery insertAll(${tableId}) failed (HTTP ${res.status}): ${text.slice(0, 300)}`)
-    }
-    const payload = (await res.json()) as BqInsertAllResponse
-    if (payload.insertErrors && payload.insertErrors.length > 0) {
-      const detail = payload.insertErrors
-        .slice(0, 3)
-        .map((e) => `row ${e.index}: ${e.errors?.map((x) => x.message).join(', ') ?? 'unknown'}`)
-        .join('; ')
-      throw new Error(`BigQuery insertAll(${tableId}) row errors: ${detail}`)
-    }
+    if (records.length === 0) return
+    const rowsJson = JSON.stringify(records.map((r) => mentionToBqJson(r.mention, r.updatedAt)))
+    await this.runQuery(
+      `MERGE ${this.mentionsTableFqn} AS T
+       USING (
+         SELECT
+           COALESCE(JSON_VALUE(item, '$.id'), '') AS id,
+           COALESCE(JSON_VALUE(item, '$.source'), '') AS source,
+           COALESCE(JSON_VALUE(item, '$.channel_type'), '') AS channel_type,
+           COALESCE(JSON_VALUE(item, '$.publisher'), '') AS publisher,
+           COALESCE(SAFE_CAST(JSON_VALUE(item, '$.publisher_tier') AS INT64), 3) AS publisher_tier,
+           COALESCE(JSON_VALUE(item, '$.url'), '') AS url,
+           COALESCE(JSON_VALUE(item, '$.canonical_url'), '') AS canonical_url,
+           COALESCE(JSON_VALUE(item, '$.title'), '') AS title,
+           JSON_VALUE(item, '$.content') AS content,
+           JSON_VALUE(item, '$.media_type') AS media_type,
+           JSON_VALUE(item, '$.media_text') AS media_text,
+           COALESCE(JSON_VALUE(item, '$.published_at'), '') AS published_at,
+           COALESCE(JSON_VALUE(item, '$.published_date'), '') AS published_date,
+           COALESCE(SAFE_CAST(JSON_VALUE(item, '$.date_uncertain') AS BOOL), FALSE) AS date_uncertain,
+           COALESCE(JSON_VALUE(item, '$.collected_at'), '') AS collected_at,
+           COALESCE(JSON_VALUE(item, '$.updated_at'), '') AS updated_at,
+           SAFE_CAST(JSON_VALUE(item, '$.read_count') AS INT64) AS read_count,
+           COALESCE(SAFE_CAST(JSON_VALUE(item, '$.engagement_total') AS INT64), 0) AS engagement_total,
+           COALESCE(JSON_VALUE(item, '$.metric_source'), 'unavailable') AS metric_source,
+           COALESCE(JSON_VALUE(item, '$.analysis_status'), 'pending') AS analysis_status,
+           SAFE_CAST(JSON_VALUE(item, '$.is_relevant') AS BOOL) AS is_relevant,
+           COALESCE(SAFE_CAST(JSON_VALUE(item, '$.is_old_recycled') AS BOOL), FALSE) AS is_old_recycled,
+           JSON_VALUE(item, '$.sentiment') AS sentiment,
+           COALESCE(SAFE_CAST(JSON_VALUE(item, '$.crisis_level') AS INT64), 0) AS crisis_level,
+           JSON_VALUE(item, '$.topic') AS topic,
+           JSON_VALUE(item, '$.event_cluster_id') AS event_cluster_id,
+           JSON_VALUE(item, '$.summary') AS summary
+         FROM UNNEST(JSON_EXTRACT_ARRAY(@rowsJson)) AS item
+       ) AS S
+       ON T.id = S.id
+       WHEN MATCHED THEN UPDATE SET
+         source = S.source,
+         channel_type = S.channel_type,
+         publisher = S.publisher,
+         publisher_tier = S.publisher_tier,
+         url = S.url,
+         canonical_url = S.canonical_url,
+         title = S.title,
+         content = S.content,
+         media_type = S.media_type,
+         media_text = S.media_text,
+         published_at = S.published_at,
+         published_date = S.published_date,
+         date_uncertain = S.date_uncertain,
+         collected_at = S.collected_at,
+         updated_at = S.updated_at,
+         read_count = S.read_count,
+         engagement_total = S.engagement_total,
+         metric_source = S.metric_source,
+         analysis_status = S.analysis_status,
+         is_relevant = S.is_relevant,
+         is_old_recycled = S.is_old_recycled,
+         sentiment = S.sentiment,
+         crisis_level = S.crisis_level,
+         topic = S.topic,
+         event_cluster_id = S.event_cluster_id,
+         summary = S.summary
+       WHEN NOT MATCHED THEN INSERT (
+         id, source, channel_type, publisher, publisher_tier, url, canonical_url,
+         title, content, media_type, media_text, published_at, published_date,
+         date_uncertain, collected_at, updated_at, read_count, engagement_total,
+         metric_source, analysis_status, is_relevant, is_old_recycled, sentiment,
+         crisis_level, topic, event_cluster_id, summary
+       ) VALUES (
+         S.id, S.source, S.channel_type, S.publisher, S.publisher_tier, S.url, S.canonical_url,
+         S.title, S.content, S.media_type, S.media_text, S.published_at, S.published_date,
+         S.date_uncertain, S.collected_at, S.updated_at, S.read_count, S.engagement_total,
+         S.metric_source, S.analysis_status, S.is_relevant, S.is_old_recycled, S.sentiment,
+         S.crisis_level, S.topic, S.event_cluster_id, S.summary
+       )`,
+      [strParam('rowsJson', rowsJson)],
+    )
   }
 
   private latestMentionsCte(): string {
@@ -720,7 +766,7 @@ export class BigQueryMentionRepository implements AsyncMentionRepository {
     let deduplicated = 0
     const pendingIds: string[] = []
     const pendingSet = new Set<string>()
-    const toInsert: Array<{ insertId: string; json: Record<string, unknown> }> = []
+    const toWrite = new Map<string, MentionRecord>()
     const nowIso = new Date().toISOString()
 
     for (let i = 0; i < mentions.length; i += 1) {
@@ -751,10 +797,7 @@ export class BigQueryMentionRepository implements AsyncMentionRepository {
           }
           existingById.set(merged.id, merged)
           existingByCanonical.set(merged.canonicalUrl, merged)
-          toInsert.push({
-            insertId: `${merged.id}_upd_${nowIso}_${i}`,
-            json: mentionToBqJson(merged, nowIso),
-          })
+          toWrite.set(merged.id, merged)
           updated += 1
         } else {
           deduplicated += 1
@@ -769,10 +812,7 @@ export class BigQueryMentionRepository implements AsyncMentionRepository {
 
       existingById.set(m.id, m)
       existingByCanonical.set(m.canonicalUrl, m)
-      toInsert.push({
-        insertId: `${m.id}_ins_${nowIso}_${i}`,
-        json: mentionToBqJson(m, nowIso),
-      })
+      toWrite.set(m.id, m)
       inserted += 1
       if (m.analysisStatus === 'pending' && !pendingSet.has(m.id)) {
         pendingSet.add(m.id)
@@ -780,7 +820,9 @@ export class BigQueryMentionRepository implements AsyncMentionRepository {
       }
     }
 
-    await this.streamInsert(BQ_MENTIONS_TABLE, toInsert)
+    await this.mergeMentions(
+      [...toWrite.values()].map((mention) => ({ mention, updatedAt: nowIso })),
+    )
     return { inserted, updated, deduplicated, pendingIds }
   }
 
@@ -814,12 +856,7 @@ export class BigQueryMentionRepository implements AsyncMentionRepository {
       content: nextContent,
     }
     const nowIso = new Date().toISOString()
-    await this.streamInsert(BQ_MENTIONS_TABLE, [
-      {
-        insertId: `${id}_media_${nowIso}`,
-        json: mentionToBqJson(updated, nowIso),
-      },
-    ])
+    await this.mergeMentions([{ mention: updated, updatedAt: nowIso }])
     return true
   }
 
@@ -830,7 +867,7 @@ export class BigQueryMentionRepository implements AsyncMentionRepository {
 
     const existingList = await this.getByIds(items.map((i) => i.id))
     const byId = new Map(existingList.map((m) => [m.id, m]))
-    const toInsert: Array<{ insertId: string; json: Record<string, unknown> }> = []
+    const toWrite = new Map<string, MentionRecord>()
     const highCrisisIds: string[] = []
     const nowIso = new Date().toISOString()
 
@@ -851,17 +888,16 @@ export class BigQueryMentionRepository implements AsyncMentionRepository {
         eventClusterId: item.eventClusterId ?? existing.eventClusterId,
         summary: item.summary,
       }
-      toInsert.push({
-        insertId: `${item.id}_ana_${nowIso}_${i}`,
-        json: mentionToBqJson(next, nowIso),
-      })
+      toWrite.set(next.id, next)
       if (item.isRelevant && !item.isOldRecycled && item.crisisLevel >= 2) {
         highCrisisIds.push(item.id)
       }
     }
 
-    await this.streamInsert(BQ_MENTIONS_TABLE, toInsert)
-    return { updated: toInsert.length, highCrisisIds }
+    await this.mergeMentions(
+      [...toWrite.values()].map((mention) => ({ mention, updatedAt: nowIso })),
+    )
+    return { updated: toWrite.size, highCrisisIds }
   }
 
   async query(filter: MentionQueryFilter): Promise<MentionQueryResult> {
@@ -1042,24 +1078,49 @@ export class BigQueryMentionRepository implements AsyncMentionRepository {
     }))
   }
 
-  /** Persists a leadership press digest into `gaip_sl_digests`. */
+  /** Persists a leadership press digest into `gaip_sl_digests` via DML MERGE. */
   async saveDigest(digest: PressDigestRecord): Promise<PressDigestRecord> {
-    await this.streamInsert(BQ_DIGESTS_TABLE, [
-      {
-        insertId: `${digest.id}_${digest.generatedAt}`,
-        json: {
-          id: digest.id,
-          title: digest.title,
-          date_from: digest.dateFrom,
-          date_to: digest.dateTo,
-          generated_at: digest.generatedAt,
-          total_articles: digest.totalArticles,
-          markdown: digest.markdown,
-          html: digest.html ?? null,
-          report_meta_json: JSON.stringify(digest.reportMeta ?? {}),
-        },
-      },
-    ])
+    await this.runQuery(
+      `MERGE ${this.digestsTableFqn} AS T
+       USING (
+         SELECT
+           @id AS id,
+           @title AS title,
+           @dateFrom AS date_from,
+           @dateTo AS date_to,
+           @generatedAt AS generated_at,
+           @totalArticles AS total_articles,
+           @markdown AS markdown,
+           NULLIF(@html, '') AS html,
+           @reportMetaJson AS report_meta_json
+       ) AS S
+       ON T.id = S.id
+       WHEN MATCHED THEN UPDATE SET
+         title = S.title,
+         date_from = S.date_from,
+         date_to = S.date_to,
+         generated_at = S.generated_at,
+         total_articles = S.total_articles,
+         markdown = S.markdown,
+         html = S.html,
+         report_meta_json = S.report_meta_json
+       WHEN NOT MATCHED THEN INSERT (
+         id, title, date_from, date_to, generated_at, total_articles, markdown, html, report_meta_json
+       ) VALUES (
+         S.id, S.title, S.date_from, S.date_to, S.generated_at, S.total_articles, S.markdown, S.html, S.report_meta_json
+       )`,
+      [
+        strParam('id', digest.id),
+        strParam('title', digest.title),
+        strParam('dateFrom', digest.dateFrom),
+        strParam('dateTo', digest.dateTo),
+        strParam('generatedAt', digest.generatedAt),
+        intParam('totalArticles', digest.totalArticles),
+        strParam('markdown', digest.markdown),
+        strParam('html', digest.html ?? ''),
+        strParam('reportMetaJson', JSON.stringify(digest.reportMeta ?? {})),
+      ],
+    )
     return digest
   }
 

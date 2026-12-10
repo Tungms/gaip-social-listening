@@ -102,7 +102,7 @@ interface PluginConfig {
 interface StorageBackendStatus {
   mode: 'gcp' | 'local';
   mentionsBackend: 'bigquery' | 'sqlite';
-  workflowBackend: 'firestore' | 'local';
+  workflowBackend: 'firestore' | 'bigquery' | 'local';
   gcpProjectId?: string;
   bigQueryDataset?: string;
   fallbackReason?: string;
