@@ -1,0 +1,16 @@
+# Local development overlay for testing against a GenAI Platform profile.
+- insert:
+    - id: gaip-social-listening
+      name: '/Users/tungms/gaip-plugins/gaip-social-listening/lib/index.js'
+      config:
+        apifyTokenEnv: APIFY_API_TOKEN
+        smccKeyEnv: SMCC_API_KEY
+        socialheatKeyEnv: SOCIALHEAT_API_KEY
+        webhookUrlEnv: CRISIS_WEBHOOK_URL
+        pollIntervalMinutes: 15
+        enableBackgroundPoller: false
+        crisisNegativeThreshold: 0.35
+        crisisSpikeMultiplier: 2.5
+        enabledSources:
+          - rss_news
+          - apify
