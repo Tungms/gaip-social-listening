@@ -156,7 +156,47 @@ export class SqliteMentionRepository implements MentionRepository {
         summary,
         tokenize = 'unicode61'
       );
+
+      CREATE TABLE IF NOT EXISTS cases (
+        id TEXT PRIMARY KEY,
+        status TEXT NOT NULL,
+        severity INTEGER NOT NULL DEFAULT 0,
+        updated_at TEXT NOT NULL,
+        payload_json TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_cases_status ON cases(status);
+      CREATE INDEX IF NOT EXISTS idx_cases_severity ON cases(severity);
+      CREATE INDEX IF NOT EXISTS idx_cases_updated_at ON cases(updated_at);
+
+      CREATE TABLE IF NOT EXISTS overrides (
+        mention_id TEXT PRIMARY KEY,
+        updated_at TEXT NOT NULL,
+        payload_json TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_overrides_updated_at ON overrides(updated_at);
+
+      CREATE TABLE IF NOT EXISTS digests (
+        id TEXT PRIMARY KEY,
+        date_from TEXT NOT NULL,
+        date_to TEXT NOT NULL,
+        generated_at TEXT NOT NULL,
+        payload_json TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_digests_generated_at ON digests(generated_at);
+
+      CREATE TABLE IF NOT EXISTS alert_reads (
+        alert_id TEXT PRIMARY KEY,
+        read_at TEXT NOT NULL
+      );
     `)
+  }
+
+  /** Exposes the underlying SQLite connection for co-located local workflow tables. */
+  getDatabase(): DatabaseSync {
+    return this.db
   }
 
   private syncFts(id: string): void {

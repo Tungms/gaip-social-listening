@@ -1,0 +1,574 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { Context } from '@deepseek-ai/cordis'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ActionEngine } from '../src/ai/action-engine.ts'
+import {
+  SOCIAL_LISTENING_ROUTE_PATHS,
+  registerSocialListeningRoutes,
+  type ConnectionContextLike,
+  type ConnectionFetchRoute,
+} from '../src/api/routes.ts'
+import { normalizeMention } from '../src/pipeline/normalize.ts'
+import type { ListeningRuntime } from '../src/runtime.ts'
+import { createHybridStorage } from '../src/storage/hybrid-factory.ts'
+import { SqliteMentionRepository } from '../src/storage/sqlite-repo.ts'
+import { MemoryWatchlistStore } from '../src/storage/watchlist-domain.ts'
+import { createDailyPressReportTool } from '../src/tools/daily-press-report.ts'
+import { createManageCaseTool } from '../src/tools/manage-case.ts'
+import { createQueryMentionsTool } from '../src/tools/query-mentions.ts'
+import type { PluginConfig } from '../src/types.ts'
+
+const tempDirs: string[] = []
+
+afterEach(() => {
+  delete process.env.TEST_ROUTES_WEBHOOK_URL
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop()!
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+function makeConfig(dataDir: string): PluginConfig {
+  return {
+    apifyTokenEnv: 'APIFY_API_TOKEN',
+    smccKeyEnv: 'SMCC_API_KEY',
+    socialheatKeyEnv: 'SOCIALHEAT_API_KEY',
+    webhookUrlEnv: 'TEST_ROUTES_WEBHOOK_URL',
+    pollIntervalMinutes: 15,
+    enableBackgroundPoller: false,
+    crisisNegativeThreshold: 0.35,
+    crisisSpikeMultiplier: 2.5,
+    enabledSources: ['rss_news'],
+    apifyActorIds: [],
+    smccBaseUrl: '',
+    socialheatBaseUrl: '',
+    dataDir,
+    storageMode: 'local',
+  }
+}
+
+async function createTestHarness(options?: {
+  llmText?: string
+  llmDelayMs?: number
+  webhookUrl?: string
+  fetchMock?: typeof fetch
+  rssFetchDelayMs?: number
+}) {
+  const dir = mkdtempSync(join(tmpdir(), 'gaip-sl-routes-'))
+  tempDirs.push(dir)
+  const config = makeConfig(dir)
+  const sqliteRepo = new SqliteMentionRepository(join(dir, 'mentions.db'))
+  const watchlists = new MemoryWatchlistStore(true)
+  const storage = await createHybridStorage({
+    config,
+    sqliteRepo,
+    watchlists,
+  })
+
+  const llmService = {
+    async *stream(opts: { signal?: AbortSignal }) {
+      if (options?.llmDelayMs) {
+        await new Promise<void>((resolve, reject) => {
+          const timer = setTimeout(resolve, options.llmDelayMs)
+          opts.signal?.addEventListener('abort', () => {
+            clearTimeout(timer)
+            const err = new Error('The operation was aborted')
+            err.name = 'AbortError'
+            reject(err)
+          })
+        })
+      }
+      if (opts.signal?.aborted) {
+        yield { type: 'finish', reason: { kind: 'aborted' } }
+        return
+      }
+      yield { type: 'text-delta', text: options?.llmText ?? '{}' }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    },
+  }
+
+  if (options?.webhookUrl) {
+    process.env.TEST_ROUTES_WEBHOOK_URL = options.webhookUrl
+  } else {
+    delete process.env.TEST_ROUTES_WEBHOOK_URL
+  }
+
+  const mockCtx = {
+    get(name: string) {
+      if (name === 'llm') return llmService
+      if (name === 'agentDefaultModel') {
+        return { currentSelection: () => ({ provider: 'google-vertex', model: 'gemini-4-hydrogen' }) }
+      }
+      return undefined
+    },
+  } as unknown as Context
+
+  const actionEngine = new ActionEngine({ ctx: mockCtx })
+
+  const runtime: ListeningRuntime = {
+    ctx: mockCtx,
+    config,
+    repo: sqliteRepo,
+    watchlists,
+    workflow: storage.workflow,
+    mentionsAsync: storage.mentions,
+    storageStatus: storage.status,
+    storage,
+    actionEngine,
+    enabledSources: [...config.enabledSources],
+    fetchImpl: options?.fetchMock ?? (vi.fn(async () => new Response('ok', { status: 200 })) as unknown as typeof fetch),
+    adapters: {
+      rss_news: {
+        source: 'rss_news',
+        async fetch(req) {
+          if (options?.rssFetchDelayMs) {
+            await new Promise<void>((resolve, reject) => {
+              const timer = setTimeout(resolve, options.rssFetchDelayMs)
+              req.signal?.addEventListener('abort', () => {
+                clearTimeout(timer)
+                const err = new Error('The operation was aborted')
+                err.name = 'AbortError'
+                reject(err)
+              })
+            })
+          }
+          req.signal?.throwIfAborted()
+          return {
+            source: 'rss_news',
+            items: [
+              {
+                source: 'rss_news',
+                channelType: 'press',
+                publisher: 'VnExpress',
+                publisherTier: 1,
+                url: 'https://vnexpress.net/phu-quoc-apec-test-1',
+                title: 'Phú Quốc đẩy nhanh hạ tầng đón APEC 2027',
+                content: 'Tiến độ các dự án giao thông trọng điểm tại Phú Quốc đạt kết quả khả quan.',
+                publishedAtRaw: '2026-12-09T09:00:00+07:00',
+              },
+            ],
+          }
+        },
+      },
+      apify: { source: 'apify', async fetch() { return { source: 'apify', items: [] } } },
+      smcc: { source: 'smcc', async fetch() { return { source: 'smcc', items: [] } } },
+      socialheat: { source: 'socialheat', async fetch() { return { source: 'socialheat', items: [] } } },
+    },
+  }
+
+  const routeMap = new Map<string, ConnectionFetchRoute>()
+  const connCtx: ConnectionContextLike = {
+    connection: {
+      fetch: {
+        register(route) {
+          routeMap.set(route.path, route)
+          return async () => {
+            routeMap.delete(route.path)
+          }
+        },
+      },
+    },
+  }
+
+  const dispose = registerSocialListeningRoutes(connCtx, runtime)
+
+  async function callRoute(
+    path: string,
+    init?: { method?: 'GET' | 'POST'; query?: string; body?: unknown; signal?: AbortSignal },
+  ) {
+    const route = routeMap.get(path)
+    if (!route) throw new Error(`Route not registered: ${path}`)
+    const method = init?.method ?? 'GET'
+    const url = `http://localhost${path}${init?.query ?? ''}`
+    const req = new Request(url, {
+      method,
+      headers: method === 'POST' ? { 'content-type': 'application/json' } : undefined,
+      body: method === 'POST' ? JSON.stringify(init?.body ?? {}) : undefined,
+      signal: init?.signal,
+    })
+    const res = await route.fetch(req)
+    expect(res.headers.get('cache-control')).toBe('no-store')
+    const json = (await res.json()) as { ok: boolean; data?: unknown; error?: { code: string; message: string } }
+    return { status: res.status, json, res }
+  }
+
+  return {
+    runtime,
+    storage,
+    sqliteRepo,
+    routeMap,
+    dispose,
+    callRoute,
+  }
+}
+
+describe('Host API Routes (/api/social-listening/*)', () => {
+  it('registers all 9 exact-path routes and disposes them cleanly', async () => {
+    const harness = await createTestHarness()
+    expect(harness.routeMap.size).toBe(9)
+    for (const path of SOCIAL_LISTENING_ROUTE_PATHS) {
+      expect(harness.routeMap.has(path)).toBe(true)
+    }
+    await harness.dispose()
+    expect(harness.routeMap.size).toBe(0)
+    await harness.storage.close()
+  })
+
+  it('exercises happy paths for all 9 routes with cache-control: no-store', async () => {
+    const crisisPackJson = JSON.stringify({
+      incidentSummary: 'Cụm bài phản ánh dịch vụ tại Phú Quốc cần theo dõi.',
+      severityJustification: 'Đang lan truyền trên báo chí Tier 1.',
+      holdingStatement: 'Chúng tôi đang phối hợp xác minh và sẽ cập nhật sớm nhất.',
+      qna: [{ question: 'Nguyên nhân là gì?', answer: 'Đang kiểm tra thực tế tại hiện trường.' }],
+      checklist: [
+        { window: '0-2h', department: 'Vận hành', action: 'Kiểm tra hiện trường', done: false },
+      ],
+      spokespersonNotes: { say: ['Đặt trải nghiệm du khách lên hàng đầu'], avoid: ['Suy đoán nguyên nhân'] },
+    })
+
+    const webhookFetch = vi.fn(async () => new Response('ok', { status: 200 })) as unknown as typeof fetch
+    const harness = await createTestHarness({
+      llmText: crisisPackJson,
+      webhookUrl: 'https://hooks.slack.com/services/T000/B000/XXX',
+      fetchMock: webhookFetch,
+    })
+
+    // 1. POST /fetch
+    const fetchRes = await harness.callRoute('/api/social-listening/fetch', {
+      method: 'POST',
+      body: { sources: ['rss_news'], runTriage: false },
+    })
+    expect(fetchRes.status).toBe(200)
+    expect(fetchRes.json.ok).toBe(true)
+    expect((fetchRes.json.data as { inserted: number }).inserted).toBe(1)
+
+    // 2. GET /overview
+    const ovRes = await harness.callRoute('/api/social-listening/overview', { method: 'GET' })
+    expect(ovRes.status).toBe(200)
+    const ovData = ovRes.json.data as {
+      kpis: { totalMentions: number; healthScore: number }
+      mentions: Array<{ id: string }>
+      dailySeries: unknown[]
+    }
+    expect(ovData.kpis.totalMentions).toBe(1)
+    expect(ovData.dailySeries.length).toBe(1)
+    const mentionId = ovData.mentions[0]!.id
+
+    // 3. POST /override
+    const ovrRes = await harness.callRoute('/api/social-listening/override', {
+      method: 'POST',
+      body: {
+        mentionId,
+        isRelevant: true,
+        isOldRecycled: false,
+        sentiment: 'negative',
+        crisisLevel: 2,
+        socialCareTag: 'real_customer',
+        note: 'Kiểm duyệt bởi Marcom',
+      },
+    })
+    expect(ovrRes.status).toBe(200)
+    expect((ovrRes.json.data as { override: { userOverridden: boolean } }).override.userOverridden).toBe(true)
+
+    // 4. POST + GET /cases
+    const createCaseRes = await harness.callRoute('/api/social-listening/cases', {
+      method: 'POST',
+      body: {
+        action: 'create',
+        title: 'Sự vụ kiểm thử Phú Quốc',
+        mentionIds: [mentionId],
+        severity: 2,
+      },
+    })
+    expect(createCaseRes.status).toBe(201)
+    const createdCase = (createCaseRes.json.data as { case: { id: string } }).case
+    expect(createdCase.id).toMatch(/^case-/)
+
+    const listCasesRes = await harness.callRoute('/api/social-listening/cases', { method: 'GET' })
+    expect(listCasesRes.status).toBe(200)
+    expect((listCasesRes.json.data as { cases: unknown[] }).cases).toHaveLength(1)
+
+    // 5. POST /ai-action (crisis_pack with saveToCase -> populates drafts & checklist)
+    const aiRes = await harness.callRoute('/api/social-listening/ai-action', {
+      method: 'POST',
+      body: {
+        action: 'crisis_pack',
+        caseId: createdCase.id,
+        mentionIds: [mentionId],
+        saveToCase: true,
+      },
+    })
+    expect(aiRes.status).toBe(200)
+    expect((aiRes.json.data as { savedToCaseId: string }).savedToCaseId).toBe(createdCase.id)
+
+    const updatedCasesRes = await harness.callRoute('/api/social-listening/cases', { method: 'GET' })
+    const savedCase = (updatedCasesRes.json.data as { cases: Array<{ checklist: Array<{ id: string }>; drafts: unknown[] }> }).cases[0]!
+    expect(savedCase.drafts).toHaveLength(1)
+    expect(savedCase.checklist).toHaveLength(1)
+
+    // Toggle checklist item
+    const toggleRes = await harness.callRoute('/api/social-listening/cases', {
+      method: 'POST',
+      body: {
+        action: 'toggle_checklist',
+        id: createdCase.id,
+        checklistItemId: savedCase.checklist[0]!.id,
+      },
+    })
+    expect(toggleRes.status).toBe(200)
+    expect((toggleRes.json.data as { case: { checklist: Array<{ done: boolean }> } }).case.checklist[0]!.done).toBe(true)
+
+    // 6. GET + POST /report
+    const repGetRes = await harness.callRoute('/api/social-listening/report', {
+      method: 'GET',
+      query: '?dateFrom=2026-12-01&dateTo=2026-12-10&channelType=press',
+    })
+    expect(repGetRes.status).toBe(200)
+    expect((repGetRes.json.data as { totals: { totalArticles: number } }).totals.totalArticles).toBe(1)
+
+    const repPostRes = await harness.callRoute('/api/social-listening/report', {
+      method: 'POST',
+      body: { dateFrom: '2026-12-01', dateTo: '2026-12-10', channelType: 'press', saveDigest: true },
+    })
+    expect(repPostRes.status).toBe(200)
+    expect((repPostRes.json.data as { savedDigest?: { id: string } }).savedDigest?.id).toMatch(/^digest-/)
+
+    // 7. GET + POST /watchlists
+    const wlGetRes = await harness.callRoute('/api/social-listening/watchlists', { method: 'GET' })
+    expect(wlGetRes.status).toBe(200)
+    expect((wlGetRes.json.data as { watchlists: unknown[] }).watchlists.length).toBeGreaterThanOrEqual(2)
+
+    const wlUpsertRes = await harness.callRoute('/api/social-listening/watchlists', {
+      method: 'POST',
+      body: {
+        action: 'upsert',
+        watchlist: {
+          id: 'wl-custom',
+          name: 'Cáp treo Hòn Thơm',
+          keywords: ['Hòn Thơm'],
+          excludeKeywords: [],
+          sources: ['rss_news'],
+          enabled: true,
+          crisisNegativeRatio: 0.3,
+          crisisSpikeMultiplier: 2,
+        },
+      },
+    })
+    expect(wlUpsertRes.status).toBe(200)
+    expect((wlUpsertRes.json.data as { watchlists: Array<{ id: string }> }).watchlists.some((w) => w.id === 'wl-custom')).toBe(true)
+
+    // 8. GET + POST /alert (dryRun -> real send -> mark_read)
+    const dryAlertRes = await harness.callRoute('/api/social-listening/alert', {
+      method: 'POST',
+      body: {
+        action: 'send_webhook',
+        caseId: createdCase.id,
+        level: 2,
+        title: 'Cảnh báo thử nghiệm',
+        summary: 'Tóm tắt sự vụ thử nghiệm',
+        dryRun: true,
+      },
+    })
+    expect(dryAlertRes.status).toBe(200)
+    expect((dryAlertRes.json.data as { preview: string }).preview).toContain('CẢNH BÁO SỚM')
+    expect(webhookFetch).not.toHaveBeenCalled()
+
+    const sendAlertRes = await harness.callRoute('/api/social-listening/alert', {
+      method: 'POST',
+      body: {
+        action: 'send_webhook',
+        caseId: createdCase.id,
+        level: 2,
+        title: 'Cảnh báo thử nghiệm',
+        summary: 'Tóm tắt sự vụ thử nghiệm',
+        dryRun: false,
+      },
+    })
+    expect(sendAlertRes.status).toBe(200)
+    expect((sendAlertRes.json.data as { webhookSent: boolean }).webhookSent).toBe(true)
+    const alertId = (sendAlertRes.json.data as { alertId: string }).alertId
+
+    const markReadRes = await harness.callRoute('/api/social-listening/alert', {
+      method: 'POST',
+      body: { action: 'mark_read', alertId },
+    })
+    expect(markReadRes.status).toBe(200)
+    expect((markReadRes.json.data as { unreadCount: number }).unreadCount).toBe(0)
+
+    // 9. GET + POST /backup
+    const exportRes = await harness.callRoute('/api/social-listening/backup', { method: 'GET' })
+    expect(exportRes.status).toBe(200)
+    const bundle = exportRes.json.data
+    const importRes = await harness.callRoute('/api/social-listening/backup', {
+      method: 'POST',
+      body: bundle,
+    })
+    expect(importRes.status).toBe(200)
+    expect((importRes.json.data as { imported: Record<string, number> }).imported).toBeDefined()
+
+    await harness.storage.close()
+  })
+
+  it('returns HTTP 400 on invalid payloads and blocks SSRF loopback webhooks', async () => {
+    const harness = await createTestHarness({
+      webhookUrl: 'http://127.0.0.1:8080/internal-hook',
+    })
+
+    const badOverview = await harness.callRoute('/api/social-listening/overview', {
+      method: 'GET',
+      query: '?dateFrom=not-a-date',
+    })
+    expect(badOverview.status).toBe(400)
+    expect(badOverview.json.ok).toBe(false)
+    expect(badOverview.json.error?.code).toBe('INVALID_INPUT')
+
+    const badOverride = await harness.callRoute('/api/social-listening/override', {
+      method: 'POST',
+      body: { sentiment: 'invalid_value' },
+    })
+    expect(badOverride.status).toBe(400)
+    expect(badOverride.json.error?.code).toBe('INVALID_INPUT')
+
+    const badCase = await harness.callRoute('/api/social-listening/cases', {
+      method: 'POST',
+      body: { action: 'unknown_action' },
+    })
+    expect(badCase.status).toBe(400)
+
+    const badBackup = await harness.callRoute('/api/social-listening/backup', {
+      method: 'POST',
+      body: { version: 999 },
+    })
+    expect(badBackup.status).toBe(400)
+
+    const ssrfAlert = await harness.callRoute('/api/social-listening/alert', {
+      method: 'POST',
+      body: {
+        action: 'send_webhook',
+        level: 3,
+        title: 'SSRF Test',
+        summary: 'Should block loopback',
+      },
+    })
+    expect(ssrfAlert.status).toBe(400)
+    expect(ssrfAlert.json.ok).toBe(false)
+    expect(ssrfAlert.json.error?.message).toContain('SSRF')
+
+    await harness.storage.close()
+  })
+
+  it('cancels mid-flight fetch and ai-action cleanly via AbortSignal', async () => {
+    const harness = await createTestHarness({
+      rssFetchDelayMs: 200,
+      llmDelayMs: 200,
+    })
+
+    const fetchAc = new AbortController()
+    setTimeout(() => fetchAc.abort(), 30)
+    const fetchRes = await harness.callRoute('/api/social-listening/fetch', {
+      method: 'POST',
+      body: { sources: ['rss_news'] },
+      signal: fetchAc.signal,
+    })
+    expect(fetchRes.status).toBe(499)
+    expect(fetchRes.json.error?.code).toBe('ABORTED')
+
+    const aiAc = new AbortController()
+    setTimeout(() => aiAc.abort(), 30)
+    const aiRes = await harness.callRoute('/api/social-listening/ai-action', {
+      method: 'POST',
+      body: { action: 'opportunity_brief', customContext: 'Phú Quốc' },
+      signal: aiAc.signal,
+    })
+    expect(aiRes.status).toBe(499)
+    expect(aiRes.json.error?.code).toBe('ABORTED')
+
+    await harness.storage.close()
+  })
+
+  it('maintains two-way state consistency between HTTP API routes and listening_* Chat tools', async () => {
+    const harness = await createTestHarness()
+    const mention = normalizeMention(
+      {
+        source: 'rss_news',
+        channelType: 'press',
+        publisher: 'Tuổi Trẻ',
+        publisherTier: 1,
+        url: 'https://tuoitre.vn/phu-quoc-two-way-sync',
+        title: 'Phú Quốc rà soát chất lượng dịch vụ du lịch',
+        content: 'Nội dung bài viết kiểm thử đồng bộ hai chiều.',
+        publishedAtRaw: '2026-12-09T08:00:00+07:00',
+      },
+      new Date('2026-12-09T10:00:00+07:00'),
+    )
+    harness.sqliteRepo.upsertMany([mention])
+    harness.sqliteRepo.saveAnalysis([
+      {
+        id: mention.id,
+        isRelevant: true,
+        isOldRecycled: false,
+        sentiment: 'negative',
+        crisisLevel: 2,
+        topic: 'du lịch dịch vụ',
+        summary: 'AI đánh giá ban đầu là tiêu cực Cấp 2.',
+      },
+    ])
+
+    const manageCaseTool = createManageCaseTool(harness.runtime)
+    const queryMentionsTool = createQueryMentionsTool(harness.runtime)
+    const dailyReportTool = createDailyPressReportTool(harness.runtime)
+    const execCtx = { signal: new AbortController().signal } as Parameters<typeof manageCaseTool.execute>[1]
+
+    // A) Create case via Chat tool -> visible on Dashboard HTTP GET /cases & /overview
+    const toolCreateRes = (await manageCaseTool.execute(
+      { action: 'create', title: 'Case từ khung Chat', mentionIds: [mention.id], severity: 2 },
+      execCtx,
+    )) as { caseId: string }
+    const httpCases = await harness.callRoute('/api/social-listening/cases', { method: 'GET' })
+    expect(
+      (httpCases.json.data as { cases: Array<{ id: string }> }).cases.some(
+        (c) => c.id === toolCreateRes.caseId,
+      ),
+    ).toBe(true)
+
+    // B) Create case via HTTP POST /cases -> visible in Chat tool listening_manage_case
+    const httpCreate = await harness.callRoute('/api/social-listening/cases', {
+      method: 'POST',
+      body: { action: 'create', title: 'Case từ Dashboard', severity: 3 },
+    })
+    const httpCaseId = (httpCreate.json.data as { case: { id: string } }).case.id
+    const toolListRes = (await manageCaseTool.execute({ action: 'list' }, execCtx)) as {
+      cases: Array<{ id: string }>
+    }
+    expect(toolListRes.cases.some((c) => c.id === httpCaseId)).toBe(true)
+
+    // C) Override sentiment via HTTP POST /override -> immediately reflected in Chat tools
+    await harness.callRoute('/api/social-listening/override', {
+      method: 'POST',
+      body: {
+        mentionId: mention.id,
+        sentiment: 'positive',
+        crisisLevel: 0,
+        userOverridden: true,
+      },
+    })
+
+    const toolQueryRes = (await queryMentionsTool.execute(
+      { dateFrom: '2026-12-09', dateTo: '2026-12-09' },
+      execCtx,
+    )) as { items: Array<{ sentiment: string; crisisLevel: number }> }
+    expect(toolQueryRes.items[0]?.sentiment).toBe('positive')
+    expect(toolQueryRes.items[0]?.crisisLevel).toBe(0)
+
+    const toolReportRes = (await dailyReportTool.execute(
+      { dateFrom: '2026-12-09', dateTo: '2026-12-09' },
+      execCtx,
+    )) as { totals: { positive: number; negative: number } }
+    expect(toolReportRes.totals.positive).toBe(1)
+    expect(toolReportRes.totals.negative).toBe(0)
+
+    await harness.storage.close()
+  })
+})

@@ -14,3 +14,7 @@
         enabledSources:
           - rss_news
           - apify
+        storageMode: 'auto'
+        gcpProjectId: ''
+        gcpBigQueryDataset: 'marcom_social_listening'
+        gcpLocation: 'asia-southeast1'

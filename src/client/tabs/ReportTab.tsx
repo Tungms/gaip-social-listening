@@ -1,0 +1,417 @@
+import type React from 'react'
+import { useCallback, useEffect, useState } from 'react'
+import { fetchReport, generateAndSaveReport } from '../api.ts'
+import type { ClientContext, ReportApiData } from '../types.ts'
+import {
+  copyToClipboard,
+  downloadTextFile,
+  formatNumber,
+  METRIC_SOURCE_LABEL,
+  openInChat,
+  quarterStartIso,
+  safeHttpUrl,
+  safeText,
+  shiftDaysIso,
+  todayIsoVietnam,
+} from '../utils.ts'
+
+export interface ReportTabProps {
+  ctx?: ClientContext
+  initialReport?: ReportApiData | null
+  initialError?: string | null
+}
+
+function buildFallbackMarkdown(report: ReportApiData): string {
+  const sourcesText =
+    report.totals.metricSources.length > 0
+      ? report.totals.metricSources.map((s) => METRIC_SOURCE_LABEL[s] ?? safeText(s)).join(', ')
+      : METRIC_SOURCE_LABEL.unavailable
+  const rows = report.byDate.map((r) => {
+    const metric =
+      typeof r.readCountTotal === 'number' && Number.isFinite(r.readCountTotal)
+        ? `${formatNumber(r.readCountTotal)} lượt đọc`
+        : `${formatNumber(r.engagementTotal)} tương tác MXH`
+    return `| ${r.publishedDate} | ${r.totalArticles} | +${r.positive} / ${r.neutral} / -${r.negative} | ${metric} | ${r.tier1Count}/${r.tier2Count}/${r.tier3Count} |`
+  })
+  return [
+    `# Báo cáo Lãnh đạo theo Ngày đăng gốc (+07:00)`,
+    `Khoảng ngày: ${report.dateFrom} → ${report.dateTo}`,
+    `Tổng số bài: ${formatNumber(report.totals.totalArticles)} | Nguồn chỉ số: ${sourcesText}`,
+    '',
+    '| Ngày đăng | Số bài | Sắc thái (+/=/−) | Lượt đọc / Tương tác | Tier 1/2/3 |',
+    '|---|---:|---|---|---|',
+    ...rows,
+  ].join('\n')
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;')
+}
+
+function buildFallbackHtml(report: ReportApiData): string {
+  const rows = report.byDate
+    .map((r) => {
+      const metric =
+        typeof r.readCountTotal === 'number' && Number.isFinite(r.readCountTotal)
+          ? `${formatNumber(r.readCountTotal)} lượt đọc`
+          : `${formatNumber(r.engagementTotal)} tương tác MXH`
+      return `<tr><td>${escapeHtml(r.publishedDate)}</td><td>${r.totalArticles}</td><td>+${r.positive} / ${r.neutral} / -${r.negative}</td><td>${escapeHtml(metric)}</td><td>${r.tier1Count}/${r.tier2Count}/${r.tier3Count}</td></tr>`
+    })
+    .join('')
+  return `<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>Báo cáo Lãnh đạo ${escapeHtml(report.dateFrom)} - ${escapeHtml(report.dateTo)}</title><style>body{font-family:system-ui,sans-serif;padding:24px;color:#111}table{border-collapse:collapse;width:100%}th,td{border:1px solid #d1d5db;padding:8px;text-align:left}</style></head><body><h1>Báo cáo Lãnh đạo (${escapeHtml(report.dateFrom)} → ${escapeHtml(report.dateTo)})</h1><p>Tổng số bài: ${formatNumber(report.totals.totalArticles)}</p><table><thead><tr><th>Ngày đăng (+07:00)</th><th>Số bài</th><th>Sắc thái (+/=/−)</th><th>Lượt đọc / Tương tác</th><th>Tier 1/2/3</th></tr></thead><tbody>${rows}</tbody></table></body></html>`
+}
+
+export function ReportTab({
+  ctx,
+  initialReport,
+  initialError,
+}: ReportTabProps): React.ReactElement {
+  const today = todayIsoVietnam()
+  const [dateFrom, setDateFrom] = useState<string>(initialReport?.dateFrom ?? shiftDaysIso(today, -6))
+  const [dateTo, setDateTo] = useState<string>(initialReport?.dateTo ?? today)
+  const [channelType, setChannelType] = useState<'press' | 'all'>(
+    initialReport?.channelType === 'all' ? 'all' : 'press',
+  )
+  const [report, setReport] = useState<ReportApiData | null>(initialReport ?? null)
+  const [loading, setLoading] = useState<boolean>(initialReport === undefined && !initialError)
+  const [error, setError] = useState<string | null>(initialError ?? null)
+  const [notice, setNotice] = useState<{ tone: 'ok' | 'error' | 'info'; text: string } | null>(null)
+  const [saving, setSaving] = useState<boolean>(false)
+
+  const loadReport = useCallback(
+    async (from: string, to: string, ch: 'press' | 'all', signal?: AbortSignal) => {
+      setLoading(true)
+      setError(null)
+      try {
+        const res = await fetchReport({ dateFrom: from, dateTo: to, channelType: ch }, signal)
+        setReport(res)
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') return
+        setError(err instanceof Error ? err.message : 'Không thể tải báo cáo lãnh đạo.')
+      } finally {
+        setLoading(false)
+      }
+    },
+    [],
+  )
+
+  useEffect(() => {
+    if (initialReport !== undefined || initialError !== undefined) return undefined
+    const ac = new AbortController()
+    void loadReport(dateFrom, dateTo, channelType, ac.signal)
+    return () => ac.abort()
+  }, [initialReport, initialError, dateFrom, dateTo, channelType, loadReport])
+
+  const applyPreset = (preset: '24h' | '3d' | '7d' | '30d' | 'quarter') => {
+    const end = todayIsoVietnam()
+    const start =
+      preset === '24h'
+        ? shiftDaysIso(end, -1)
+        : preset === '3d'
+          ? shiftDaysIso(end, -2)
+          : preset === '7d'
+            ? shiftDaysIso(end, -6)
+            : preset === '30d'
+              ? shiftDaysIso(end, -29)
+              : quarterStartIso(end)
+    setDateFrom(start)
+    setDateTo(end)
+  }
+
+  const handleSaveDigest = async () => {
+    setSaving(true)
+    setNotice(null)
+    try {
+      const res = await generateAndSaveReport({
+        dateFrom,
+        dateTo,
+        channelType,
+        saveDigest: true,
+      })
+      setReport(res)
+      setNotice({ tone: 'ok', text: 'Đã tổng hợp và lưu Báo cáo Lãnh đạo vào kho lưu trữ.' })
+    } catch (err) {
+      setNotice({
+        tone: 'error',
+        text: err instanceof Error ? err.message : 'Lưu báo cáo thất bại.',
+      })
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleCopyMarkdown = async () => {
+    if (!report) return
+    const md = report.markdown || buildFallbackMarkdown(report)
+    const ok = await copyToClipboard(md)
+    setNotice({
+      tone: ok ? 'ok' : 'error',
+      text: ok ? 'Đã sao chép Báo cáo Markdown vào bộ nhớ tạm.' : 'Không thể sao chép vào bộ nhớ tạm.',
+    })
+  }
+
+  const handleDownloadMarkdown = () => {
+    if (!report) return
+    const md = report.markdown || buildFallbackMarkdown(report)
+    downloadTextFile(`bao-cao-lanh-dao-${report.dateFrom}-${report.dateTo}.md`, md, 'text/markdown;charset=utf-8')
+    setNotice({ tone: 'ok', text: 'Đã xuất file báo cáo Markdown (.md).' })
+  }
+
+  const handleDownloadHtml = () => {
+    if (!report) return
+    const html = report.html || buildFallbackHtml(report)
+    downloadTextFile(`bao-cao-lanh-dao-${report.dateFrom}-${report.dateTo}.html`, html, 'text/html;charset=utf-8')
+    setNotice({ tone: 'ok', text: 'Đã xuất file báo cáo HTML (.html).' })
+  }
+
+  const totals = report?.totals
+  const sourcesText =
+    totals && Array.isArray(totals.metricSources) && totals.metricSources.length > 0
+      ? totals.metricSources.map((s) => METRIC_SOURCE_LABEL[s] ?? safeText(s)).join(', ')
+      : METRIC_SOURCE_LABEL.unavailable
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+      <div className="gaip-sl-filter-bar">
+        <div className="gaip-sl-actions-row">
+          <button type="button" className="gaip-sl-btn gaip-sl-btn-sm" onClick={() => applyPreset('24h')}>
+            24h
+          </button>
+          <button type="button" className="gaip-sl-btn gaip-sl-btn-sm" onClick={() => applyPreset('3d')}>
+            3 ngày
+          </button>
+          <button type="button" className="gaip-sl-btn gaip-sl-btn-sm" onClick={() => applyPreset('7d')}>
+            7 ngày
+          </button>
+          <button type="button" className="gaip-sl-btn gaip-sl-btn-sm" onClick={() => applyPreset('30d')}>
+            30 ngày
+          </button>
+          <button type="button" className="gaip-sl-btn gaip-sl-btn-sm" onClick={() => applyPreset('quarter')}>
+            Quý này
+          </button>
+        </div>
+
+        <input
+          type="date"
+          aria-label="Từ ngày"
+          className="gaip-sl-input"
+          value={dateFrom}
+          onChange={(e) => setDateFrom(e.target.value)}
+        />
+        <span>→</span>
+        <input
+          type="date"
+          aria-label="Đến ngày"
+          className="gaip-sl-input"
+          value={dateTo}
+          onChange={(e) => setDateTo(e.target.value)}
+        />
+
+        <select
+          aria-label="Kênh báo cáo"
+          className="gaip-sl-select"
+          value={channelType}
+          onChange={(e) => setChannelType(e.target.value as 'press' | 'all')}
+        >
+          <option value="press">Chỉ Báo chí</option>
+          <option value="all">Tất cả kênh (Báo chí + MXH)</option>
+        </select>
+
+        <button
+          type="button"
+          className="gaip-sl-btn gaip-sl-btn-primary gaip-sl-btn-sm"
+          disabled={saving || loading}
+          onClick={() => {
+            void handleSaveDigest()
+          }}
+        >
+          {saving ? 'Đang lưu...' : 'Tổng hợp & Lưu báo cáo'}
+        </button>
+      </div>
+
+      {notice ? (
+        <div className="gaip-sl-notice" data-tone={notice.tone}>
+          <span>{notice.text}</span>
+          <button type="button" className="gaip-sl-btn gaip-sl-btn-sm" onClick={() => setNotice(null)}>
+            Đóng
+          </button>
+        </div>
+      ) : null}
+
+      {error ? (
+        <div className="gaip-sl-notice" data-tone="error" role="alert">
+          <span>{error}</span>
+          <button
+            type="button"
+            className="gaip-sl-btn gaip-sl-btn-sm"
+            onClick={() => {
+              void loadReport(dateFrom, dateTo, channelType)
+            }}
+          >
+            Thử lại
+          </button>
+        </div>
+      ) : null}
+
+      {loading && !report ? (
+        <div className="gaip-sl-empty">Đang tổng hợp báo cáo theo ngày đăng gốc (+07:00)...</div>
+      ) : null}
+
+      {report ? (
+        <div className="gaip-sl-card">
+          <div className="gaip-sl-topbar">
+            <div>
+              <strong>{`Báo cáo Lãnh đạo theo Ngày đăng gốc (${safeText(report.dateFrom)} → ${safeText(report.dateTo)})`}</strong>
+              <div style={{ fontSize: 12, opacity: 0.8, marginTop: 2 }}>
+                {`Tổng: ${formatNumber(totals?.totalArticles)} bài (+${formatNumber(totals?.positive)} tích cực / ${formatNumber(totals?.neutral)} trung tính / -${formatNumber(totals?.negative)} tiêu cực) · Hạng báo: T1 (${formatNumber(totals?.tier1Count)}), T2 (${formatNumber(totals?.tier2Count)}), T3 (${formatNumber(totals?.tier3Count)})`}
+              </div>
+              <div style={{ fontSize: 12, opacity: 0.78, marginTop: 2 }}>
+                {`Nguồn chỉ số: ${sourcesText}`}
+                {typeof report.dateUncertainExcluded === 'number' && report.dateUncertainExcluded > 0
+                  ? ` · Đã loại ${formatNumber(report.dateUncertainExcluded)} bài thiếu ngày đăng xác thực (dateUncertain)`
+                  : ''}
+              </div>
+            </div>
+
+            <div className="gaip-sl-actions-row">
+              <button type="button" className="gaip-sl-btn gaip-sl-btn-sm" onClick={() => void handleCopyMarkdown()}>
+                Sao chép Markdown
+              </button>
+              <button type="button" className="gaip-sl-btn gaip-sl-btn-sm" onClick={handleDownloadMarkdown}>
+                Tải .md
+              </button>
+              <button type="button" className="gaip-sl-btn gaip-sl-btn-sm" onClick={handleDownloadHtml}>
+                Tải .html
+              </button>
+              <button
+                type="button"
+                className="gaip-sl-btn gaip-sl-btn-sm"
+                onClick={() => {
+                  const res = openInChat(
+                    ctx,
+                    `Tóm tắt điều hành (Executive Summary) gửi Ban Lãnh đạo từ bảng Báo cáo Báo chí ngày ${report.dateFrom} đến ${report.dateTo}:\n\n${report.markdown || buildFallbackMarkdown(report)}`,
+                  )
+                  if (!res.ok) setNotice({ tone: 'error', text: res.message })
+                }}
+              >
+                Mở trong Chat
+              </button>
+            </div>
+          </div>
+
+          <div className="gaip-sl-table-wrap">
+            <table className="gaip-sl-table">
+              <thead>
+                <tr>
+                  <th>Ngày đăng (+07:00)</th>
+                  <th>Số bài</th>
+                  <th>Tích cực / Trung tính / Tiêu cực</th>
+                  <th>Lượt đọc / Tương tác MXH</th>
+                  <th>Hạng báo (Tier 1/2/3)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {report.byDate.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} style={{ textAlign: 'center', opacity: 0.72, padding: 16 }}>
+                      Chưa có bài viết đúng chủ đề trong khoảng ngày này.
+                    </td>
+                  </tr>
+                ) : (
+                  report.byDate.map((row, idx) => {
+                    const hasReadCount =
+                      typeof row.readCountTotal === 'number' && Number.isFinite(row.readCountTotal)
+                    return (
+                      <tr key={safeText(row.publishedDate, `r-${idx}`)}>
+                        <td style={{ fontWeight: 600 }}>{safeText(row.publishedDate)}</td>
+                        <td>{formatNumber(row.totalArticles)}</td>
+                        <td>{`+${formatNumber(row.positive)} / ${formatNumber(row.neutral)} / -${formatNumber(row.negative)}`}</td>
+                        <td>
+                          {hasReadCount
+                            ? `${formatNumber(row.readCountTotal)} lượt đọc`
+                            : `${formatNumber(row.engagementTotal)} tương tác MXH`}
+                        </td>
+                        <td>{`${formatNumber(row.tier1Count)} / ${formatNumber(row.tier2Count)} / ${formatNumber(row.tier3Count)}`}</td>
+                      </tr>
+                    )
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          {Array.isArray(report.topClusters) && report.topClusters.length > 0 ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <strong>Cụm sự kiện nổi bật trong kỳ</strong>
+              {report.topClusters.map((cluster, idx) => {
+                const safeUrl = safeHttpUrl(cluster.url)
+                return (
+                  <div key={cluster.clusterId || `cl-${idx}`} className="gaip-sl-meta-row">
+                    <span style={{ opacity: 0.72 }}>
+                      {`[${safeText(cluster.publishedDate)} · ${formatNumber(cluster.articleCount)} bài]`}
+                    </span>
+                    {safeUrl ? (
+                      <a href={safeUrl} target="_blank" rel="noopener noreferrer" className="gaip-sl-link">
+                        {safeText(cluster.title, '(Không có tiêu đề)')}
+                      </a>
+                    ) : (
+                      <span>{safeText(cluster.title, '(Không có tiêu đề)')}</span>
+                    )}
+                    <span style={{ opacity: 0.72 }}>{`— ${safeText(cluster.publisher)}`}</span>
+                  </div>
+                )
+              })}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {report?.digests && report.digests.length > 0 ? (
+        <div className="gaip-sl-card">
+          <strong>{`Lịch sử Báo cáo đã lưu (${formatNumber(report.digests.length)})`}</strong>
+          <div className="gaip-sl-list">
+            {report.digests.map((d) => (
+              <div key={d.id} className="gaip-sl-item">
+                <div className="gaip-sl-topbar">
+                  <div>
+                    <strong>{safeText(d.title)}</strong>
+                    <div style={{ fontSize: 12, opacity: 0.75 }}>
+                      {`${safeText(d.dateFrom)} → ${safeText(d.dateTo)} · ${formatNumber(d.totalArticles)} bài`}
+                    </div>
+                  </div>
+                  <div className="gaip-sl-actions-row">
+                    <button
+                      type="button"
+                      className="gaip-sl-btn gaip-sl-btn-sm"
+                      onClick={() => void copyToClipboard(d.markdown)}
+                    >
+                      Sao chép MD
+                    </button>
+                    <button
+                      type="button"
+                      className="gaip-sl-btn gaip-sl-btn-sm"
+                      onClick={() =>
+                        downloadTextFile(
+                          `bao-cao-${d.dateFrom}-${d.dateTo}.md`,
+                          d.markdown,
+                          'text/markdown;charset=utf-8',
+                        )
+                      }
+                    >
+                      Tải .md
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  )
+}

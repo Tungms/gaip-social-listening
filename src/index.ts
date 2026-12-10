@@ -6,25 +6,50 @@ import { ApifyAdapter } from './adapters/apify.ts'
 import { RssNewsAdapter } from './adapters/rss-news.ts'
 import { SmccAdapter } from './adapters/smcc.ts'
 import { SocialHeatAdapter } from './adapters/socialheat.ts'
+import { ActionEngine } from './ai/action-engine.ts'
+import {
+  registerSocialListeningRoutes,
+  type ConnectionContextLike,
+} from './api/routes.ts'
 import type { ListeningRuntime } from './runtime.ts'
 import { startBackgroundPoller } from './scheduler/poller.ts'
 import { registerListeningSkills } from './skills-provider.ts'
+import { createHybridStorage } from './storage/hybrid-factory.ts'
 import { SqliteMentionRepository } from './storage/sqlite-repo.ts'
 import { openWatchlistStore } from './storage/watchlist-domain.ts'
 import { registerListeningTools } from './tools/index.ts'
-import type { MentionSource, PluginConfig } from './types.ts'
+import type { MentionSource, PluginConfig, StorageMode } from './types.ts'
 
 export type Config = PluginConfig
 export type {
+  AiActionKind,
+  AiActionRequest,
+  AiActionResponse,
   AlertHistoryRecord,
+  BackupBundle,
+  CaseChecklistItem,
+  CaseDraft,
+  CaseStatus,
   ChannelType,
   CrisisLevel,
+  CrisisPackOutput,
+  IncidentCase,
+  LabelOverride,
   MentionRecord,
   MentionSource,
+  MentionWithOverride,
   MetricSource,
+  OpportunityBriefOutput,
+  OverviewResponse,
+  PressDigestRecord,
   PublisherTier,
   RawMentionInput,
   Sentiment,
+  SocialCareChannel,
+  SocialCareReplyOutput,
+  SocialCareTag,
+  StorageBackendStatus,
+  StorageMode,
   WatchlistRecord,
 } from './types.ts'
 
@@ -53,24 +78,54 @@ export const Config: Schema<PluginConfig> = Schema.object({
   smccBaseUrl: Schema.string().default(''),
   socialheatBaseUrl: Schema.string().default(''),
   dataDir: Schema.string().default(''),
+  storageMode: Schema.union([
+    Schema.const('auto' as StorageMode),
+    Schema.const('gcp' as StorageMode),
+    Schema.const('local' as StorageMode),
+  ]).default('auto'),
+  gcpProjectId: Schema.string().default(''),
+  gcpBigQueryDataset: Schema.string().default('marcom_social_listening'),
+  gcpLocation: Schema.string().default('asia-southeast1'),
 })
 
 export async function apply(ctx: Context, config: PluginConfig): Promise<void> {
-  const dbPath = config.dataDir && config.dataDir.trim().length > 0
-    ? join(config.dataDir.trim(), 'mentions.db')
-    : dshPath('data', 'gaip-social-listening', 'mentions.db')
+  const dbPath =
+    config.dataDir && config.dataDir.trim().length > 0
+      ? join(config.dataDir.trim(), 'mentions.db')
+      : dshPath('data', 'gaip-social-listening', 'mentions.db')
 
-  const repo = new SqliteMentionRepository(dbPath)
-  ctx.effect(() => () => { repo.close() }, 'gaip-social-listening: sqlite repo')
-
+  const sqliteRepo = new SqliteMentionRepository(dbPath)
   const watchlists = await openWatchlistStore(ctx)
-  ctx.effect(() => () => watchlists.close(), 'gaip-social-listening: watchlist store')
+  const storage = await createHybridStorage({
+    ctx,
+    config,
+    sqliteRepo,
+    watchlists,
+  })
+
+  // Ensure async teardown awaits storageDomain.close() before hot-reload remounts.
+  ctx.effect(
+    () => async () => {
+      await storage.close()
+      await watchlists.close()
+      sqliteRepo.close()
+    },
+    'gaip-social-listening: storage lifecycle',
+  )
+
+  const actionEngine = new ActionEngine({ ctx })
 
   const runtime: ListeningRuntime = {
     ctx,
     config,
-    repo,
+    repo: sqliteRepo,
     watchlists,
+    workflow: storage.workflow,
+    mentionsAsync: storage.mentions,
+    storageStatus: storage.status,
+    storage,
+    actionEngine,
+    enabledSources: [...config.enabledSources],
     adapters: {
       rss_news: new RssNewsAdapter(),
       apify: new ApifyAdapter(ctx, config),
@@ -81,8 +136,14 @@ export async function apply(ctx: Context, config: PluginConfig): Promise<void> {
   }
 
   registerListeningTools(ctx, runtime)
+
   ctx.inject(['skills'], (subCtx) => {
     registerListeningSkills(subCtx)
   })
+
+  ctx.inject(['connection' as never], (connCtx) => {
+    registerSocialListeningRoutes(connCtx as unknown as ConnectionContextLike, runtime)
+  })
+
   startBackgroundPoller(runtime)
 }

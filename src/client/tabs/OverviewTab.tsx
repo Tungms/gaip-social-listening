@@ -1,0 +1,868 @@
+import type React from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import type {
+  ChannelType,
+  CrisisLevel,
+  HandledStatus,
+  MentionWithOverride,
+  OverviewClusterSummary,
+  OverviewQuery,
+  OverviewResponse,
+  Sentiment,
+  SocialCareTag,
+} from '../../types.ts'
+import {
+  fetchOverview,
+  mutateCase,
+  runAiAction,
+  saveLabelOverride,
+  triggerFetchMentions,
+} from '../api.ts'
+import { DailyTrendChart, SentimentBreakdownBar } from '../components/Charts.tsx'
+import type { ActionNavigationTarget, ClientContext } from '../types.ts'
+import {
+  CRISIS_BADGE,
+  formatNumber,
+  HANDLED_STATUS_LABEL,
+  openInChat,
+  safeHttpUrl,
+  safeText,
+  SENTIMENT_BADGE,
+  SOCIAL_CARE_BADGE,
+} from '../utils.ts'
+
+export interface OverviewTabProps {
+  ctx?: ClientContext
+  initialData?: OverviewResponse | null
+  initialError?: string | null
+  onNavigateAction?: (target: ActionNavigationTarget) => void
+  onOpenCasesChange?: (count: number) => void
+}
+
+interface OverrideDraft {
+  isRelevant: boolean
+  isOldRecycled: boolean
+  sentiment: Sentiment
+  crisisLevel: CrisisLevel
+  socialCareTag: SocialCareTag
+  handledStatus: HandledStatus
+  note: string
+}
+
+function buildClusterChatPrompt(cluster: OverviewClusterSummary): string {
+  const safeUrl = safeHttpUrl(cluster.topUrl)
+  const channels = cluster.channels.map((c) => (c === 'press' ? 'Báo chí' : 'Mạng xã hội')).join(', ')
+  return [
+    `Phân tích chi tiết cụm sự vụ Lắng nghe MXH & Báo chí: "${safeText(cluster.title)}"`,
+    `- Cấp độ: ${CRISIS_BADGE[cluster.crisisLevel].label} | Số bài: ${cluster.articleCount} | Kênh: ${channels || 'Đa kênh'} | Ngày: ${safeText(cluster.publishedDate)}`,
+    `- Nguồn tiêu biểu: ${safeText(cluster.topPublisher)}${safeUrl ? ` (${safeUrl})` : ''}`,
+    cluster.summary ? `- Tóm tắt: ${cluster.summary}` : '',
+    'Hãy đối chiếu dữ liệu sự vụ liên quan Phú Quốc / APEC và đề xuất: (1) Đánh giá rủi ro truyền thông, (2) Holding Statement & Q&A chuẩn, (3) Kịch bản phản hồi MXH hoặc cơ hội PR phù hợp.',
+  ]
+    .filter(Boolean)
+    .join('\n')
+}
+
+function buildMentionChatPrompt(m: MentionWithOverride): string {
+  const safeUrl = safeHttpUrl(m.url)
+  return [
+    `Phân tích bài viết từ kho Lắng nghe MXH & Báo chí: "${safeText(m.title)}"`,
+    `- Kênh: ${m.channelType === 'press' ? 'Báo chí' : 'Mạng xã hội'} | Nguồn: ${safeText(m.publisher)} (Tier ${m.publisherTier}) | Ngày đăng: ${safeText(m.publishedDate)}`,
+    `- Cấp độ: ${CRISIS_BADGE[m.crisisLevel].label} | Sắc thái: ${SENTIMENT_BADGE[m.sentiment ?? 'pending'].label}`,
+    safeUrl ? `- Liên kết gốc: ${safeUrl}` : '',
+    m.summary ? `- Tóm tắt: ${m.summary}` : '',
+    'Hãy đề xuất phương án xử lý truyền thông / phản hồi phù hợp trên GenAI Platform.',
+  ]
+    .filter(Boolean)
+    .join('\n')
+}
+
+export function OverviewTab({
+  ctx,
+  initialData,
+  initialError,
+  onNavigateAction,
+  onOpenCasesChange,
+}: OverviewTabProps): React.ReactElement {
+  const [data, setData] = useState<OverviewResponse | null>(initialData ?? null)
+  const [loading, setLoading] = useState<boolean>(initialData === undefined && !initialError)
+  const [error, setError] = useState<string | null>(initialError ?? null)
+  const [notice, setNotice] = useState<{ tone: 'ok' | 'error' | 'info'; text: string } | null>(null)
+  const [busyAction, setBusyAction] = useState<string | null>(null)
+
+  const [channelFilter, setChannelFilter] = useState<ChannelType | 'all'>('all')
+  const [sentimentFilter, setSentimentFilter] = useState<Sentiment | 'all'>('all')
+  const [minCrisisLevel, setMinCrisisLevel] = useState<CrisisLevel>(0)
+  const [excludeOldRecycled, setExcludeOldRecycled] = useState<boolean>(true)
+  const [onlyRelevant, setOnlyRelevant] = useState<boolean>(false)
+  const [search, setSearch] = useState<string>('')
+
+  const [editingMentionId, setEditingMentionId] = useState<string | null>(null)
+  const [overrideDraft, setOverrideDraft] = useState<OverrideDraft | null>(null)
+
+  const currentQuery = useMemo<OverviewQuery>(
+    () => ({
+      channelType: channelFilter,
+      sentiment: sentimentFilter,
+      minCrisisLevel: minCrisisLevel > 0 ? minCrisisLevel : undefined,
+      excludeOldRecycled,
+      onlyRelevant,
+      search: search.trim() || undefined,
+      limit: 80,
+    }),
+    [channelFilter, sentimentFilter, minCrisisLevel, excludeOldRecycled, onlyRelevant, search],
+  )
+
+  const loadData = useCallback(
+    async (signal?: AbortSignal) => {
+      setLoading(true)
+      setError(null)
+      try {
+        const res = await fetchOverview(currentQuery, signal)
+        setData(res)
+        onOpenCasesChange?.(res.openCasesCount)
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') return
+        setError(err instanceof Error ? err.message : 'Không thể tải dữ liệu tổng quan.')
+      } finally {
+        setLoading(false)
+      }
+    },
+    [currentQuery, onOpenCasesChange],
+  )
+
+  useEffect(() => {
+    if (initialData !== undefined || initialError !== undefined) return undefined
+    const ac = new AbortController()
+    void loadData(ac.signal)
+    return () => ac.abort()
+  }, [initialData, initialError, loadData])
+
+  const handleScanNow = async () => {
+    setBusyAction('fetch')
+    setNotice(null)
+    try {
+      const res = await triggerFetchMentions({ runTriage: false })
+      setNotice({
+        tone: 'ok',
+        text:
+          res.message ??
+          `Đã quét tin thành công: thu thập ${formatNumber(res.fetched ?? 0)} bài, lưu mới ${formatNumber(res.inserted ?? 0)} bài.`,
+      })
+      await loadData()
+    } catch (err) {
+      setNotice({
+        tone: 'error',
+        text: err instanceof Error ? err.message : 'Quét tin thất bại.',
+      })
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
+  const handleTriageBatch = async () => {
+    setBusyAction('triage')
+    setNotice(null)
+    try {
+      const res = await runAiAction({ action: 'triage_batch', maxBatchSize: 15 })
+      const analyzed = res.triageBatch?.analyzed ?? 0
+      const skipped = res.triageBatch?.skippedUserOverridden ?? 0
+      setNotice({
+        tone: 'ok',
+        text: `Phân tích AI hoàn tất: đã chấm ${formatNumber(analyzed)} bài mới${skipped > 0 ? ` (bảo toàn ${formatNumber(skipped)} bài đã chỉnh tay)` : ''}.`,
+      })
+      await loadData()
+    } catch (err) {
+      setNotice({
+        tone: 'error',
+        text: err instanceof Error ? err.message : 'Phân tích AI thất bại.',
+      })
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
+  const handleOpenChat = (prompt: string) => {
+    const res = openInChat(ctx, prompt)
+    if (!res.ok) {
+      setNotice({ tone: 'error', text: res.message })
+    }
+  }
+
+  const handleCreateCaseFromCluster = async (cluster: OverviewClusterSummary) => {
+    setBusyAction(`case-${cluster.clusterId}`)
+    setNotice(null)
+    try {
+      const res = await mutateCase({
+        action: 'create',
+        title: cluster.title,
+        clusterId: cluster.clusterId,
+        mentionIds: cluster.mentionIds,
+        severity: cluster.crisisLevel,
+        summary: cluster.summary ?? `Cụm ${cluster.articleCount} bài từ ${cluster.topPublisher}.`,
+      })
+      setNotice({ tone: 'ok', text: `Đã tạo Hồ sơ sự vụ cho "${cluster.title}".` })
+      await loadData()
+      onNavigateAction?.({
+        branch: 'crisis',
+        caseId: res.case?.id,
+        clusterId: cluster.clusterId,
+      })
+    } catch (err) {
+      setNotice({
+        tone: 'error',
+        text: err instanceof Error ? err.message : 'Không thể tạo Hồ sơ sự vụ.',
+      })
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
+  const handleCreateCaseFromMention = async (m: MentionWithOverride) => {
+    setBusyAction(`case-${m.id}`)
+    setNotice(null)
+    try {
+      const res = await mutateCase({
+        action: 'create',
+        title: m.title,
+        clusterId: m.eventClusterId ?? undefined,
+        mentionIds: [m.id],
+        severity: m.crisisLevel,
+        summary: m.summary ?? `Bài viết từ ${m.publisher} (${m.publishedDate}).`,
+      })
+      setNotice({ tone: 'ok', text: `Đã tạo Hồ sơ sự vụ từ bài "${m.title}".` })
+      await loadData()
+      onNavigateAction?.({ branch: 'crisis', caseId: res.case?.id, mentionId: m.id })
+    } catch (err) {
+      setNotice({
+        tone: 'error',
+        text: err instanceof Error ? err.message : 'Không thể tạo Hồ sơ sự vụ.',
+      })
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
+  const openInlineEditor = (m: MentionWithOverride) => {
+    setEditingMentionId(m.id)
+    setOverrideDraft({
+      isRelevant: m.isRelevant !== false,
+      isOldRecycled: Boolean(m.isOldRecycled),
+      sentiment: m.sentiment ?? 'neutral',
+      crisisLevel: m.crisisLevel,
+      socialCareTag: m.socialCareTag ?? 'normal',
+      handledStatus: m.handledStatus ?? 'new',
+      note: m.overrideNote ?? '',
+    })
+  }
+
+  const handleSaveOverride = async (mentionId: string) => {
+    if (!overrideDraft) return
+    setBusyAction(`override-${mentionId}`)
+    setNotice(null)
+    try {
+      await saveLabelOverride({
+        mentionId,
+        isRelevant: overrideDraft.isRelevant,
+        isOldRecycled: overrideDraft.isOldRecycled,
+        sentiment: overrideDraft.sentiment,
+        crisisLevel: overrideDraft.crisisLevel,
+        socialCareTag: overrideDraft.socialCareTag,
+        handledStatus: overrideDraft.handledStatus,
+        note: overrideDraft.note.trim() || undefined,
+        userOverridden: true,
+      })
+      setEditingMentionId(null)
+      setOverrideDraft(null)
+      setNotice({ tone: 'ok', text: 'Đã lưu nhãn kiểm duyệt và cập nhật KPI tức thì.' })
+      await loadData()
+    } catch (err) {
+      setNotice({
+        tone: 'error',
+        text: err instanceof Error ? err.message : 'Lưu nhãn chỉnh tay thất bại.',
+      })
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
+  const storageLabel =
+    data?.storageStatus.mode === 'gcp'
+      ? 'Cloud Run · BigQuery + Firestore'
+      : 'Lưu cục bộ SQLite'
+
+  const kpis = data?.kpis
+  const mentions = data?.mentions ?? []
+  const clusters = data?.clusters ?? []
+  const highCrisisMentions = mentions.filter((m) => m.crisisLevel >= 2).length
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+      <div className="gaip-sl-topbar">
+        <div className="gaip-sl-actions-row">
+          <span className="gaip-sl-storage-pill" data-storage-mode={data?.storageStatus.mode ?? 'local'}>
+            <span
+              style={{
+                width: 8,
+                height: 8,
+                borderRadius: 99,
+                background: data?.storageStatus.mode === 'gcp' ? '#10b981' : '#3b82f6',
+                display: 'inline-block',
+              }}
+            />
+            {storageLabel}
+          </span>
+          {data?.generatedAt ? (
+            <span style={{ fontSize: '11.5px', opacity: 0.7 }}>
+              {`Cập nhật: ${safeText(data.generatedAt.slice(0, 19).replace('T', ' '))}`}
+            </span>
+          ) : null}
+        </div>
+
+        <div className="gaip-sl-actions-row">
+          <button
+            type="button"
+            className="gaip-sl-btn gaip-sl-btn-primary"
+            disabled={busyAction !== null}
+            onClick={() => {
+              void handleScanNow()
+            }}
+          >
+            {busyAction === 'fetch' ? 'Đang quét tin...' : 'Quét tin ngay'}
+          </button>
+          <button
+            type="button"
+            className="gaip-sl-btn"
+            disabled={busyAction !== null}
+            onClick={() => {
+              void handleTriageBatch()
+            }}
+          >
+            {busyAction === 'triage' ? 'Đang phân tích AI...' : 'Phân tích AI bài mới'}
+          </button>
+          <button
+            type="button"
+            className="gaip-sl-btn"
+            disabled={loading || busyAction !== null}
+            onClick={() => {
+              void loadData()
+            }}
+          >
+            Làm mới
+          </button>
+        </div>
+      </div>
+
+      {notice ? (
+        <div className="gaip-sl-notice" data-tone={notice.tone}>
+          <span>{notice.text}</span>
+          <button
+            type="button"
+            className="gaip-sl-btn gaip-sl-btn-sm"
+            onClick={() => setNotice(null)}
+          >
+            Đóng
+          </button>
+        </div>
+      ) : null}
+
+      {error ? (
+        <div className="gaip-sl-notice" data-tone="error" role="alert">
+          <span>{error}</span>
+          <button
+            type="button"
+            className="gaip-sl-btn gaip-sl-btn-sm"
+            onClick={() => {
+              void loadData()
+            }}
+          >
+            Thử lại
+          </button>
+        </div>
+      ) : null}
+
+      <div className="gaip-sl-kpi-grid">
+        <div className="gaip-sl-card">
+          <div className="gaip-sl-kpi-label">Tổng tin đề cập trong kỳ</div>
+          <div className="gaip-sl-kpi-value">{formatNumber(kpis?.totalMentions ?? 0)}</div>
+          <div className="gaip-sl-kpi-hint">
+            {`+${formatNumber(kpis?.positive ?? 0)} tích cực · ${formatNumber(kpis?.neutral ?? 0)} trung tính · -${formatNumber(kpis?.negative ?? 0)} tiêu cực`}
+          </div>
+        </div>
+
+        <div className="gaip-sl-card">
+          <div className="gaip-sl-kpi-label">Điểm sức khỏe thương hiệu</div>
+          <div
+            className="gaip-sl-kpi-value"
+            style={{
+              color:
+                (kpis?.healthScore ?? 0) >= 70
+                  ? '#059669'
+                  : (kpis?.healthScore ?? 0) >= 45
+                    ? '#d97706'
+                    : '#dc2626',
+            }}
+          >
+            {`${formatNumber(kpis?.healthScore ?? 0)}/100`}
+          </div>
+          <div className="gaip-sl-kpi-hint">Cập nhật tức thì theo nhãn AI &amp; kiểm duyệt tay</div>
+        </div>
+
+        <div className="gaip-sl-card">
+          <div className="gaip-sl-kpi-label">Sự vụ cấp cao đang mở</div>
+          <div
+            className="gaip-sl-kpi-value"
+            style={{ color: (kpis?.openHighCrisisCases ?? 0) > 0 ? '#dc2626' : '#059669' }}
+          >
+            {formatNumber(kpis?.openHighCrisisCases ?? 0)}
+          </div>
+          <div className="gaip-sl-kpi-hint">Hồ sơ Cấp 2–3 chưa khép lại</div>
+        </div>
+
+        <div className="gaip-sl-card">
+          <div className="gaip-sl-kpi-label">Tỷ lệ đột biến 24h vs nền</div>
+          <div className="gaip-sl-kpi-value">
+            {typeof kpis?.spikeRatio24h === 'number' && Number.isFinite(kpis.spikeRatio24h)
+              ? `${kpis.spikeRatio24h.toFixed(1)}x`
+              : '—'}
+          </div>
+          <div className="gaip-sl-kpi-hint">
+            {`${formatNumber(kpis?.pending ?? 0)} bài đang chờ AI phân tích`}
+          </div>
+        </div>
+      </div>
+
+      <div className="gaip-sl-charts-grid">
+        <DailyTrendChart series={data?.dailySeries ?? []} />
+        <SentimentBreakdownBar
+          positive={kpis?.positive ?? 0}
+          neutral={kpis?.neutral ?? 0}
+          negative={kpis?.negative ?? 0}
+          pending={kpis?.pending ?? 0}
+          crisisCount={highCrisisMentions}
+        />
+      </div>
+
+      <div className="gaip-sl-filter-bar">
+        <select
+          aria-label="Lọc theo kênh"
+          className="gaip-sl-select"
+          value={channelFilter}
+          onChange={(e) => setChannelFilter(e.target.value as ChannelType | 'all')}
+        >
+          <option value="all">Tất cả kênh</option>
+          <option value="press">Báo chí</option>
+          <option value="social">Mạng xã hội</option>
+        </select>
+
+        <select
+          aria-label="Lọc theo sắc thái"
+          className="gaip-sl-select"
+          value={sentimentFilter}
+          onChange={(e) => setSentimentFilter(e.target.value as Sentiment | 'all')}
+        >
+          <option value="all">Tất cả sắc thái</option>
+          <option value="positive">Tích cực</option>
+          <option value="neutral">Trung tính</option>
+          <option value="negative">Tiêu cực</option>
+        </select>
+
+        <select
+          aria-label="Lọc theo cấp độ khủng hoảng"
+          className="gaip-sl-select"
+          value={String(minCrisisLevel)}
+          onChange={(e) => setMinCrisisLevel(Number(e.target.value) as CrisisLevel)}
+        >
+          <option value="0">Mọi cấp độ (0–3)</option>
+          <option value="1">Từ Cấp 1 · Lưu ý</option>
+          <option value="2">Từ Cấp 2 · Cảnh báo sớm</option>
+          <option value="3">Chỉ Cấp 3 · Khẩn cấp</option>
+        </select>
+
+        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12 }}>
+          <input
+            type="checkbox"
+            checked={excludeOldRecycled}
+            onChange={(e) => setExcludeOldRecycled(e.target.checked)}
+          />
+          Ẩn tin cũ đào lại
+        </label>
+
+        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12 }}>
+          <input
+            type="checkbox"
+            checked={onlyRelevant}
+            onChange={(e) => setOnlyRelevant(e.target.checked)}
+          />
+          Ẩn bài lan man
+        </label>
+
+        <input
+          type="search"
+          aria-label="Tìm kiếm từ khóa tiếng Việt"
+          className="gaip-sl-input"
+          placeholder="Tìm từ khóa (Phú Quốc, APEC, cáp treo...)"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          style={{ flex: 1, minWidth: 200 }}
+        />
+      </div>
+
+      {loading && !data ? (
+        <div className="gaip-sl-empty">Đang tải dữ liệu Lắng nghe MXH &amp; Báo chí...</div>
+      ) : null}
+
+      {clusters.length > 0 ? (
+        <div className="gaip-sl-card">
+          <div className="gaip-sl-meta-row" style={{ justifyContent: 'space-between' }}>
+            <strong>{`Cụm sự vụ nổi bật (${formatNumber(clusters.length)})`}</strong>
+            <span style={{ opacity: 0.72 }}>Gom cụm đa kênh trong cửa sổ 48 giờ</span>
+          </div>
+          <div className="gaip-sl-list">
+            {clusters.map((cluster) => {
+              const cBadge = CRISIS_BADGE[cluster.crisisLevel] ?? CRISIS_BADGE[0]
+              const sBadge = SENTIMENT_BADGE[cluster.sentiment ?? 'pending']
+              const safeUrl = safeHttpUrl(cluster.topUrl)
+              return (
+                <div key={cluster.clusterId} className="gaip-sl-item">
+                  <div className="gaip-sl-meta-row">
+                    <span
+                      className="gaip-sl-badge"
+                      style={{ background: cBadge.bg, color: cBadge.fg, borderColor: cBadge.border }}
+                    >
+                      {cBadge.label}
+                    </span>
+                    <span
+                      className="gaip-sl-badge"
+                      style={{ background: sBadge.bg, color: sBadge.fg, borderColor: sBadge.border }}
+                    >
+                      {sBadge.label}
+                    </span>
+                    <span style={{ opacity: 0.75 }}>
+                      {`${safeText(cluster.publishedDate)} · ${formatNumber(cluster.articleCount)} bài · ${safeText(cluster.topPublisher)}`}
+                    </span>
+                  </div>
+
+                  {safeUrl ? (
+                    <a
+                      href={safeUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="gaip-sl-link"
+                    >
+                      {safeText(cluster.title, '(Không có tiêu đề)')}
+                    </a>
+                  ) : (
+                    <strong>{safeText(cluster.title, '(Không có tiêu đề)')}</strong>
+                  )}
+
+                  {cluster.summary ? (
+                    <div style={{ fontSize: '12.5px', opacity: 0.85 }}>{cluster.summary}</div>
+                  ) : null}
+
+                  <div className="gaip-sl-actions-row">
+                    <button
+                      type="button"
+                      className="gaip-sl-btn gaip-sl-btn-sm"
+                      disabled={busyAction !== null}
+                      onClick={() => {
+                        void handleCreateCaseFromCluster(cluster)
+                      }}
+                    >
+                      {cluster.caseId ? 'Xem Hồ sơ sự vụ' : 'Tạo Hồ sơ sự vụ'}
+                    </button>
+                    {cluster.sentiment === 'positive' ? (
+                      <button
+                        type="button"
+                        className="gaip-sl-btn gaip-sl-btn-sm"
+                        onClick={() =>
+                          onNavigateAction?.({
+                            branch: 'opportunity',
+                            clusterId: cluster.clusterId,
+                          })
+                        }
+                      >
+                        Khai thác Cơ hội PR
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="gaip-sl-btn gaip-sl-btn-sm"
+                      onClick={() => handleOpenChat(buildClusterChatPrompt(cluster))}
+                    >
+                      Mở trong Chat
+                    </button>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      ) : null}
+
+      <div className="gaip-sl-card">
+        <div className="gaip-sl-meta-row" style={{ justifyContent: 'space-between' }}>
+          <strong>{`Luồng tin bài chi tiết (${formatNumber(mentions.length)})`}</strong>
+          <span style={{ opacity: 0.72 }}>Chỉnh nhãn AI trực tiếp tại chỗ (Human-in-the-loop)</span>
+        </div>
+
+        {mentions.length === 0 ? (
+          <div className="gaip-sl-empty">
+            Chưa có bài viết nào khớp điều kiện lọc hiện tại. Hãy bấm &ldquo;Quét tin ngay&rdquo; hoặc nới lỏng bộ lọc.
+          </div>
+        ) : (
+          <div className="gaip-sl-list">
+            {mentions.map((m) => {
+              const cBadge = CRISIS_BADGE[m.crisisLevel] ?? CRISIS_BADGE[0]
+              const sBadge = SENTIMENT_BADGE[m.sentiment ?? 'pending']
+              const scBadge = m.socialCareTag ? SOCIAL_CARE_BADGE[m.socialCareTag] : null
+              const safeUrl = safeHttpUrl(m.url)
+              const isEditing = editingMentionId === m.id && overrideDraft !== null
+
+              return (
+                <div key={m.id} className="gaip-sl-item">
+                  <div className="gaip-sl-meta-row">
+                    <span
+                      className="gaip-sl-badge"
+                      style={{ background: cBadge.bg, color: cBadge.fg, borderColor: cBadge.border }}
+                    >
+                      {cBadge.label}
+                    </span>
+                    <span
+                      className="gaip-sl-badge"
+                      style={{ background: sBadge.bg, color: sBadge.fg, borderColor: sBadge.border }}
+                    >
+                      {sBadge.label}
+                    </span>
+                    <span className="gaip-sl-badge" style={{ borderColor: 'var(--sl-border)' }}>
+                      {`Tier ${safeText(m.publisherTier)}`}
+                    </span>
+                    {scBadge && m.socialCareTag !== 'normal' ? (
+                      <span
+                        className="gaip-sl-badge"
+                        style={{
+                          background: scBadge.bg,
+                          color: scBadge.fg,
+                          borderColor: scBadge.border,
+                        }}
+                      >
+                        {scBadge.label}
+                      </span>
+                    ) : null}
+                    {m.userOverridden ? (
+                      <span
+                        className="gaip-sl-badge"
+                        style={{
+                          background: 'rgba(37, 99, 235, 0.12)',
+                          color: '#1d4ed8',
+                          borderColor: 'rgba(37, 99, 235, 0.35)',
+                        }}
+                      >
+                        Đã kiểm duyệt
+                      </span>
+                    ) : null}
+                    {m.isOldRecycled ? (
+                      <span className="gaip-sl-badge" style={{ borderColor: 'var(--sl-border)' }}>
+                        Tin cũ đào lại
+                      </span>
+                    ) : null}
+                    <span style={{ opacity: 0.72 }}>
+                      {`${safeText(m.publishedDate)} · ${safeText(m.publisher)} · ${m.channelType === 'press' ? 'Báo chí' : 'MXH'}`}
+                    </span>
+                  </div>
+
+                  {safeUrl ? (
+                    <a
+                      href={safeUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="gaip-sl-link"
+                    >
+                      {safeText(m.title, '(Không có tiêu đề)')}
+                    </a>
+                  ) : (
+                    <strong>{safeText(m.title, '(Không có tiêu đề)')}</strong>
+                  )}
+
+                  {m.summary ? (
+                    <div style={{ fontSize: '12.5px', opacity: 0.85 }}>{m.summary}</div>
+                  ) : null}
+
+                  <div className="gaip-sl-actions-row">
+                    <button
+                      type="button"
+                      className="gaip-sl-btn gaip-sl-btn-sm"
+                      onClick={() => (isEditing ? setEditingMentionId(null) : openInlineEditor(m))}
+                    >
+                      {isEditing ? 'Đóng chỉnh nhãn' : 'Chỉnh nhãn AI'}
+                    </button>
+                    <button
+                      type="button"
+                      className="gaip-sl-btn gaip-sl-btn-sm"
+                      disabled={busyAction !== null}
+                      onClick={() => {
+                        void handleCreateCaseFromMention(m)
+                      }}
+                    >
+                      Tạo Hồ sơ sự vụ
+                    </button>
+                    {m.sentiment === 'positive' ? (
+                      <button
+                        type="button"
+                        className="gaip-sl-btn gaip-sl-btn-sm"
+                        onClick={() =>
+                          onNavigateAction?.({ branch: 'opportunity', mentionId: m.id })
+                        }
+                      >
+                        Sinh gói PR &amp; Video
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="gaip-sl-btn gaip-sl-btn-sm"
+                        onClick={() =>
+                          onNavigateAction?.({ branch: 'social_care', mentionId: m.id })
+                        }
+                      >
+                        Soạn Reply MXH
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="gaip-sl-btn gaip-sl-btn-sm"
+                      onClick={() => handleOpenChat(buildMentionChatPrompt(m))}
+                    >
+                      Mở trong Chat
+                    </button>
+                  </div>
+
+                  {isEditing && overrideDraft ? (
+                    <div className="gaip-sl-draft-box" style={{ marginTop: 4 }}>
+                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                        <select
+                          aria-label="Sắc thái bài viết"
+                          className="gaip-sl-select"
+                          value={overrideDraft.sentiment}
+                          onChange={(e) =>
+                            setOverrideDraft({
+                              ...overrideDraft,
+                              sentiment: e.target.value as Sentiment,
+                            })
+                          }
+                        >
+                          <option value="positive">Tích cực</option>
+                          <option value="neutral">Trung tính</option>
+                          <option value="negative">Tiêu cực</option>
+                        </select>
+
+                        <select
+                          aria-label="Cấp độ khủng hoảng"
+                          className="gaip-sl-select"
+                          value={String(overrideDraft.crisisLevel)}
+                          onChange={(e) =>
+                            setOverrideDraft({
+                              ...overrideDraft,
+                              crisisLevel: Number(e.target.value) as CrisisLevel,
+                            })
+                          }
+                        >
+                          <option value="0">Cấp 0 · Bình thường</option>
+                          <option value="1">Cấp 1 · Lưu ý</option>
+                          <option value="2">Cấp 2 · Cảnh báo sớm</option>
+                          <option value="3">Cấp 3 · Khẩn cấp</option>
+                        </select>
+
+                        <select
+                          aria-label="Phân loại nguồn MXH"
+                          className="gaip-sl-select"
+                          value={overrideDraft.socialCareTag}
+                          onChange={(e) =>
+                            setOverrideDraft({
+                              ...overrideDraft,
+                              socialCareTag: e.target.value as SocialCareTag,
+                            })
+                          }
+                        >
+                          <option value="normal">Thông thường</option>
+                          <option value="real_customer">Khách thật</option>
+                          <option value="seeding_suspect">Nghi Seeding</option>
+                          <option value="rumor">Tin đồn / Chưa kiểm chứng</option>
+                        </select>
+
+                        <select
+                          aria-label="Trạng thái xử lý"
+                          className="gaip-sl-select"
+                          value={overrideDraft.handledStatus}
+                          onChange={(e) =>
+                            setOverrideDraft({
+                              ...overrideDraft,
+                              handledStatus: e.target.value as HandledStatus,
+                            })
+                          }
+                        >
+                          {(Object.keys(HANDLED_STATUS_LABEL) as HandledStatus[]).map((st) => (
+                            <option key={st} value={st}>
+                              {HANDLED_STATUS_LABEL[st]}
+                            </option>
+                          ))}
+                        </select>
+
+                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12 }}>
+                          <input
+                            type="checkbox"
+                            checked={overrideDraft.isRelevant}
+                            onChange={(e) =>
+                              setOverrideDraft({ ...overrideDraft, isRelevant: e.target.checked })
+                            }
+                          />
+                          Đúng chủ đề
+                        </label>
+
+                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12 }}>
+                          <input
+                            type="checkbox"
+                            checked={overrideDraft.isOldRecycled}
+                            onChange={(e) =>
+                              setOverrideDraft({
+                                ...overrideDraft,
+                                isOldRecycled: e.target.checked,
+                              })
+                            }
+                          />
+                          Tin cũ đào lại
+                        </label>
+                      </div>
+
+                      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                        <input
+                          type="text"
+                          className="gaip-sl-input"
+                          placeholder="Ghi chú kiểm duyệt (tùy chọn)..."
+                          value={overrideDraft.note}
+                          onChange={(e) =>
+                            setOverrideDraft({ ...overrideDraft, note: e.target.value })
+                          }
+                          style={{ flex: 1, minWidth: 200 }}
+                        />
+                        <button
+                          type="button"
+                          className="gaip-sl-btn gaip-sl-btn-primary gaip-sl-btn-sm"
+                          disabled={busyAction !== null}
+                          onClick={() => {
+                            void handleSaveOverride(m.id)
+                          }}
+                        >
+                          {busyAction === `override-${m.id}` ? 'Đang lưu...' : 'Lưu nhãn'}
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              )
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}

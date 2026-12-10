@@ -1,12 +1,16 @@
 import type {
   AnalysisStatus,
+  CaseListFilter,
   ChannelType,
   CrisisLevel,
   MentionRecord,
   MetricSource,
   PublisherTier,
   Sentiment,
+  WorkflowStateStore,
 } from '../types.ts'
+
+export type { CaseListFilter, WorkflowStateStore }
 
 export interface UpsertSummary {
   inserted: number
@@ -136,4 +140,21 @@ export interface MentionRepository {
   countByPublishedWindow(fromIso: string, toIso: string): number
   findRecentForClustering(windowStartIso: string, limit?: number): RecentClusterCandidate[]
   close(): void
+}
+
+export interface AsyncMentionRepository {
+  upsertMany(mentions: readonly MentionRecord[]): Promise<UpsertSummary> | UpsertSummary
+  getByIds(ids: readonly string[]): Promise<MentionRecord[]> | MentionRecord[]
+  updateMediaText(id: string, mediaText: string, contentIfEmpty?: string): Promise<boolean> | boolean
+  saveAnalysis(
+    items: readonly AnalysisUpdate[],
+  ): Promise<{ updated: number; highCrisisIds: string[] }> | { updated: number; highCrisisIds: string[] }
+  query(filter: MentionQueryFilter): Promise<MentionQueryResult> | MentionQueryResult
+  dailyPressReport(options: DailyPressReportOptions): Promise<DailyPressReport> | DailyPressReport
+  countByPublishedWindow(fromIso: string, toIso: string): Promise<number> | number
+  findRecentForClustering(
+    windowStartIso: string,
+    limit?: number,
+  ): Promise<RecentClusterCandidate[]> | RecentClusterCandidate[]
+  close(): Promise<void> | void
 }

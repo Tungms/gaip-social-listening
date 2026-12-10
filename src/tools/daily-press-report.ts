@@ -226,12 +226,15 @@ export function createDailyPressReportTool(runtime: ListeningRuntime): ToolDefin
         keywords = wl.keywords
       }
 
-      const report = runtime.repo.dailyPressReport({
+      const reportOptions = {
         dateFrom,
         dateTo,
         keywords,
         includeUnanalyzed: args.includeUnanalyzed,
-      })
+      }
+      const report = runtime.storage
+        ? await runtime.storage.getEffectiveDailyPressReport(reportOptions)
+        : runtime.repo.dailyPressReport(reportOptions)
 
       return {
         dateFrom: report.dateFrom,

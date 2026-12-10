@@ -1,0 +1,1948 @@
+import { createHash, randomUUID } from 'node:crypto'
+import { credentialRef, resolveCredentialRef } from '@deepseek-ai/dsh-credentials'
+import { z } from 'zod'
+import { ActionEngineError } from '../ai/action-engine.ts'
+import { assertSafePublicUrl } from '../pipeline/media.ts'
+import { assignEventClusters, normalizeMention, toVietnamIso } from '../pipeline/normalize.ts'
+import type { ListeningRuntime } from '../runtime.ts'
+import { buildDailyPressReportFromMentions } from '../storage/bigquery-repo.ts'
+import { applyOverride } from '../storage/hybrid-factory.ts'
+import type { DailyPressReport, WorkflowStateStore } from '../storage/repository.ts'
+import { buildAlertDedupKey } from '../tools/send-alert.ts'
+import {
+  aiActionRequestSchema,
+  backupBundleSchema,
+  caseChecklistItemSchema,
+  caseStatusSchema,
+  channelTypeSchema,
+  crisisLevelSchema,
+  handledStatusSchema,
+  mentionSourceSchema,
+  overviewQuerySchema,
+  sentimentSchema,
+  socialCareTagSchema,
+  watchlistRecordSchema,
+  type AiActionResponse,
+  type AlertChannel,
+  type AlertHistoryRecord,
+  type CaseChecklistItem,
+  type CaseDraft,
+  type CaseStatus,
+  type ChannelType,
+  type CrisisLevel,
+  type DailyTrendPoint,
+  type IncidentCase,
+  type LabelOverride,
+  type MentionRecord,
+  type MentionSource,
+  type MentionWithOverride,
+  type OverviewClusterSummary,
+  type OverviewKpis,
+  type OverviewQuery,
+  type OverviewResponse,
+  type PressDigestRecord,
+  type Sentiment,
+  type SocialCareChannel,
+  type StorageBackendStatus,
+} from '../types.ts'
+
+export type ConnectionFetchMethod = 'GET' | 'HEAD' | 'POST'
+export type ConnectionRequestBodyMode = 'buffered' | 'streaming'
+
+export interface ConnectionFetchRoute {
+  readonly path: string
+  readonly methods: readonly ConnectionFetchMethod[]
+  readonly requestBody: ConnectionRequestBodyMode
+  readonly fetch: (request: Request) => Promise<Response>
+}
+
+export interface HostConnectionFetchLike {
+  register(route: ConnectionFetchRoute): () => Promise<void> | void
+}
+
+export interface ConnectionContextLike {
+  readonly connection: {
+    readonly fetch: HostConnectionFetchLike
+  }
+  effect?: (
+    fn: () => (() => Promise<void> | void) | void,
+    label?: string,
+  ) => unknown
+}
+
+export const SOCIAL_LISTENING_ROUTE_PATHS = [
+  '/api/social-listening/overview',
+  '/api/social-listening/fetch',
+  '/api/social-listening/override',
+  '/api/social-listening/cases',
+  '/api/social-listening/ai-action',
+  '/api/social-listening/report',
+  '/api/social-listening/watchlists',
+  '/api/social-listening/alert',
+  '/api/social-listening/backup',
+] as const
+
+const NO_STORE_HEADERS = { 'cache-control': 'no-store' } as const
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/
+const WEBHOOK_TIMEOUT_MS = 10_000
+const TEAMS_WORKFLOW_URL_RE = /logic\.azure\.com|powerplatform\.com|environment\.api\.powerplatform/i
+
+// ---------------------------------------------------------------------------
+// Input validation schemas
+// ---------------------------------------------------------------------------
+
+const isoDateStringSchema = z.string().regex(ISO_DATE_RE, 'Yêu cầu định dạng ngày YYYY-MM-DD')
+
+const fetchRequestSchema = z.object({
+  watchlistId: z.string().min(1).optional(),
+  keywords: z.array(z.string().min(1)).optional(),
+  sources: z.array(mentionSourceSchema).optional(),
+  sinceHours: z.number().int().min(1).max(720).optional(),
+  limit: z.number().int().min(1).max(200).optional(),
+  runTriage: z.boolean().optional(),
+})
+
+const overrideRequestSchema = z.object({
+  mentionId: z.string().min(1, 'Thiếu mentionId'),
+  isRelevant: z.boolean().optional(),
+  isOldRecycled: z.boolean().optional(),
+  sentiment: sentimentSchema.optional(),
+  crisisLevel: crisisLevelSchema.optional(),
+  topic: z.string().optional(),
+  summary: z.string().optional(),
+  socialCareTag: socialCareTagSchema.optional(),
+  handledStatus: handledStatusSchema.optional(),
+  userOverridden: z.boolean().optional(),
+  note: z.string().optional(),
+})
+
+const checklistInputSchema = z.object({
+  id: z.string().min(1).optional(),
+  window: z.string().min(1),
+  department: z.string().min(1),
+  action: z.string().min(1),
+  done: z.boolean().optional(),
+  updatedAt: z.string().optional(),
+})
+
+const casesPostSchema = z.discriminatedUnion('action', [
+  z.object({
+    action: z.literal('create'),
+    title: z.string().min(1).optional(),
+    clusterId: z.string().optional(),
+    mentionIds: z.array(z.string().min(1)).optional(),
+    severity: crisisLevelSchema.optional(),
+    assignee: z.string().optional(),
+    summary: z.string().optional(),
+    notes: z.string().optional(),
+    checklist: z.array(checklistInputSchema).optional(),
+  }),
+  z.object({
+    action: z.literal('update'),
+    id: z.string().min(1).optional(),
+    caseId: z.string().min(1).optional(),
+    title: z.string().min(1).optional(),
+    status: caseStatusSchema.optional(),
+    severity: crisisLevelSchema.optional(),
+    assignee: z.string().optional(),
+    summary: z.string().optional(),
+    notes: z.string().optional(),
+    mentionIds: z.array(z.string().min(1)).optional(),
+    checklist: z.array(caseChecklistItemSchema).optional(),
+  }),
+  z.object({
+    action: z.literal('toggle_checklist'),
+    id: z.string().min(1).optional(),
+    caseId: z.string().min(1).optional(),
+    checklistItemId: z.string().min(1),
+    done: z.boolean().optional(),
+  }),
+  z.object({
+    action: z.literal('delete'),
+    id: z.string().min(1).optional(),
+    caseId: z.string().min(1).optional(),
+  }),
+])
+
+const reportPostSchema = z.object({
+  dateFrom: isoDateStringSchema,
+  dateTo: isoDateStringSchema,
+  channelType: z.enum(['press', 'social', 'all']).optional(),
+  title: z.string().min(1).optional(),
+  saveDigest: z.boolean().optional(),
+  includeUnanalyzed: z.boolean().optional(),
+})
+
+const watchlistsPostSchema = z.discriminatedUnion('action', [
+  z.object({
+    action: z.literal('upsert'),
+    watchlist: watchlistRecordSchema,
+  }),
+  z.object({
+    action: z.literal('delete'),
+    id: z.string().min(1).optional(),
+    watchlistId: z.string().min(1).optional(),
+  }),
+  z.object({
+    action: z.literal('toggle_source'),
+    enabledSources: z.array(mentionSourceSchema),
+  }),
+])
+
+const alertPostSchema = z.discriminatedUnion('action', [
+  z.object({
+    action: z.literal('mark_read'),
+    alertId: z.string().min(1),
+  }),
+  z.object({
+    action: z.literal('send_webhook'),
+    caseId: z.string().min(1).optional(),
+    clusterId: z.string().min(1).optional(),
+    level: z.union([z.literal(1), z.literal(2), z.literal(3)]),
+    title: z.string().min(1),
+    summary: z.string().min(1),
+    mentionIds: z.array(z.string().min(1)).optional(),
+    recommendedAction: z.string().optional(),
+    dryRun: z.boolean().optional(),
+  }),
+])
+
+// ---------------------------------------------------------------------------
+// Response & Error Helpers
+// ---------------------------------------------------------------------------
+
+function jsonOk<T>(data: T, status = 200): Response {
+  return Response.json({ ok: true, data }, { status, headers: NO_STORE_HEADERS })
+}
+
+function jsonError(status: number, code: string, message: string, details?: unknown): Response {
+  return Response.json(
+    {
+      ok: false,
+      error: {
+        code,
+        message,
+        ...(details !== undefined ? { details } : {}),
+      },
+    },
+    { status, headers: NO_STORE_HEADERS },
+  )
+}
+
+function isAbortError(error: unknown, signal?: AbortSignal): boolean {
+  if (signal?.aborted) return true
+  if (error instanceof ActionEngineError && error.code === 'LLM_ABORTED') return true
+  if (error instanceof Error && (error.name === 'AbortError' || error.message === 'The operation was aborted')) {
+    return true
+  }
+  return false
+}
+
+function checkAborted(signal?: AbortSignal): Response | null {
+  if (signal?.aborted) {
+    return jsonError(499, 'ABORTED', 'Yêu cầu đã bị hủy bởi người dùng.')
+  }
+  return null
+}
+
+async function readJsonBody(request: Request): Promise<{ ok: true; value: unknown } | { ok: false; response: Response }> {
+  const aborted = checkAborted(request.signal)
+  if (aborted) return { ok: false, response: aborted }
+  try {
+    const raw = await request.text()
+    if (!raw.trim()) {
+      return { ok: true, value: {} }
+    }
+    return { ok: true, value: JSON.parse(raw) }
+  } catch (error) {
+    if (isAbortError(error, request.signal)) {
+      return { ok: false, response: jsonError(499, 'ABORTED', 'Yêu cầu đã bị hủy.') }
+    }
+    return {
+      ok: false,
+      response: jsonError(400, 'INVALID_INPUT', 'Nội dung JSON gửi lên không hợp lệ.'),
+    }
+  }
+}
+
+function formatZodIssues(error: z.ZodError): Array<{ path: string; message: string }> {
+  return error.issues.slice(0, 8).map((issue) => ({
+    path: issue.path.join('.') || 'root',
+    message: issue.message,
+  }))
+}
+
+function dedupeStrings(items: readonly string[]): string[] {
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const raw of items) {
+    const trimmed = raw.trim()
+    if (!trimmed || seen.has(trimmed)) continue
+    seen.add(trimmed)
+    out.push(trimmed)
+  }
+  return out
+}
+
+function requireWorkflow(runtime: ListeningRuntime): WorkflowStateStore {
+  if (!runtime.workflow) {
+    throw new Error('Kho trạng thái sự vụ (workflow) chưa được khởi tạo.')
+  }
+  return runtime.workflow
+}
+
+function getStorageStatus(runtime: ListeningRuntime): StorageBackendStatus {
+  return (
+    runtime.storageStatus ??
+    runtime.storage?.status ?? {
+      mode: 'local',
+      mentionsBackend: 'sqlite',
+      workflowBackend: 'local',
+    }
+  )
+}
+
+function getEnabledSources(runtime: ListeningRuntime): MentionSource[] {
+  return runtime.enabledSources ? [...runtime.enabledSources] : [...runtime.config.enabledSources]
+}
+
+async function queryEffectiveMentions(
+  runtime: ListeningRuntime,
+  query: OverviewQuery,
+): Promise<MentionWithOverride[]> {
+  const baseFilter = {
+    dateFrom: query.dateFrom,
+    dateTo: query.dateTo,
+    channelType: query.channelType && query.channelType !== 'all' ? query.channelType : undefined,
+    sentiment: query.sentiment && query.sentiment !== 'all' ? query.sentiment : undefined,
+    minCrisisLevel: query.minCrisisLevel,
+    onlyRelevant: query.onlyRelevant,
+    excludeOldRecycled: query.excludeOldRecycled,
+    search: query.search,
+    limit: Math.max(1, Math.min(200, query.limit ?? 80)),
+  }
+
+  let items: MentionWithOverride[]
+  if (runtime.storage) {
+    const res = await runtime.storage.getEffectiveMentions(baseFilter)
+    items = res.items
+  } else {
+    const base = runtime.mentionsAsync
+      ? await runtime.mentionsAsync.query({ ...baseFilter, limit: 200 })
+      : runtime.repo.query({ ...baseFilter, limit: 200 })
+    const overrides = runtime.workflow ? await runtime.workflow.listOverrides() : []
+    const overrideMap = new Map(overrides.map((o) => [o.mentionId, o]))
+    items = base.items
+      .map((m) => applyOverride(m, overrideMap.get(m.id)))
+      .filter((m) => {
+        if (baseFilter.sentiment && m.sentiment !== baseFilter.sentiment) return false
+        if (baseFilter.minCrisisLevel !== undefined && m.crisisLevel < baseFilter.minCrisisLevel) return false
+        if (baseFilter.onlyRelevant === true && m.isRelevant !== true) return false
+        if (baseFilter.excludeOldRecycled === true && m.isOldRecycled) return false
+        return true
+      })
+      .slice(0, baseFilter.limit)
+  }
+
+  return items.filter((m) => {
+    if (query.socialCareTag && query.socialCareTag !== 'all') {
+      if ((m.socialCareTag ?? 'normal') !== query.socialCareTag) return false
+    }
+    if (query.handledStatus && query.handledStatus !== 'all') {
+      if ((m.handledStatus ?? 'new') !== query.handledStatus) return false
+    }
+    return true
+  })
+}
+
+function parseBoolParam(raw: string | null): boolean | undefined | 'invalid' {
+  if (raw === null) return undefined
+  if (raw === 'true' || raw === '1') return true
+  if (raw === 'false' || raw === '0') return false
+  return 'invalid'
+}
+
+function parseOverviewQuery(url: URL): { ok: true; data: OverviewQuery } | { ok: false; response: Response } {
+  const sp = url.searchParams
+  const rawObj: Record<string, unknown> = {}
+
+  const dateFrom = sp.get('dateFrom')
+  if (dateFrom !== null) {
+    if (!ISO_DATE_RE.test(dateFrom)) {
+      return { ok: false, response: jsonError(400, 'INVALID_INPUT', 'Tham số dateFrom phải có định dạng YYYY-MM-DD.') }
+    }
+    rawObj.dateFrom = dateFrom
+  }
+
+  const dateTo = sp.get('dateTo')
+  if (dateTo !== null) {
+    if (!ISO_DATE_RE.test(dateTo)) {
+      return { ok: false, response: jsonError(400, 'INVALID_INPUT', 'Tham số dateTo phải có định dạng YYYY-MM-DD.') }
+    }
+    rawObj.dateTo = dateTo
+  }
+
+  const channelType = sp.get('channelType')
+  if (channelType !== null) rawObj.channelType = channelType
+
+  const sentiment = sp.get('sentiment')
+  if (sentiment !== null) rawObj.sentiment = sentiment
+
+  const minCrisisRaw = sp.get('minCrisisLevel')
+  if (minCrisisRaw !== null) {
+    const parsedNum = Number(minCrisisRaw)
+    if (!Number.isInteger(parsedNum)) {
+      return { ok: false, response: jsonError(400, 'INVALID_INPUT', 'Tham số minCrisisLevel phải là số nguyên 0–3.') }
+    }
+    rawObj.minCrisisLevel = parsedNum
+  }
+
+  const socialCareTag = sp.get('socialCareTag')
+  if (socialCareTag !== null) rawObj.socialCareTag = socialCareTag
+
+  const handledStatus = sp.get('handledStatus')
+  if (handledStatus !== null) rawObj.handledStatus = handledStatus
+
+  const onlyRelevant = parseBoolParam(sp.get('onlyRelevant'))
+  if (onlyRelevant === 'invalid') {
+    return { ok: false, response: jsonError(400, 'INVALID_INPUT', 'Tham số onlyRelevant phải là true/false.') }
+  }
+  if (onlyRelevant !== undefined) rawObj.onlyRelevant = onlyRelevant
+
+  const excludeOldRecycled = parseBoolParam(sp.get('excludeOldRecycled'))
+  if (excludeOldRecycled === 'invalid') {
+    return { ok: false, response: jsonError(400, 'INVALID_INPUT', 'Tham số excludeOldRecycled phải là true/false.') }
+  }
+  if (excludeOldRecycled !== undefined) rawObj.excludeOldRecycled = excludeOldRecycled
+
+  const search = sp.get('search')
+  if (search !== null && search.trim()) rawObj.search = search.trim()
+
+  const limitRaw = sp.get('limit')
+  if (limitRaw !== null) {
+    const parsedLimit = Number(limitRaw)
+    if (!Number.isInteger(parsedLimit)) {
+      return { ok: false, response: jsonError(400, 'INVALID_INPUT', 'Tham số limit phải là số nguyên.') }
+    }
+    rawObj.limit = parsedLimit
+  }
+
+  const parsed = overviewQuerySchema.safeParse(rawObj)
+  if (!parsed.success) {
+    return {
+      ok: false,
+      response: jsonError(400, 'INVALID_INPUT', 'Tham số truy vấn tổng quan không hợp lệ.', formatZodIssues(parsed.error)),
+    }
+  }
+  return { ok: true, data: parsed.data }
+}
+
+function buildDailySeries(mentions: readonly MentionWithOverride[]): DailyTrendPoint[] {
+  const byDate = new Map<string, DailyTrendPoint>()
+  for (const m of mentions) {
+    const date = m.publishedDate || 'unknown'
+    let row = byDate.get(date)
+    if (!row) {
+      row = { date, total: 0, press: 0, social: 0, positive: 0, neutral: 0, negative: 0 }
+      byDate.set(date, row)
+    }
+    row.total += 1
+    if (m.channelType === 'press') row.press += 1
+    else row.social += 1
+    if (m.sentiment === 'positive') row.positive += 1
+    else if (m.sentiment === 'neutral') row.neutral += 1
+    else if (m.sentiment === 'negative') row.negative += 1
+  }
+  return [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date))
+}
+
+function buildClusterSummaries(
+  mentions: readonly MentionWithOverride[],
+  cases: readonly IncidentCase[],
+): OverviewClusterSummary[] {
+  const caseByCluster = new Map<string, string>()
+  for (const c of cases) {
+    if (c.clusterId && !caseByCluster.has(c.clusterId)) {
+      caseByCluster.set(c.clusterId, c.id)
+    }
+  }
+
+  const groups = new Map<string, MentionWithOverride[]>()
+  for (const m of mentions) {
+    const cid = m.eventClusterId || m.id
+    const arr = groups.get(cid)
+    if (arr) arr.push(m)
+    else groups.set(cid, [m])
+  }
+
+  const clusters: OverviewClusterSummary[] = []
+  for (const [clusterId, items] of groups.entries()) {
+    const sorted = [...items].sort((a, b) => {
+      if (b.crisisLevel !== a.crisisLevel) return b.crisisLevel - a.crisisLevel
+      if (a.publisherTier !== b.publisherTier) return a.publisherTier - b.publisherTier
+      return b.publishedAt.localeCompare(a.publishedAt)
+    })
+    const lead = sorted[0]!
+    const channelSet = new Set<ChannelType>(items.map((m) => m.channelType))
+    let maxCrisis: CrisisLevel = 0
+    let engagementTotal = 0
+    let negCount = 0
+    let posCount = 0
+    for (const m of items) {
+      if (m.crisisLevel > maxCrisis) maxCrisis = m.crisisLevel
+      engagementTotal += m.engagementTotal
+      if (m.sentiment === 'negative') negCount += 1
+      else if (m.sentiment === 'positive') posCount += 1
+    }
+    const sentiment: Sentiment | null =
+      negCount > 0 && negCount >= posCount
+        ? 'negative'
+        : posCount > 0
+          ? 'positive'
+          : lead.sentiment
+
+    clusters.push({
+      clusterId,
+      title: lead.title,
+      publishedDate: lead.publishedDate,
+      articleCount: items.length,
+      channels: [...channelSet],
+      sentiment,
+      crisisLevel: maxCrisis,
+      topic: lead.topic,
+      summary: lead.summary,
+      topUrl: lead.url,
+      topPublisher: lead.publisher,
+      mentionIds: items.map((m) => m.id),
+      engagementTotal,
+      ...(caseByCluster.has(clusterId) ? { caseId: caseByCluster.get(clusterId) } : {}),
+    })
+  }
+
+  return clusters
+    .sort((a, b) => {
+      if (b.crisisLevel !== a.crisisLevel) return b.crisisLevel - a.crisisLevel
+      if (b.articleCount !== a.articleCount) return b.articleCount - a.articleCount
+      return b.publishedDate.localeCompare(a.publishedDate)
+    })
+    .slice(0, 20)
+}
+
+function computeHealthScore(mentions: readonly MentionWithOverride[]): number {
+  let pos = 0
+  let neu = 0
+  let neg = 0
+  let highCrisis = 0
+  for (const m of mentions) {
+    if (m.sentiment === 'positive') pos += 1
+    else if (m.sentiment === 'neutral') neu += 1
+    else if (m.sentiment === 'negative') neg += 1
+    if (m.crisisLevel >= 2) highCrisis += 1
+  }
+  const scored = pos + neu + neg
+  if (scored === 0) return 100
+  const base = (pos * 100 + neu * 65 + neg * 10) / scored
+  const crisisPenalty = Math.min(35, highCrisis * 8)
+  return Math.max(0, Math.min(100, Math.round(base - crisisPenalty)))
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;')
+}
+
+function renderReportMarkdown(report: DailyPressReport): string {
+  const t = report.totals
+  const sourcesText = t.metricSources.length > 0 ? t.metricSources.join(', ') : 'unavailable'
+  const lines = [
+    `# Báo cáo Báo chí & MXH theo Ngày đăng gốc (+07:00)`,
+    `Khoảng ngày: ${report.dateFrom} → ${report.dateTo}`,
+    `Tổng cộng: ${t.totalArticles} bài (Báo chí: ${t.pressArticles}, MXH: ${t.socialMentions}) | Sắc thái: +${t.positive} tích cực / ${t.neutral} trung tính / -${t.negative} tiêu cực`,
+    `Hạng đầu báo: Tier 1 (${t.tier1Count}), Tier 2 (${t.tier2Count}), Tier 3 (${t.tier3Count}) | Nguồn chỉ số: ${sourcesText}`,
+    '',
+    '| Ngày đăng (+07:00) | Tổng bài | Sắc thái (+/=/−) | Lượt đọc / Tương tác | Hạng báo (T1/T2/T3) |',
+    '|---|---:|---|---|---|',
+    ...report.byDate.map((r) => {
+      const metric =
+        r.readCountTotal !== null
+          ? `${r.readCountTotal.toLocaleString('vi-VN')} lượt đọc`
+          : `${r.engagementTotal.toLocaleString('vi-VN')} tương tác MXH`
+      return `| ${r.publishedDate} | ${r.totalArticles} | +${r.positive} / ${r.neutral} / -${r.negative} | ${metric} | ${r.tier1Count}/${r.tier2Count}/${r.tier3Count} |`
+    }),
+  ]
+  if (report.topClusters.length > 0) {
+    lines.push('', '## Cụm sự kiện nổi bật')
+    for (const c of report.topClusters.slice(0, 8)) {
+      lines.push(`- [${c.publishedDate} · ${c.articleCount} bài] **${c.title}** — ${c.publisher} (Tier ${c.publisherTier})`)
+    }
+  }
+  return lines.join('\n')
+}
+
+function renderReportHtml(report: DailyPressReport): string {
+  const rows = report.byDate
+    .map((r) => {
+      const metric =
+        r.readCountTotal !== null
+          ? `${r.readCountTotal.toLocaleString('vi-VN')} lượt đọc`
+          : `${r.engagementTotal.toLocaleString('vi-VN')} tương tác MXH`
+      return `<tr><td>${escapeHtml(r.publishedDate)}</td><td>${r.totalArticles}</td><td>+${r.positive} / ${r.neutral} / -${r.negative}</td><td>${escapeHtml(metric)}</td><td>${r.tier1Count}/${r.tier2Count}/${r.tier3Count}</td></tr>`
+    })
+    .join('')
+  return [
+    '<!doctype html><html lang="vi"><head><meta charset="utf-8">',
+    `<title>Báo cáo Lãnh đạo ${escapeHtml(report.dateFrom)} - ${escapeHtml(report.dateTo)}</title>`,
+    '<style>body{font-family:system-ui,sans-serif;padding:24px;color:#111}table{border-collapse:collapse;width:100%}th,td{border:1px solid #d1d5db;padding:8px;text-align:left}</style>',
+    `</head><body><h1>Báo cáo Lãnh đạo (${escapeHtml(report.dateFrom)} → ${escapeHtml(report.dateTo)})</h1>`,
+    `<p>Tổng số bài: ${report.totals.totalArticles} | Nguồn chỉ số: ${escapeHtml(report.totals.metricSources.join(', ') || 'unavailable')}</p>`,
+    '<table><thead><tr><th>Ngày đăng (+07:00)</th><th>Số bài</th><th>Sắc thái (+/=/−)</th><th>Lượt đọc / Tương tác</th><th>Tier 1/2/3</th></tr></thead>',
+    `<tbody>${rows}</tbody></table></body></html>`,
+  ].join('')
+}
+
+function buildWebhookPayload(
+  webhookUrl: string,
+  data: {
+    formattedText: string
+    headline: string
+    level: CrisisLevel
+    clusterId: string
+    alertId: string
+    summary: string
+    recommendedAction: string | null
+    sentAt: string
+    mentions: Array<{
+      id: string
+      title: string
+      publisher: string
+      publishedDate: string
+      url: string
+    }>
+  },
+): Record<string, unknown> {
+  const basePayload: Record<string, unknown> = {
+    text: data.formattedText,
+    title: data.headline,
+    level: data.level,
+    clusterId: data.clusterId,
+    alertId: data.alertId,
+    summary: data.summary,
+    recommendedAction: data.recommendedAction,
+    sentAt: data.sentAt,
+    mentions: data.mentions,
+  }
+
+  if (TEAMS_WORKFLOW_URL_RE.test(webhookUrl)) {
+    return {
+      ...basePayload,
+      type: 'message',
+      attachments: [
+        {
+          contentType: 'application/vnd.microsoft.card.adaptive',
+          contentUrl: null,
+          content: {
+            $schema: 'http://adaptivecards.io/schemas/adaptive-card.json',
+            type: 'AdaptiveCard',
+            version: '1.4',
+            body: [
+              { type: 'TextBlock', size: 'Medium', weight: 'Bolder', text: data.headline, wrap: true },
+              { type: 'TextBlock', text: data.formattedText, wrap: true },
+            ],
+          },
+        },
+      ],
+    }
+  }
+
+  return basePayload
+}
+
+// ---------------------------------------------------------------------------
+// Route Handlers Factory
+// ---------------------------------------------------------------------------
+
+export function createSocialListeningRoutes(runtime: ListeningRuntime): ConnectionFetchRoute[] {
+  const handleOverview = async (req: Request): Promise<Response> => {
+    const aborted = checkAborted(req.signal)
+    if (aborted) return aborted
+
+    try {
+      const url = new URL(req.url)
+      const parsedQuery = parseOverviewQuery(url)
+      if (!parsedQuery.ok) return parsedQuery.response
+
+      const query = parsedQuery.data
+      const [mentions, cases] = await Promise.all([
+        queryEffectiveMentions(runtime, query),
+        runtime.workflow ? runtime.workflow.listCases() : Promise.resolve([]),
+      ])
+
+      const abortedAfterLoad = checkAborted(req.signal)
+      if (abortedAfterLoad) return abortedAfterLoad
+
+      const now = new Date()
+      const last24hFrom = toVietnamIso(new Date(now.getTime() - 24 * 3600 * 1000)).iso
+      const prev6dFrom = toVietnamIso(new Date(now.getTime() - 7 * 24 * 3600 * 1000)).iso
+      const nowIso = toVietnamIso(now).iso
+
+      const [count24h, countPrev6d] = await Promise.all([
+        runtime.mentionsAsync
+          ? Promise.resolve(runtime.mentionsAsync.countByPublishedWindow(last24hFrom, nowIso))
+          : Promise.resolve(runtime.repo.countByPublishedWindow(last24hFrom, nowIso)),
+        runtime.mentionsAsync
+          ? Promise.resolve(runtime.mentionsAsync.countByPublishedWindow(prev6dFrom, last24hFrom))
+          : Promise.resolve(runtime.repo.countByPublishedWindow(prev6dFrom, last24hFrom)),
+      ])
+
+      const baselineAvg = Math.max(1, countPrev6d / 6)
+      const spikeRatio24h = Number((count24h / baselineAvg).toFixed(2))
+      const openHighCrisisCases = cases.filter((c) => c.status !== 'resolved' && c.severity >= 2).length
+
+      let positive = 0
+      let neutral = 0
+      let negative = 0
+      let pending = 0
+      for (const m of mentions) {
+        if (m.sentiment === 'positive') positive += 1
+        else if (m.sentiment === 'neutral') neutral += 1
+        else if (m.sentiment === 'negative') negative += 1
+        if (m.analysisStatus === 'pending') pending += 1
+      }
+
+      const kpis: OverviewKpis = {
+        totalMentions: mentions.length,
+        healthScore: computeHealthScore(mentions),
+        openHighCrisisCases,
+        spikeRatio24h,
+        positive,
+        neutral,
+        negative,
+        pending,
+      }
+
+      const payload: OverviewResponse = {
+        kpis,
+        dailySeries: buildDailySeries(mentions),
+        clusters: buildClusterSummaries(mentions, cases),
+        mentions,
+        openCasesCount: openHighCrisisCases,
+        storageStatus: getStorageStatus(runtime),
+        generatedAt: nowIso,
+      }
+
+      return jsonOk(payload)
+    } catch (error) {
+      if (isAbortError(error, req.signal)) {
+        return jsonError(499, 'ABORTED', 'Yêu cầu tải tổng quan đã bị hủy.')
+      }
+      return jsonError(
+        500,
+        'INTERNAL_ERROR',
+        error instanceof Error ? error.message : 'Không thể tải dữ liệu tổng quan.',
+      )
+    }
+  }
+
+  const handleFetch = async (req: Request): Promise<Response> => {
+    const bodyRes = await readJsonBody(req)
+    if (!bodyRes.ok) return bodyRes.response
+
+    const parsed = fetchRequestSchema.safeParse(bodyRes.value)
+    if (!parsed.success) {
+      return jsonError(400, 'INVALID_INPUT', 'Tham số quét tin không hợp lệ.', formatZodIssues(parsed.error))
+    }
+
+    const args = parsed.data
+    try {
+      const sinceHours = args.sinceHours ?? 48
+      const limit = args.limit ?? 50
+
+      const allWatchlists = runtime.workflow
+        ? await runtime.workflow.listWatchlists()
+        : runtime.watchlists.listWatchlists()
+
+      let keywords = args.keywords ? dedupeStrings(args.keywords) : []
+      let excludeKeywords: string[] = []
+      let targetSources: MentionSource[] = []
+
+      if (args.watchlistId) {
+        const wl = allWatchlists.find((w) => w.id === args.watchlistId)
+        if (!wl) {
+          return jsonError(404, 'NOT_FOUND', `Không tìm thấy Watchlist '${args.watchlistId}'.`)
+        }
+        if (keywords.length === 0) keywords = [...wl.keywords]
+        excludeKeywords = [...wl.excludeKeywords]
+        targetSources = [...wl.sources]
+      } else if (keywords.length === 0) {
+        const enabled = allWatchlists.filter((w) => w.enabled)
+        const kwSet = new Set<string>()
+        const exSet = new Set<string>()
+        const srcSet = new Set<MentionSource>()
+        for (const wl of enabled) {
+          for (const k of wl.keywords) kwSet.add(k)
+          for (const e of wl.excludeKeywords) exSet.add(e)
+          for (const s of wl.sources) srcSet.add(s)
+        }
+        keywords = [...kwSet]
+        excludeKeywords = [...exSet]
+        targetSources = [...srcSet]
+      }
+
+      if (args.sources && args.sources.length > 0) {
+        targetSources = [...new Set(args.sources)]
+      }
+      if (targetSources.length === 0) {
+        targetSources = getEnabledSources(runtime)
+      }
+
+      if (keywords.length === 0) {
+        return jsonOk({
+          fetched: 0,
+          inserted: 0,
+          updated: 0,
+          deduplicated: 0,
+          analyzed: 0,
+          sourcesRun: [],
+          warnings: ['Chưa có Watchlist hoặc từ khóa nào đang bật.'],
+          errors: [],
+          message: 'Chưa có Watchlist hoặc từ khóa nào đang bật để quét tin.',
+        })
+      }
+
+      const warnings: string[] = []
+      const sourcesRun: MentionSource[] = []
+      const rawItems = []
+
+      for (const source of targetSources) {
+        const aborted = checkAborted(req.signal)
+        if (aborted) return aborted
+        const adapter = runtime.adapters[source]
+        if (!adapter) continue
+        sourcesRun.push(source)
+        try {
+          const result = await adapter.fetch({
+            keywords,
+            excludeKeywords,
+            sinceHours,
+            limit,
+            signal: req.signal,
+          })
+          if (result.warning) warnings.push(result.warning)
+          rawItems.push(...result.items)
+        } catch (error) {
+          if (isAbortError(error, req.signal)) {
+            return jsonError(499, 'ABORTED', 'Đã hủy thao tác quét tin theo yêu cầu.')
+          }
+          warnings.push(`Nguồn ${source}: ${error instanceof Error ? error.message : String(error)}`)
+        }
+      }
+
+      const abortedBeforeSave = checkAborted(req.signal)
+      if (abortedBeforeSave) return abortedBeforeSave
+
+      const now = new Date()
+      const normalized = rawItems.map((raw) => normalizeMention(raw, now))
+      const windowStartIso = toVietnamIso(new Date(now.getTime() - 48 * 3600 * 1000)).iso
+      const recentCandidates = runtime.mentionsAsync
+        ? await runtime.mentionsAsync.findRecentForClustering(windowStartIso, 300)
+        : runtime.repo.findRecentForClustering(windowStartIso, 300)
+      assignEventClusters(normalized, recentCandidates)
+
+      const abortedBeforeUpsert = checkAborted(req.signal)
+      if (abortedBeforeUpsert) return abortedBeforeUpsert
+
+      const summary = runtime.mentionsAsync
+        ? await runtime.mentionsAsync.upsertMany(normalized)
+        : runtime.repo.upsertMany(normalized)
+
+      let analyzed = 0
+      if (args.runTriage && runtime.actionEngine && summary.pendingIds.length > 0) {
+        const pendingRecords = runtime.mentionsAsync
+          ? await runtime.mentionsAsync.getByIds(summary.pendingIds.slice(0, 15))
+          : runtime.repo.getByIds(summary.pendingIds.slice(0, 15))
+        const existingOverrides = runtime.workflow ? await runtime.workflow.listOverrides() : []
+        const triageRes = await runtime.actionEngine.triageBatch({
+          mentions: pendingRecords,
+          existingOverrides,
+          signal: req.signal,
+        })
+        if (triageRes.items.length > 0) {
+          const updates = triageRes.items.map((item) => ({
+            id: item.id,
+            isRelevant: item.isRelevant,
+            isOldRecycled: item.isOldRecycled,
+            sentiment: item.sentiment,
+            crisisLevel: item.crisisLevel,
+            topic: item.topic,
+            summary: item.summary,
+          }))
+          if (runtime.mentionsAsync) {
+            await runtime.mentionsAsync.saveAnalysis(updates)
+          } else {
+            runtime.repo.saveAnalysis(updates)
+          }
+          analyzed = triageRes.analyzed
+        }
+      }
+
+      return jsonOk({
+        fetched: normalized.length,
+        inserted: summary.inserted,
+        updated: summary.updated,
+        deduplicated: summary.deduplicated,
+        analyzed,
+        sourcesRun,
+        warnings,
+        errors: warnings,
+        message: `Đã quét ${normalized.length} bài từ [${sourcesRun.join(', ')}]: lưu mới ${summary.inserted} bài, cập nhật ${summary.updated} bài.`,
+      })
+    } catch (error) {
+      if (isAbortError(error, req.signal)) {
+        return jsonError(499, 'ABORTED', 'Đã hủy thao tác quét tin theo yêu cầu.')
+      }
+      return jsonError(
+        500,
+        'FETCH_ERROR',
+        error instanceof Error ? error.message : 'Quét tin thất bại.',
+      )
+    }
+  }
+
+  const handleOverride = async (req: Request): Promise<Response> => {
+    const bodyRes = await readJsonBody(req)
+    if (!bodyRes.ok) return bodyRes.response
+
+    const parsed = overrideRequestSchema.safeParse(bodyRes.value)
+    if (!parsed.success) {
+      return jsonError(400, 'INVALID_INPUT', 'Dữ liệu chỉnh sửa nhãn không hợp lệ.', formatZodIssues(parsed.error))
+    }
+
+    try {
+      const workflow = requireWorkflow(runtime)
+      const aborted = checkAborted(req.signal)
+      if (aborted) return aborted
+
+      const data = parsed.data
+      const existing = await workflow.getOverride(data.mentionId)
+      const nowIso = toVietnamIso(new Date()).iso
+
+      const merged: LabelOverride = {
+        ...(existing ?? {}),
+        mentionId: data.mentionId,
+        ...(data.isRelevant !== undefined ? { isRelevant: data.isRelevant } : {}),
+        ...(data.isOldRecycled !== undefined ? { isOldRecycled: data.isOldRecycled } : {}),
+        ...(data.sentiment !== undefined ? { sentiment: data.sentiment } : {}),
+        ...(data.crisisLevel !== undefined ? { crisisLevel: data.crisisLevel } : {}),
+        ...(data.topic !== undefined ? { topic: data.topic } : {}),
+        ...(data.summary !== undefined ? { summary: data.summary } : {}),
+        ...(data.socialCareTag !== undefined ? { socialCareTag: data.socialCareTag } : {}),
+        ...(data.handledStatus !== undefined ? { handledStatus: data.handledStatus } : {}),
+        ...(data.note !== undefined ? { note: data.note } : {}),
+        userOverridden: data.userOverridden ?? true,
+        updatedAt: nowIso,
+      }
+
+      const saved = await workflow.upsertOverride(merged)
+      return jsonOk({ override: saved })
+    } catch (error) {
+      if (isAbortError(error, req.signal)) {
+        return jsonError(499, 'ABORTED', 'Đã hủy lưu nhãn chỉnh tay.')
+      }
+      return jsonError(
+        500,
+        'OVERRIDE_ERROR',
+        error instanceof Error ? error.message : 'Không thể lưu nhãn chỉnh tay.',
+      )
+    }
+  }
+
+  const handleCases = async (req: Request): Promise<Response> => {
+    const aborted = checkAborted(req.signal)
+    if (aborted) return aborted
+
+    try {
+      const workflow = requireWorkflow(runtime)
+
+      if (req.method === 'GET') {
+        const url = new URL(req.url)
+        const statusParam = url.searchParams.get('status')
+        const minSeverityParam = url.searchParams.get('minSeverity')
+        let status: CaseStatus | undefined
+        let minSeverity: CrisisLevel | undefined
+
+        if (statusParam !== null) {
+          const check = caseStatusSchema.safeParse(statusParam)
+          if (!check.success) {
+            return jsonError(400, 'INVALID_INPUT', 'Tham số status không hợp lệ.')
+          }
+          status = check.data
+        }
+        if (minSeverityParam !== null) {
+          const check = crisisLevelSchema.safeParse(Number(minSeverityParam))
+          if (!check.success) {
+            return jsonError(400, 'INVALID_INPUT', 'Tham số minSeverity phải là số nguyên 0–3.')
+          }
+          minSeverity = check.data
+        }
+
+        const cases = await workflow.listCases({
+          ...(status ? { status } : {}),
+          ...(minSeverity !== undefined ? { minSeverity } : {}),
+        })
+        return jsonOk({ cases })
+      }
+
+      const bodyRes = await readJsonBody(req)
+      if (!bodyRes.ok) return bodyRes.response
+
+      const parsed = casesPostSchema.safeParse(bodyRes.value)
+      if (!parsed.success) {
+        return jsonError(400, 'INVALID_INPUT', 'Dữ liệu thao tác Hồ sơ sự vụ không hợp lệ.', formatZodIssues(parsed.error))
+      }
+
+      const args = parsed.data
+      const nowIso = toVietnamIso(new Date()).iso
+
+      if (args.action === 'create') {
+        const clusterId = args.clusterId?.trim() || undefined
+        const explicitIds = args.mentionIds ? dedupeStrings(args.mentionIds) : []
+        const resolvedMap = new Map<string, MentionRecord>()
+
+        if (explicitIds.length > 0) {
+          const found = runtime.mentionsAsync
+            ? await runtime.mentionsAsync.getByIds(explicitIds)
+            : runtime.repo.getByIds(explicitIds)
+          for (const m of found) resolvedMap.set(m.id, m)
+        }
+        if (clusterId) {
+          const queried = runtime.mentionsAsync
+            ? await runtime.mentionsAsync.query({ limit: 200 })
+            : runtime.repo.query({ limit: 200 })
+          for (const m of queried.items) {
+            if (m.eventClusterId === clusterId) resolvedMap.set(m.id, m)
+          }
+        }
+
+        const resolvedMentions = [...resolvedMap.values()]
+        const title =
+          args.title?.trim() ||
+          resolvedMentions[0]?.title ||
+          (clusterId ? `Hồ sơ sự vụ ${clusterId}` : '')
+
+        if (!title) {
+          return jsonError(400, 'INVALID_INPUT', 'Cần cung cấp tiêu đề, clusterId hoặc mentionIds khi tạo Hồ sơ sự vụ.')
+        }
+
+        let maxCrisis: CrisisLevel = args.severity ?? 0
+        for (const m of resolvedMentions) {
+          if (m.crisisLevel > maxCrisis) maxCrisis = m.crisisLevel
+        }
+
+        const checklist: CaseChecklistItem[] = (args.checklist ?? []).map((item, idx) => ({
+          id: item.id?.trim() || `chk-${idx + 1}-${randomUUID().slice(0, 6)}`,
+          window: item.window.trim(),
+          department: item.department.trim(),
+          action: item.action.trim(),
+          done: item.done ?? false,
+          ...(item.updatedAt ? { updatedAt: item.updatedAt } : {}),
+        }))
+
+        const newCase: IncidentCase = {
+          id: `case-${randomUUID().slice(0, 8)}`,
+          title,
+          ...(clusterId ? { clusterId } : {}),
+          mentionIds: dedupeStrings([...explicitIds, ...resolvedMentions.map((m) => m.id)]),
+          status: 'new',
+          severity: maxCrisis,
+          ...(args.assignee?.trim() ? { assignee: args.assignee.trim() } : {}),
+          summary: args.summary?.trim() || resolvedMentions[0]?.summary || title,
+          ...(args.notes?.trim() ? { notes: args.notes.trim() } : {}),
+          checklist,
+          drafts: [],
+          alertIds: [],
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        }
+
+        const saved = await workflow.upsertCase(newCase)
+        const cases = await workflow.listCases()
+        return jsonOk({ cases, case: saved }, 201)
+      }
+
+      const targetId = (args.id ?? args.caseId)?.trim()
+      if (!targetId) {
+        return jsonError(400, 'INVALID_INPUT', `Thiếu mã Hồ sơ sự vụ (id/caseId) cho hành động '${args.action}'.`)
+      }
+
+      if (args.action === 'delete') {
+        const deleted = await workflow.deleteCase(targetId)
+        const cases = await workflow.listCases()
+        return jsonOk({ cases, deleted })
+      }
+
+      const existing = await workflow.getCase(targetId)
+      if (!existing) {
+        return jsonError(404, 'NOT_FOUND', `Không tìm thấy Hồ sơ sự vụ '${targetId}'.`)
+      }
+
+      if (args.action === 'toggle_checklist') {
+        let found = false
+        const nextChecklist = existing.checklist.map((item) => {
+          if (item.id !== args.checklistItemId) return item
+          found = true
+          return {
+            ...item,
+            done: args.done !== undefined ? args.done : !item.done,
+            updatedAt: nowIso,
+          }
+        })
+        if (!found) {
+          return jsonError(404, 'NOT_FOUND', `Không tìm thấy hạng mục checklist '${args.checklistItemId}'.`)
+        }
+        const saved = await workflow.upsertCase({
+          ...existing,
+          checklist: nextChecklist,
+          updatedAt: nowIso,
+        })
+        const cases = await workflow.listCases()
+        return jsonOk({ cases, case: saved })
+      }
+
+      // action === 'update'
+      const updated: IncidentCase = {
+        ...existing,
+        title: args.title?.trim() || existing.title,
+        status: args.status ?? existing.status,
+        severity: args.severity ?? existing.severity,
+        assignee: args.assignee !== undefined ? args.assignee.trim() || undefined : existing.assignee,
+        summary: args.summary !== undefined ? args.summary.trim() : existing.summary,
+        notes: args.notes !== undefined ? args.notes.trim() || undefined : existing.notes,
+        mentionIds: args.mentionIds !== undefined ? dedupeStrings(args.mentionIds) : existing.mentionIds,
+        checklist: args.checklist !== undefined ? args.checklist : existing.checklist,
+        updatedAt: nowIso,
+      }
+      const saved = await workflow.upsertCase(updated)
+      const cases = await workflow.listCases()
+      return jsonOk({ cases, case: saved })
+    } catch (error) {
+      if (isAbortError(error, req.signal)) {
+        return jsonError(499, 'ABORTED', 'Đã hủy thao tác Hồ sơ sự vụ.')
+      }
+      return jsonError(
+        500,
+        'CASES_ERROR',
+        error instanceof Error ? error.message : 'Lỗi xử lý Hồ sơ sự vụ.',
+      )
+    }
+  }
+
+  const handleAiAction = async (req: Request): Promise<Response> => {
+    const bodyRes = await readJsonBody(req)
+    if (!bodyRes.ok) return bodyRes.response
+
+    const parsed = aiActionRequestSchema.safeParse(bodyRes.value)
+    if (!parsed.success) {
+      return jsonError(400, 'INVALID_INPUT', 'Yêu cầu AI Action không hợp lệ.', formatZodIssues(parsed.error))
+    }
+
+    if (!runtime.actionEngine) {
+      return jsonError(503, 'AI_UNAVAILABLE', 'Động cơ AI Action Engine chưa được khởi tạo trên GenAI Platform.')
+    }
+
+    const args = parsed.data
+    try {
+      const aborted = checkAborted(req.signal)
+      if (aborted) return aborted
+
+      const workflow = runtime.workflow
+      const targetCase = args.caseId && workflow ? await workflow.getCase(args.caseId) : undefined
+      if (args.caseId && !targetCase) {
+        return jsonError(404, 'NOT_FOUND', `Không tìm thấy Hồ sơ sự vụ '${args.caseId}'.`)
+      }
+
+      const existingOverrides = workflow ? await workflow.listOverrides() : []
+      const overrideMap = new Map(existingOverrides.map((o) => [o.mentionId, o]))
+
+      const resolveMentions = async (): Promise<MentionWithOverride[]> => {
+        const byId = new Map<string, MentionWithOverride>()
+        const explicitIds = dedupeStrings([
+          ...(args.mentionIds ?? []),
+          ...(targetCase && (!args.mentionIds || args.mentionIds.length === 0) ? targetCase.mentionIds : []),
+        ])
+        if (explicitIds.length > 0) {
+          const found = runtime.mentionsAsync
+            ? await runtime.mentionsAsync.getByIds(explicitIds)
+            : runtime.repo.getByIds(explicitIds)
+          for (const m of found) {
+            byId.set(m.id, applyOverride(m, overrideMap.get(m.id)))
+          }
+        }
+        const clusterId = args.clusterId?.trim() || targetCase?.clusterId
+        if (clusterId && byId.size === 0) {
+          const queried = runtime.mentionsAsync
+            ? await runtime.mentionsAsync.query({ limit: 200 })
+            : runtime.repo.query({ limit: 200 })
+          for (const m of queried.items) {
+            if (m.eventClusterId === clusterId) {
+              byId.set(m.id, applyOverride(m, overrideMap.get(m.id)))
+            }
+          }
+        }
+        return [...byId.values()]
+      }
+
+      const modelLabel = runtime.actionEngine.getCurrentModelLabel()
+      const nowIso = toVietnamIso(new Date()).iso
+
+      if (args.action === 'triage_batch') {
+        let candidates = await resolveMentions()
+        if (candidates.length === 0) {
+          const pending = runtime.mentionsAsync
+            ? await runtime.mentionsAsync.query({ analysisStatus: 'pending', limit: args.maxBatchSize ?? 15 })
+            : runtime.repo.query({ analysisStatus: 'pending', limit: args.maxBatchSize ?? 15 })
+          candidates = pending.items.map((m) => applyOverride(m, overrideMap.get(m.id)))
+        }
+
+        const triageBatch = await runtime.actionEngine.triageBatch({
+          mentions: candidates,
+          existingOverrides,
+          watchlistContext: args.customContext,
+          maxBatchSize: args.maxBatchSize,
+          signal: req.signal,
+        })
+
+        const abortedAfterTriage = checkAborted(req.signal)
+        if (abortedAfterTriage) return abortedAfterTriage
+
+        if (triageBatch.items.length > 0) {
+          const updates = triageBatch.items.map((item) => ({
+            id: item.id,
+            isRelevant: item.isRelevant,
+            isOldRecycled: item.isOldRecycled,
+            sentiment: item.sentiment,
+            crisisLevel: item.crisisLevel,
+            topic: item.topic,
+            summary: item.summary,
+          }))
+          if (runtime.mentionsAsync) {
+            await runtime.mentionsAsync.saveAnalysis(updates)
+          } else {
+            runtime.repo.saveAnalysis(updates)
+          }
+
+          if (workflow) {
+            for (const item of triageBatch.items) {
+              if (item.socialCareTag && item.socialCareTag !== 'normal' && !overrideMap.get(item.id)?.userOverridden) {
+                await workflow.upsertOverride({
+                  mentionId: item.id,
+                  socialCareTag: item.socialCareTag,
+                  userOverridden: false,
+                  updatedAt: nowIso,
+                })
+              }
+            }
+          }
+        }
+
+        const response: AiActionResponse = {
+          action: 'triage_batch',
+          ...(modelLabel ? { model: modelLabel } : {}),
+          triageBatch,
+        }
+        return jsonOk(response)
+      }
+
+      const mentions = await resolveMentions()
+      const resolvedTitle =
+        targetCase?.title || mentions[0]?.title || 'Sự vụ truyền thông Phú Quốc & APEC'
+      const draftId = `draft-${randomUUID().slice(0, 8)}`
+
+      if (args.action === 'crisis_pack') {
+        const crisisPack = await runtime.actionEngine.generateCrisisPack({
+          incidentTitle: resolvedTitle,
+          mentions,
+          caseContext: args.customContext,
+          signal: req.signal,
+        })
+        const abortedAfterGen = checkAborted(req.signal)
+        if (abortedAfterGen) return abortedAfterGen
+
+        const draft: CaseDraft = {
+          id: draftId,
+          kind: 'crisis_pack',
+          createdAt: nowIso,
+          ...(modelLabel ? { model: modelLabel } : {}),
+          data: crisisPack,
+        }
+
+        let savedToCaseId: string | undefined
+        if (args.saveToCase && targetCase && workflow) {
+          const nextChecklist: CaseChecklistItem[] =
+            targetCase.checklist.length > 0
+              ? targetCase.checklist
+              : crisisPack.checklist.map((item, idx) => ({
+                  id: `chk-${idx + 1}-${randomUUID().slice(0, 6)}`,
+                  window: item.window,
+                  department: item.department,
+                  action: item.action,
+                  done: item.done ?? false,
+                }))
+          await workflow.upsertCase({
+            ...targetCase,
+            checklist: nextChecklist,
+            drafts: [...targetCase.drafts, draft],
+            updatedAt: nowIso,
+          })
+          savedToCaseId = targetCase.id
+        }
+
+        return jsonOk<AiActionResponse>({
+          action: 'crisis_pack',
+          ...(modelLabel ? { model: modelLabel } : {}),
+          draft,
+          crisisPack,
+          ...(savedToCaseId ? { savedToCaseId } : {}),
+        })
+      }
+
+      if (args.action === 'social_care_reply') {
+        const primary = mentions[0]
+        if (!primary) {
+          return jsonError(400, 'INVALID_INPUT', 'Cần cung cấp ít nhất 1 bài viết nguồn (mentionIds hoặc clusterId) để soạn phản hồi Social Care.')
+        }
+        const channel: SocialCareChannel = args.channel ?? 'facebook'
+        const socialCareReply = await runtime.actionEngine.generateSocialCareReply({
+          mention: primary,
+          channel,
+          brandTone: args.customContext,
+          signal: req.signal,
+        })
+        const abortedAfterGen = checkAborted(req.signal)
+        if (abortedAfterGen) return abortedAfterGen
+
+        const draft: CaseDraft = {
+          id: draftId,
+          kind: 'social_care_reply',
+          channel,
+          createdAt: nowIso,
+          ...(modelLabel ? { model: modelLabel } : {}),
+          data: socialCareReply,
+        }
+
+        let savedToCaseId: string | undefined
+        if (args.saveToCase && targetCase && workflow) {
+          await workflow.upsertCase({
+            ...targetCase,
+            drafts: [...targetCase.drafts, draft],
+            updatedAt: nowIso,
+          })
+          savedToCaseId = targetCase.id
+        }
+
+        return jsonOk<AiActionResponse>({
+          action: 'social_care_reply',
+          ...(modelLabel ? { model: modelLabel } : {}),
+          draft,
+          socialCareReply,
+          ...(savedToCaseId ? { savedToCaseId } : {}),
+        })
+      }
+
+      // opportunity_brief
+      const opportunityBrief = await runtime.actionEngine.generateOpportunityBrief({
+        title: resolvedTitle,
+        mentions,
+        focusTopic: args.customContext,
+        signal: req.signal,
+      })
+      const abortedAfterGen = checkAborted(req.signal)
+      if (abortedAfterGen) return abortedAfterGen
+
+      const draft: CaseDraft = {
+        id: draftId,
+        kind: 'opportunity_brief',
+        createdAt: nowIso,
+        ...(modelLabel ? { model: modelLabel } : {}),
+        data: opportunityBrief,
+      }
+
+      let savedToCaseId: string | undefined
+      if (args.saveToCase && targetCase && workflow) {
+        await workflow.upsertCase({
+          ...targetCase,
+          drafts: [...targetCase.drafts, draft],
+          updatedAt: nowIso,
+        })
+        savedToCaseId = targetCase.id
+      }
+
+      return jsonOk<AiActionResponse>({
+        action: 'opportunity_brief',
+        ...(modelLabel ? { model: modelLabel } : {}),
+        draft,
+        opportunityBrief,
+        ...(savedToCaseId ? { savedToCaseId } : {}),
+      })
+    } catch (error) {
+      if (isAbortError(error, req.signal)) {
+        return jsonError(499, 'ABORTED', 'Đã hủy yêu cầu phân tích AI giữa chừng.')
+      }
+      if (error instanceof ActionEngineError) {
+        const status =
+          error.code === 'LLM_UNAVAILABLE' || error.code === 'MODEL_UNAVAILABLE'
+            ? 503
+            : error.code === 'LLM_TIMEOUT'
+              ? 504
+              : 502
+        return jsonError(status, error.code, error.message)
+      }
+      return jsonError(
+        500,
+        'AI_ACTION_ERROR',
+        error instanceof Error ? error.message : 'Lỗi khi thực thi AI Action.',
+      )
+    }
+  }
+
+  const handleReport = async (req: Request): Promise<Response> => {
+    const aborted = checkAborted(req.signal)
+    if (aborted) return aborted
+
+    try {
+      const now = new Date()
+      let dateFrom: string
+      let dateTo: string
+      let channelType: 'press' | 'social' | 'all' = 'press'
+      let includeUnanalyzed = false
+      let saveDigest = false
+      let customTitle: string | undefined
+
+      if (req.method === 'GET') {
+        const url = new URL(req.url)
+        const df = url.searchParams.get('dateFrom')
+        const dt = url.searchParams.get('dateTo')
+        const ch = url.searchParams.get('channelType')
+        const inc = parseBoolParam(url.searchParams.get('includeUnanalyzed'))
+
+        if (df !== null && !ISO_DATE_RE.test(df)) {
+          return jsonError(400, 'INVALID_INPUT', 'Tham số dateFrom phải có định dạng YYYY-MM-DD.')
+        }
+        if (dt !== null && !ISO_DATE_RE.test(dt)) {
+          return jsonError(400, 'INVALID_INPUT', 'Tham số dateTo phải có định dạng YYYY-MM-DD.')
+        }
+        if (ch !== null && ch !== 'press' && ch !== 'social' && ch !== 'all') {
+          return jsonError(400, 'INVALID_INPUT', 'Tham số channelType phải là press, social hoặc all.')
+        }
+        if (inc === 'invalid') {
+          return jsonError(400, 'INVALID_INPUT', 'Tham số includeUnanalyzed phải là true/false.')
+        }
+
+        dateTo = dt ?? toVietnamIso(now).date
+        dateFrom = df ?? toVietnamIso(new Date(now.getTime() - 6 * 24 * 3600 * 1000)).date
+        channelType = (ch as 'press' | 'social' | 'all' | null) ?? 'press'
+        includeUnanalyzed = inc ?? false
+      } else {
+        const bodyRes = await readJsonBody(req)
+        if (!bodyRes.ok) return bodyRes.response
+        const parsed = reportPostSchema.safeParse(bodyRes.value)
+        if (!parsed.success) {
+          return jsonError(400, 'INVALID_INPUT', 'Tham số tạo báo cáo không hợp lệ.', formatZodIssues(parsed.error))
+        }
+        dateFrom = parsed.data.dateFrom
+        dateTo = parsed.data.dateTo
+        channelType = parsed.data.channelType ?? 'press'
+        includeUnanalyzed = parsed.data.includeUnanalyzed ?? false
+        saveDigest = parsed.data.saveDigest ?? true
+        customTitle = parsed.data.title
+      }
+
+      let report: DailyPressReport
+      if (runtime.storage) {
+        report = await runtime.storage.getEffectiveDailyPressReport({
+          dateFrom,
+          dateTo,
+          channelType,
+          includeUnanalyzed,
+        })
+      } else {
+        const base = runtime.mentionsAsync
+          ? await runtime.mentionsAsync.query({
+              dateFrom,
+              dateTo,
+              channelType: channelType === 'all' ? undefined : channelType,
+              limit: 200,
+            })
+          : runtime.repo.query({
+              dateFrom,
+              dateTo,
+              channelType: channelType === 'all' ? undefined : channelType,
+              limit: 200,
+            })
+        const overrides = runtime.workflow ? await runtime.workflow.listOverrides() : []
+        const overrideMap = new Map(overrides.map((o) => [o.mentionId, o]))
+        const effective = base.items.map((m) => applyOverride(m, overrideMap.get(m.id)))
+        report = buildDailyPressReportFromMentions(effective, {
+          dateFrom,
+          dateTo,
+          channelType,
+          includeUnanalyzed,
+        })
+      }
+
+      const markdown = renderReportMarkdown(report)
+      const html = renderReportHtml(report)
+      let savedDigest: PressDigestRecord | undefined
+
+      if (req.method === 'POST' && saveDigest && runtime.workflow) {
+        const digest: PressDigestRecord = {
+          id: `digest-${randomUUID().slice(0, 8)}`,
+          title: customTitle ?? `Báo cáo Lãnh đạo (${dateFrom} → ${dateTo})`,
+          dateFrom,
+          dateTo,
+          generatedAt: toVietnamIso(now).iso,
+          totalArticles: report.totals.totalArticles,
+          markdown,
+          html,
+          reportMeta: {
+            channelType,
+            metricSources: report.totals.metricSources,
+            tier1Count: report.totals.tier1Count,
+            tier2Count: report.totals.tier2Count,
+            tier3Count: report.totals.tier3Count,
+          },
+        }
+        savedDigest = await runtime.workflow.saveDigest(digest)
+      }
+
+      const digests = runtime.workflow ? await runtime.workflow.listDigests(20) : []
+
+      return jsonOk({
+        dateFrom: report.dateFrom,
+        dateTo: report.dateTo,
+        channelType,
+        totals: report.totals,
+        byDate: report.byDate,
+        topClusters: report.topClusters,
+        dateUncertainExcluded: report.totals.dateUncertainExcluded ?? 0,
+        markdown,
+        html,
+        digests,
+        ...(savedDigest ? { savedDigest } : {}),
+      })
+    } catch (error) {
+      if (isAbortError(error, req.signal)) {
+        return jsonError(499, 'ABORTED', 'Đã hủy tổng hợp báo cáo.')
+      }
+      return jsonError(
+        500,
+        'REPORT_ERROR',
+        error instanceof Error ? error.message : 'Không thể tổng hợp báo cáo.',
+      )
+    }
+  }
+
+  const handleWatchlists = async (req: Request): Promise<Response> => {
+    const aborted = checkAborted(req.signal)
+    if (aborted) return aborted
+
+    try {
+      const workflow = runtime.workflow
+      if (req.method === 'GET') {
+        const watchlists = workflow ? await workflow.listWatchlists() : runtime.watchlists.listWatchlists()
+        return jsonOk({ watchlists, enabledSources: getEnabledSources(runtime) })
+      }
+
+      const bodyRes = await readJsonBody(req)
+      if (!bodyRes.ok) return bodyRes.response
+
+      const parsed = watchlistsPostSchema.safeParse(bodyRes.value)
+      if (!parsed.success) {
+        return jsonError(400, 'INVALID_INPUT', 'Dữ liệu cấu hình Watchlist không hợp lệ.', formatZodIssues(parsed.error))
+      }
+
+      const args = parsed.data
+      if (args.action === 'upsert') {
+        if (workflow) {
+          await workflow.upsertWatchlist(args.watchlist)
+        } else {
+          await runtime.watchlists.upsertWatchlist(args.watchlist)
+        }
+      } else if (args.action === 'delete') {
+        const id = (args.id ?? args.watchlistId)?.trim()
+        if (!id) {
+          return jsonError(400, 'INVALID_INPUT', 'Thiếu id Watchlist cần xóa.')
+        }
+        if (workflow) {
+          await workflow.deleteWatchlist(id)
+        } else {
+          await runtime.watchlists.deleteWatchlist(id)
+        }
+      } else {
+        runtime.enabledSources = [...new Set(args.enabledSources)]
+      }
+
+      const watchlists = workflow ? await workflow.listWatchlists() : runtime.watchlists.listWatchlists()
+      return jsonOk({ watchlists, enabledSources: getEnabledSources(runtime) })
+    } catch (error) {
+      if (isAbortError(error, req.signal)) {
+        return jsonError(499, 'ABORTED', 'Đã hủy thao tác Watchlist.')
+      }
+      return jsonError(
+        500,
+        'WATCHLIST_ERROR',
+        error instanceof Error ? error.message : 'Lỗi cập nhật Watchlist.',
+      )
+    }
+  }
+
+  const handleAlert = async (req: Request): Promise<Response> => {
+    const aborted = checkAborted(req.signal)
+    if (aborted) return aborted
+
+    try {
+      const workflow = runtime.workflow
+      const listAlerts = async (): Promise<AlertHistoryRecord[]> =>
+        workflow ? await workflow.listAlerts() : runtime.watchlists.listAlerts()
+
+      if (req.method === 'GET') {
+        const alerts = await listAlerts()
+        const unreadCount = alerts.filter((a) => !a.readAt).length
+        return jsonOk({ alerts, unreadCount })
+      }
+
+      const bodyRes = await readJsonBody(req)
+      if (!bodyRes.ok) return bodyRes.response
+
+      const parsed = alertPostSchema.safeParse(bodyRes.value)
+      if (!parsed.success) {
+        return jsonError(400, 'INVALID_INPUT', 'Dữ liệu cảnh báo không hợp lệ.', formatZodIssues(parsed.error))
+      }
+
+      const args = parsed.data
+      if (args.action === 'mark_read') {
+        if (workflow) {
+          await workflow.markAlertRead(args.alertId)
+        }
+        const alerts = await listAlerts()
+        const unreadCount = alerts.filter((a) => !a.readAt).length
+        return jsonOk({ alerts, unreadCount })
+      }
+
+      const now = new Date()
+      const vn = toVietnamIso(now)
+      const level = args.level as CrisisLevel
+      const title = args.title.trim()
+      const summary = args.summary.trim()
+      const mentionIds = args.mentionIds ? dedupeStrings(args.mentionIds) : []
+      const mentions =
+        mentionIds.length > 0
+          ? runtime.mentionsAsync
+            ? await runtime.mentionsAsync.getByIds(mentionIds)
+            : runtime.repo.getByIds(mentionIds)
+          : []
+      const clusterId =
+        args.clusterId?.trim() ||
+        mentions[0]?.eventClusterId ||
+        createHash('sha256').update(title.toLowerCase()).digest('hex').slice(0, 10)
+      const dedupKey = buildAlertDedupKey(clusterId, level, vn.date)
+
+      const webhookUrl = await resolveCredentialRef(runtime.ctx, credentialRef(runtime.config.webhookUrlEnv))
+      const abortedAfterCred = checkAborted(req.signal)
+      if (abortedAfterCred) return abortedAfterCred
+
+      const levelLabel = level === 3 ? 'KHẨN CẤP (CẤP 3)' : level === 2 ? 'CẢNH BÁO SỚM (CẤP 2)' : 'LƯU Ý (CẤP 1)'
+      const headline = `[${levelLabel}] ${title}`
+      const topLinks = mentions.slice(0, 5).map((m) => `- ${m.title} (${m.publisher}): ${m.url}`).join('\n')
+      const formattedText = [
+        headline,
+        `Thời gian: ${vn.iso}`,
+        `Tóm tắt: ${summary}`,
+        args.recommendedAction ? `Đề xuất xử lý: ${args.recommendedAction}` : '',
+        topLinks ? `Nguồn tiêu biểu:\n${topLinks}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n')
+
+      const alertId = `alt-${randomUUID().slice(0, 8)}`
+      const existingAlerts = await listAlerts()
+
+      if (args.dryRun) {
+        return jsonOk({
+          alerts: existingAlerts,
+          unreadCount: existingAlerts.filter((a) => !a.readAt).length,
+          alertId,
+          status: 'dry_run',
+          preview: formattedText,
+          webhookSent: false,
+          message: 'Đã tạo bản xem trước cảnh báo (chế độ chạy thử, chưa gửi thật).',
+        })
+      }
+
+      const blocking = existingAlerts.find(
+        (a) =>
+          a.clusterId === clusterId &&
+          a.sentAt.startsWith(vn.date) &&
+          a.level >= level &&
+          (!webhookUrl || a.channel === 'webhook' || a.channel === 'in_app+webhook'),
+      )
+      if (blocking) {
+        return jsonOk({
+          alerts: existingAlerts,
+          unreadCount: existingAlerts.filter((a) => !a.readAt).length,
+          alertId: blocking.alertId,
+          status: 'duplicate_suppressed',
+          webhookSent: false,
+          message: `Sự vụ (${clusterId}) đã được cảnh báo lúc ${blocking.sentAt}; đã chặn gửi trùng.`,
+        })
+      }
+
+      let webhookSent = false
+      let webhookWarning = ''
+      if (webhookUrl) {
+        // SSRF protection identical to the media pipeline
+        await assertSafePublicUrl(webhookUrl, false, { skipDnsLookup: runtime.fetchImpl !== fetch })
+        const timeoutController = new AbortController()
+        const timer = setTimeout(() => timeoutController.abort(), WEBHOOK_TIMEOUT_MS)
+        const combinedSignal = AbortSignal.any([req.signal, timeoutController.signal])
+        try {
+          const payload = buildWebhookPayload(webhookUrl, {
+            formattedText,
+            headline,
+            level,
+            clusterId,
+            alertId,
+            summary,
+            recommendedAction: args.recommendedAction ?? null,
+            sentAt: vn.iso,
+            mentions: mentions.slice(0, 5).map((m) => ({
+              id: m.id,
+              title: m.title,
+              publisher: m.publisher,
+              publishedDate: m.publishedDate,
+              url: m.url,
+            })),
+          })
+          const res = await runtime.fetchImpl(webhookUrl, {
+            method: 'POST',
+            signal: combinedSignal,
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(payload),
+          })
+          if (res.ok) {
+            webhookSent = true
+          } else {
+            webhookWarning = ` Webhook trả về HTTP ${res.status}.`
+          }
+        } catch (error) {
+          if (isAbortError(error, req.signal) && !timeoutController.signal.aborted) {
+            return jsonError(499, 'ABORTED', 'Đã hủy gửi cảnh báo Webhook.')
+          }
+          webhookWarning = timeoutController.signal.aborted
+            ? ` Gửi webhook quá thời gian chờ (${WEBHOOK_TIMEOUT_MS / 1000}s).`
+            : ` Gửi webhook thất bại: ${error instanceof Error ? error.message : String(error)}.`
+        } finally {
+          clearTimeout(timer)
+        }
+      }
+
+      const channel: AlertChannel = webhookSent ? 'in_app+webhook' : 'in_app'
+      const record: AlertHistoryRecord = {
+        alertId,
+        clusterId,
+        level,
+        title,
+        summary,
+        sentAt: vn.iso,
+        channel,
+        dedupKey,
+        mentionIds,
+      }
+
+      if (workflow) {
+        await workflow.recordAlert(record)
+        if (args.caseId) {
+          const targetCase = await workflow.getCase(args.caseId)
+          if (targetCase) {
+            await workflow.upsertCase({
+              ...targetCase,
+              alertIds: dedupeStrings([...targetCase.alertIds, alertId]),
+              updatedAt: vn.iso,
+            })
+          }
+        }
+      } else {
+        await runtime.watchlists.recordAlert(record)
+      }
+
+      const alerts = await listAlerts()
+      return jsonOk({
+        alerts,
+        unreadCount: alerts.filter((a) => !a.readAt).length,
+        alertId,
+        status: 'sent',
+        webhookSent,
+        message: webhookSent
+          ? 'Đã ghi nhận cảnh báo trên GenAI Platform và gửi Webhook thành công.'
+          : `Đã ghi nhận cảnh báo trên GenAI Platform.${webhookUrl ? webhookWarning : ' (Chưa cấu hình CRISIS_WEBHOOK_URL.)'}`,
+      })
+    } catch (error) {
+      if (isAbortError(error, req.signal)) {
+        return jsonError(499, 'ABORTED', 'Đã hủy thao tác cảnh báo.')
+      }
+      return jsonError(
+        400,
+        'ALERT_ERROR',
+        error instanceof Error ? error.message : 'Lỗi xử lý cảnh báo.',
+      )
+    }
+  }
+
+  const handleBackup = async (req: Request): Promise<Response> => {
+    const aborted = checkAborted(req.signal)
+    if (aborted) return aborted
+
+    try {
+      if (req.method === 'GET') {
+        if (runtime.storage) {
+          const bundle = await runtime.storage.exportBackup()
+          return jsonOk(bundle)
+        }
+        const workflow = requireWorkflow(runtime)
+        const [watchlists, cases, overrides, digests, mentionRes] = await Promise.all([
+          workflow.listWatchlists(),
+          workflow.listCases(),
+          workflow.listOverrides(),
+          workflow.listDigests(100),
+          runtime.mentionsAsync ? runtime.mentionsAsync.query({ limit: 200 }) : Promise.resolve(runtime.repo.query({ limit: 200 })),
+        ])
+        return jsonOk(
+          backupBundleSchema.parse({
+            version: 2,
+            exportedAt: new Date().toISOString(),
+            sourceBackend: getStorageStatus(runtime).mode,
+            watchlists,
+            cases,
+            overrides,
+            mentions: mentionRes.items,
+            digests,
+          }),
+        )
+      }
+
+      const bodyRes = await readJsonBody(req)
+      if (!bodyRes.ok) return bodyRes.response
+
+      const parsed = backupBundleSchema.safeParse(bodyRes.value)
+      if (!parsed.success) {
+        return jsonError(
+          400,
+          'INVALID_INPUT',
+          'Tệp sao lưu JSON không đúng định dạng BackupBundle v2.',
+          formatZodIssues(parsed.error),
+        )
+      }
+
+      if (!runtime.storage) {
+        return jsonError(503, 'STORAGE_UNAVAILABLE', 'Dịch vụ sao lưu lai chưa được khởi tạo.')
+      }
+
+      const summary = await runtime.storage.importBackup(parsed.data)
+      return jsonOk({
+        imported: {
+          watchlists: summary.watchlists.restored,
+          cases: summary.cases.restored,
+          overrides: summary.overrides.restored,
+          mentions: summary.mentions.inserted + summary.mentions.updated,
+          digests: summary.digests.restored,
+        },
+        summary,
+        message: `Đã khôi phục thành công ${summary.totalRestored} mục (bỏ qua ${summary.totalSkipped} mục đã tồn tại).`,
+      })
+    } catch (error) {
+      if (isAbortError(error, req.signal)) {
+        return jsonError(499, 'ABORTED', 'Đã hủy thao tác sao lưu/khôi phục.')
+      }
+      return jsonError(
+        500,
+        'BACKUP_ERROR',
+        error instanceof Error ? error.message : 'Lỗi sao lưu/khôi phục dữ liệu.',
+      )
+    }
+  }
+
+  return [
+    {
+      path: '/api/social-listening/overview',
+      methods: ['GET'],
+      requestBody: 'buffered',
+      fetch: handleOverview,
+    },
+    {
+      path: '/api/social-listening/fetch',
+      methods: ['POST'],
+      requestBody: 'buffered',
+      fetch: handleFetch,
+    },
+    {
+      path: '/api/social-listening/override',
+      methods: ['POST'],
+      requestBody: 'buffered',
+      fetch: handleOverride,
+    },
+    {
+      path: '/api/social-listening/cases',
+      methods: ['GET', 'POST'],
+      requestBody: 'buffered',
+      fetch: handleCases,
+    },
+    {
+      path: '/api/social-listening/ai-action',
+      methods: ['POST'],
+      requestBody: 'buffered',
+      fetch: handleAiAction,
+    },
+    {
+      path: '/api/social-listening/report',
+      methods: ['GET', 'POST'],
+      requestBody: 'buffered',
+      fetch: handleReport,
+    },
+    {
+      path: '/api/social-listening/watchlists',
+      methods: ['GET', 'POST'],
+      requestBody: 'buffered',
+      fetch: handleWatchlists,
+    },
+    {
+      path: '/api/social-listening/alert',
+      methods: ['GET', 'POST'],
+      requestBody: 'buffered',
+      fetch: handleAlert,
+    },
+    {
+      path: '/api/social-listening/backup',
+      methods: ['GET', 'POST'],
+      requestBody: 'buffered',
+      fetch: handleBackup,
+    },
+  ]
+}
+
+export function registerSocialListeningRoutes(
+  connCtx: ConnectionContextLike,
+  runtime: ListeningRuntime,
+): () => Promise<void> {
+  const routes = createSocialListeningRoutes(runtime)
+  const disposers = routes.map((route) => connCtx.connection.fetch.register(route))
+  const disposeAll = async (): Promise<void> => {
+    await Promise.all(disposers.map((dispose) => Promise.resolve(dispose?.())))
+  }
+  if (typeof connCtx.effect === 'function') {
+    connCtx.effect(() => disposeAll, 'gaip-social-listening: host api routes')
+  }
+  return disposeAll
+}

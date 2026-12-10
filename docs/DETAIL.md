@@ -1,22 +1,23 @@
-# Lắng nghe Mạng xã hội & Báo chí
+# Trung tâm Lắng nghe Mạng xã hội & Báo chí
 
-Plugin giúp đội ngũ truyền thông và lãnh đạo sử dụng **GenAI Platform** theo dõi báo chí Việt Nam và mạng xã hội theo thời gian thực, phát hiện sớm dấu hiệu khủng hoảng và xuất báo cáo báo chí lãnh đạo theo ngày đăng gốc.
+Plugin dành cho **GenAI Platform** giúp đội ngũ truyền thông, Social Care và Ban Lãnh đạo theo dõi báo chí Việt Nam cùng mạng xã hội theo thời gian thực (ưu tiên Phú Quốc & APEC), xử lý khủng hoảng 1 chạm và xuất báo cáo lãnh đạo theo ngày đăng gốc.
 
-## Tính năng chính
+## Tính năng nổi bật (v0.2.0)
 
-- **Thu thập đa nguồn chạy ngay:** Tích hợp sẵn RSS các đầu báo Việt Nam (VnExpress, Tuổi Trẻ, Thanh Niên, CafeF, VietnamPlus, Báo Kiên Giang) và Google News VN không cần khóa API; hỗ trợ mở rộng Apify (Facebook, TikTok, YouTube, Tin tức), SMCC.vn và SocialHeat.
-- **Chống lẫn tin cũ & bài lan man (2 lớp):**
-  - Chuẩn hóa ngày đăng gốc (`Asia/Ho_Chi_Minh`, `+07:00`), khử trùng URL và gom cụm sự kiện trong cửa sổ 48 giờ bằng thuật toán xác định.
-  - Đóng gói sẵn 2 kỹ năng nghiệp vụ (`social-crisis-triage` và `daily-leadership-brief`) giúp AI lọc bài đúng trọng tâm Phú Quốc & APEC, nhận diện tin cũ đào lại và chấm thang khủng hoảng Cấp 0–3.
-- **Báo cáo lãnh đạo chính xác & minh bạch chỉ số:** Mọi bảng thống kê theo ngày đăng gốc được tổng hợp trực tiếp bằng SQL. Khi đầu báo không công khai lượt đọc, báo cáo hiển thị rõ tương tác mạng xã hội kèm phân bổ hạng đầu báo (Tier 1/2/3) và nguồn số liệu, tuyệt đối không suy đoán.
-- **Cảnh báo khủng hoảng đa kênh:** Ghi nhận ngay trong GenAI Platform và tùy chọn gửi ra Webhook (Slack, MS Teams, Zalo hoặc hệ thống nội bộ) với cơ chế chống gửi trùng.
+- **Dashboard trực quan 4 tab ngay trên thanh bên trái GenAI Platform:**
+  1. **Tổng quan & Luồng tin:** 4 thẻ KPI (Tổng tin đề cập, Điểm sức khỏe thương hiệu `/100`, Sự vụ cấp cao đang mở, Tỷ lệ đột biến 24h), biểu đồ SVG xu hướng Báo chí vs Mạng xã hội theo ngày đăng gốc `+07:00`, thanh phân bổ sắc thái, bộ lọc đa chiều và chỉnh nhanh nhãn AI tại chỗ (Human-in-the-loop).
+  2. **Xử lý Sự vụ & Tương tác MXH (3 nhánh A / B / C):**
+     - **Nhánh A — Hồ sơ sự vụ Khủng hoảng:** Gom cụm bài đa kênh thành Hồ sơ sự vụ với vòng đời (`Mới → Xác minh → Chờ duyệt → Đang xử lý → Đã xong`), checklist 0–24 giờ theo phòng ban, sinh 1 chạm **Holding Statement & Q&A 5 phần** và gửi cảnh báo Webhook có xem trước.
+     - **Nhánh B — Social Care MXH:** Phân loại `Khách thật` vs `Nghi Seeding` / `Tin đồn` và soạn 3 phương án phản hồi theo giọng điệu Facebook, TikTok, YouTube hoặc Báo chí.
+     - **Nhánh C — Cơ hội Truyền thông:** Chuyển tin tích cực Phú Quốc & APEC thành nháp bài Facebook nối sóng, 2 góc bài PR và Brief kịch bản Video ngắn (hook 3 giây đầu, cảnh quay, CTA).
+  3. **Báo cáo Lãnh đạo & Quý:** Tổng hợp theo ngày đăng gốc `+07:00`, hiển thị minh bạch nguồn chỉ số (`Lượt đọc SMCC.vn`, `Tiếp cận SocialHeat`, `Tương tác MXH`, hạng báo Tier 1/2/3), lưu lịch sử báo cáo và xuất Markdown / HTML 1 chạm.
+  4. **Từ khóa, Nguồn & Khóa API:** Quản lý Watchlists, bật/tắt nguồn tin, nhập 4 khóa bảo mật vào kho khóa của GenAI Platform và Sao lưu / Khôi phục dữ liệu JSON.
+- **Mở trong Chat 1 chạm & Cảnh báo nổi toàn cục:** Chuyển ngữ cảnh sự vụ từ Dashboard sang khung Chat của GenAI Platform để trao đổi sâu hơn, kèm hộp thông báo nổi khi xuất hiện sự vụ Cấp 2–3 mới.
+- **Thu thập đa nguồn chạy ngay & Lưu trữ bền vững:** Hoạt động ngay với RSS 6 đầu báo Việt Nam + Google News VN (không cần khóa API), mở rộng Apify, SMCC.vn và SocialHeat; tự động đồng bộ BigQuery + Firestore trên Cloud Run hoặc lưu cục bộ SQLite trên máy cá nhân.
 
-## Hướng dẫn sử dụng nhanh
+## Hướng dẫn bắt đầu nhanh
 
-1. **Cấu hình khóa (tùy chọn):** Ngay trên trang chi tiết plugin này, nhập `APIFY_API_TOKEN` nếu muốn lấy thêm dữ liệu mạng xã hội, hoặc `CRISIS_WEBHOOK_URL` để bắn cảnh báo ra nhóm Marcom. Nếu chưa nhập, nguồn báo chí RSS & Google News vẫn hoạt động ngay.
-2. **Tạo báo cáo báo chí theo ngày:** Mở phiên chat mới và nhập:
-   > *"Tổng hợp báo chí về Phú Quốc và APEC trong 7 ngày qua để báo cáo lãnh đạo."*
-3. **Kiểm tra khủng hoảng truyền thông:**
-   > *"Kiểm tra hôm nay có dấu hiệu khủng hoảng truyền thông nào liên quan Phú Quốc hoặc APEC không?"*
-4. **Quản lý từ khóa theo dõi:**
-   > *"Xem danh sách watchlist hiện tại và thêm từ khóa mới cho sự kiện tháng tới."*
+1. Mở mục **Lắng nghe MXH** trên thanh điều hướng bên trái của **GenAI Platform**.
+2. Nhấn **Quét tin ngay** để thu thập tin mới nhất và nhấn **Phân tích AI bài mới** để chấm sắc thái, lọc tin cũ đào lại và xếp cấp khủng hoảng.
+3. Chuyển sang tab **Xử lý Sự vụ & Tương tác MXH** để tạo Hồ sơ sự vụ, soạn Holding Statement & Q&A, trả lời Social Care hoặc dựng Brief Video từ tin tích cực.
+4. Vào tab **Từ khóa, Nguồn & Khóa API** (hoặc trang chi tiết plugin) để cấu hình tùy chọn `APIFY_API_TOKEN`, `SMCC_API_KEY`, `SOCIALHEAT_API_KEY` và `CRISIS_WEBHOOK_URL`.

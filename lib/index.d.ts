@@ -1,4 +1,5 @@
 import Schema from "@deepseek-ai/schemastery";
+import { z } from "zod";
 import { Context } from "@deepseek-ai/cordis";
 
 //#region src/types.d.ts
@@ -76,7 +77,9 @@ interface AlertHistoryRecord {
   channel: AlertChannel;
   dedupKey: string;
   mentionIds: string[];
+  readAt?: string;
 }
+type StorageMode = 'auto' | 'gcp' | 'local';
 interface PluginConfig {
   apifyTokenEnv: string;
   smccKeyEnv: string;
@@ -91,6 +94,243 @@ interface PluginConfig {
   smccBaseUrl: string;
   socialheatBaseUrl: string;
   dataDir: string;
+  storageMode?: StorageMode;
+  gcpProjectId?: string;
+  gcpBigQueryDataset?: string;
+  gcpLocation?: string;
+}
+interface StorageBackendStatus {
+  mode: 'gcp' | 'local';
+  mentionsBackend: 'bigquery' | 'sqlite';
+  workflowBackend: 'firestore' | 'local';
+  gcpProjectId?: string;
+  bigQueryDataset?: string;
+  fallbackReason?: string;
+}
+type SocialCareTag = 'normal' | 'real_customer' | 'seeding_suspect' | 'rumor';
+type HandledStatus = 'new' | 'in_progress' | 'handled' | 'ignored';
+interface LabelOverride {
+  mentionId: string;
+  isRelevant?: boolean;
+  isOldRecycled?: boolean;
+  sentiment?: Sentiment;
+  crisisLevel?: CrisisLevel;
+  topic?: string;
+  summary?: string;
+  socialCareTag?: SocialCareTag;
+  handledStatus?: HandledStatus;
+  userOverridden: boolean;
+  updatedAt: string;
+  note?: string;
+}
+interface MentionWithOverride extends MentionRecord {
+  socialCareTag?: SocialCareTag;
+  handledStatus?: HandledStatus;
+  userOverridden?: boolean;
+  overrideNote?: string;
+  overrideUpdatedAt?: string;
+}
+type CaseStatus = 'new' | 'verifying' | 'pending_approval' | 'mitigating' | 'resolved';
+interface CaseChecklistItem {
+  id: string;
+  window: string;
+  department: string;
+  action: string;
+  done: boolean;
+  updatedAt?: string;
+}
+interface CrisisPackOutput {
+  incidentSummary: string;
+  severityJustification: string;
+  holdingStatement: string;
+  qna: Array<{
+    question: string;
+    answer: string;
+  }>;
+  checklist: Array<{
+    window: string;
+    department: string;
+    action: string;
+    done: boolean;
+  }>;
+  spokespersonNotes: {
+    say: string[];
+    avoid: string[];
+  };
+}
+type SocialCareChannel = 'facebook' | 'tiktok' | 'youtube' | 'press';
+type SocialCareReplyStyle = 'public_concise' | 'empathetic_inbox' | 'neutral_fact';
+interface SocialCareReplyOutput {
+  sourceAssessment: {
+    tag: SocialCareTag;
+    confidence: number;
+    rationale: string;
+    recommendedHandling: string;
+  };
+  replies: Array<{
+    style: SocialCareReplyStyle;
+    label: string;
+    text: string;
+  }>;
+}
+interface OpportunityBriefOutput {
+  facebookPostDraft: string;
+  prAngles: Array<{
+    headline: string;
+    angle: string;
+    targetOutletTier: string;
+  }>;
+  videoBrief: {
+    title: string;
+    durationSec: number;
+    hook3s: string;
+    scenes: Array<{
+      beat: string;
+      visual: string;
+      voiceover: string;
+    }>;
+    keyMessage: string;
+    cta: string;
+  };
+}
+type CaseDraft = {
+  id: string;
+  kind: 'crisis_pack';
+  channel?: SocialCareChannel;
+  createdAt: string;
+  model?: string;
+  data: CrisisPackOutput;
+} | {
+  id: string;
+  kind: 'social_care_reply';
+  channel?: SocialCareChannel;
+  createdAt: string;
+  model?: string;
+  data: SocialCareReplyOutput;
+} | {
+  id: string;
+  kind: 'opportunity_brief';
+  channel?: SocialCareChannel;
+  createdAt: string;
+  model?: string;
+  data: OpportunityBriefOutput;
+};
+interface IncidentCase {
+  id: string;
+  title: string;
+  clusterId?: string;
+  mentionIds: string[];
+  status: CaseStatus;
+  severity: CrisisLevel;
+  assignee?: string;
+  summary: string;
+  notes?: string;
+  checklist: CaseChecklistItem[];
+  drafts: CaseDraft[];
+  alertIds: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+interface PressDigestRecord {
+  id: string;
+  title: string;
+  dateFrom: string;
+  dateTo: string;
+  generatedAt: string;
+  totalArticles: number;
+  markdown: string;
+  html?: string;
+  reportMeta: Record<string, unknown>;
+}
+interface BackupBundle {
+  version: 2;
+  exportedAt: string;
+  sourceBackend: 'gcp' | 'local';
+  watchlists: WatchlistRecord[];
+  cases: IncidentCase[];
+  overrides: LabelOverride[];
+  mentions: MentionRecord[];
+  digests: PressDigestRecord[];
+}
+interface DailyTrendPoint {
+  date: string;
+  total: number;
+  press: number;
+  social: number;
+  positive: number;
+  neutral: number;
+  negative: number;
+}
+interface OverviewKpis {
+  totalMentions: number;
+  healthScore: number;
+  openHighCrisisCases: number;
+  spikeRatio24h: number;
+  positive: number;
+  neutral: number;
+  negative: number;
+  pending: number;
+}
+interface OverviewClusterSummary {
+  clusterId: string;
+  title: string;
+  publishedDate: string;
+  articleCount: number;
+  channels: ChannelType[];
+  sentiment: Sentiment | null;
+  crisisLevel: CrisisLevel;
+  topic: string | null;
+  summary: string | null;
+  topUrl: string;
+  topPublisher: string;
+  mentionIds: string[];
+  engagementTotal: number;
+  caseId?: string;
+}
+interface OverviewResponse {
+  kpis: OverviewKpis;
+  dailySeries: DailyTrendPoint[];
+  clusters: OverviewClusterSummary[];
+  mentions: MentionWithOverride[];
+  openCasesCount: number;
+  storageStatus: StorageBackendStatus;
+  generatedAt: string;
+}
+type AiActionKind = 'crisis_pack' | 'social_care_reply' | 'opportunity_brief' | 'triage_batch';
+interface TriageBatchItemResult {
+  id: string;
+  isRelevant: boolean;
+  isOldRecycled: boolean;
+  sentiment: Sentiment;
+  crisisLevel: CrisisLevel;
+  topic: string;
+  summary: string;
+  socialCareTag?: SocialCareTag;
+}
+interface TriageBatchOutput {
+  analyzed: number;
+  skippedUserOverridden: number;
+  items: TriageBatchItemResult[];
+}
+interface AiActionRequest {
+  action: AiActionKind;
+  caseId?: string;
+  clusterId?: string;
+  mentionIds?: string[];
+  channel?: SocialCareChannel;
+  saveToCase?: boolean;
+  maxBatchSize?: number;
+  customContext?: string;
+}
+interface AiActionResponse {
+  action: AiActionKind;
+  model?: string;
+  draft?: CaseDraft;
+  crisisPack?: CrisisPackOutput;
+  socialCareReply?: SocialCareReplyOutput;
+  opportunityBrief?: OpportunityBriefOutput;
+  triageBatch?: TriageBatchOutput;
+  savedToCaseId?: string;
 }
 //#endregion
 //#region src/index.d.ts
@@ -100,4 +340,4 @@ declare const inject: readonly ["tools"];
 declare const Config: Schema<PluginConfig>;
 declare function apply(ctx: Context, config: PluginConfig): Promise<void>;
 //#endregion
-export { type AlertHistoryRecord, type ChannelType, Config, type CrisisLevel, type MentionRecord, type MentionSource, type MetricSource, type PublisherTier, type RawMentionInput, type Sentiment, type WatchlistRecord, apply, inject, name };
+export { type AiActionKind, type AiActionRequest, type AiActionResponse, type AlertHistoryRecord, type BackupBundle, type CaseChecklistItem, type CaseDraft, type CaseStatus, type ChannelType, Config, type CrisisLevel, type CrisisPackOutput, type IncidentCase, type LabelOverride, type MentionRecord, type MentionSource, type MentionWithOverride, type MetricSource, type OpportunityBriefOutput, type OverviewResponse, type PressDigestRecord, type PublisherTier, type RawMentionInput, type Sentiment, type SocialCareChannel, type SocialCareReplyOutput, type SocialCareTag, type StorageBackendStatus, type StorageMode, type WatchlistRecord, apply, inject, name };

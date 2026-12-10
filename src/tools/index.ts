@@ -4,6 +4,8 @@ import type { ListeningRuntime } from '../runtime.ts'
 import { createDailyPressReportTool } from './daily-press-report.ts'
 import { createEnrichArticleTool } from './enrich-article.ts'
 import { createFetchMentionsTool } from './fetch-mentions.ts'
+import { createGenerateActionTool } from './generate-action.ts'
+import { createManageCaseTool } from './manage-case.ts'
 import { createManageWatchlistTool } from './manage-watchlist.ts'
 import { createQueryMentionsTool } from './query-mentions.ts'
 import { createSaveAnalysisTool } from './save-analysis.ts'
@@ -18,6 +20,8 @@ export function createListeningTools(runtime: ListeningRuntime): ToolDefinition[
     createDailyPressReportTool(runtime),
     createManageWatchlistTool(runtime),
     createSendAlertTool(runtime),
+    createManageCaseTool(runtime),
+    createGenerateActionTool(runtime),
   ]
 }
 

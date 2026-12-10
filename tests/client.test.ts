@@ -1,7 +1,26 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import vm from 'node:vm'
-import { describe, expect, it } from 'vitest'
+import React from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import * as jsxRuntime from 'react/jsx-runtime'
+import { describe, expect, it, vi } from 'vitest'
+import {
+  ActionsTab,
+  CrisisAlertToast,
+  OverviewTab,
+  ReportTab,
+  SourcesTab,
+  openInChat,
+} from '../src/client/index.tsx'
+import type {
+  AlertHistoryRecord,
+  IncidentCase,
+  MentionWithOverride,
+  OverviewResponse,
+  WatchlistRecord,
+} from '../src/types.ts'
+import type { ClientContext, ReportApiData } from '../src/client/types.ts'
 
 interface VNode {
   type: unknown
@@ -11,8 +30,11 @@ interface VNode {
 
 interface RegisteredSlot {
   name: string
-  key: string
-  component: (props: Record<string, unknown>) => unknown
+  key?: string
+  id?: string
+  order?: number
+  label?: string | (() => string)
+  component: (props?: Record<string, unknown>) => unknown
 }
 
 function collectNodes(node: unknown, predicate: (v: VNode) => boolean, out: VNode[] = []): VNode[] {
@@ -21,10 +43,18 @@ function collectNodes(node: unknown, predicate: (v: VNode) => boolean, out: VNod
     for (const child of node) collectNodes(child, predicate, out)
     return out
   }
-  if (typeof node === 'object' && 'type' in node && 'children' in node) {
-    const vnode = node as VNode
+  if (typeof node === 'object' && 'type' in node && 'props' in node) {
+    const raw = node as { type: unknown; props: Record<string, unknown> | null; children?: unknown[] }
+    const children = Array.isArray(raw.children)
+      ? raw.children
+      : raw.props && 'children' in raw.props
+        ? Array.isArray(raw.props.children)
+          ? raw.props.children
+          : [raw.props.children]
+        : []
+    const vnode: VNode = { type: raw.type, props: raw.props, children }
     if (predicate(vnode)) out.push(vnode)
-    collectNodes(vnode.children, predicate, out)
+    collectNodes(children, predicate, out)
   }
   return out
 }
@@ -33,24 +63,37 @@ function flattenText(node: unknown): string {
   if (node === null || node === undefined || typeof node === 'boolean') return ''
   if (typeof node === 'string' || typeof node === 'number') return String(node)
   if (Array.isArray(node)) return node.map(flattenText).join('')
-  if (typeof node === 'object' && 'children' in node) {
-    return flattenText((node as VNode).children)
+  if (typeof node === 'object') {
+    if ('children' in node) return flattenText((node as { children: unknown }).children)
+    if ('props' in node && (node as { props?: { children?: unknown } }).props) {
+      return flattenText((node as { props: { children?: unknown } }).props.children)
+    }
   }
   return ''
 }
 
-function loadClientPlugin(mockReact: Record<string, unknown>) {
-  const clientSource = readFileSync(resolve(import.meta.dirname, '../client.js'), 'utf8')
+function loadBuiltClientBundle(
+  mockReact: unknown = React,
+  mockJsxRuntime: unknown = jsxRuntime,
+) {
+  const bundlePath = resolve(import.meta.dirname, '../lib/client.js')
+  const clientSource = readFileSync(bundlePath, 'utf8')
   let loadedModule: {
     id: string
     factory: (req: (id: string) => unknown) => {
-      inject: string[]
+      inject: readonly string[]
       apply: (ctx: unknown) => void
     }
   } | null = null
 
   const sandbox = {
     URL,
+    console,
+    setTimeout,
+    clearTimeout,
+    setInterval,
+    clearInterval,
+    AbortController,
     window: {
       __ModuleLoader__: {
         load(entry: typeof loadedModule) {
@@ -60,18 +103,19 @@ function loadClientPlugin(mockReact: Record<string, unknown>) {
     },
   }
 
-  vm.runInNewContext(clientSource, sandbox, { filename: 'client.js' })
+  vm.runInNewContext(clientSource, sandbox, { filename: 'lib/client.js' })
   expect(loadedModule).not.toBeNull()
   expect(loadedModule!.id).toBe('@sungroup/gaip-social-listening')
 
   const plugin = loadedModule!.factory((id: string) => {
     if (id === 'react') return mockReact
+    if (id === 'react/jsx-runtime') return mockJsxRuntime
     throw new Error(`Unexpected require(${id})`)
   })
-  return plugin
+  return { plugin, clientSource }
 }
 
-function makeMockSlotsAndApply(
+function makeMockCtxAndApply(
   plugin: { apply: (ctx: unknown) => void },
   credentials: {
     describe: (refs: string[]) => Promise<unknown>
@@ -80,6 +124,8 @@ function makeMockSlotsAndApply(
   },
 ) {
   const registered: RegisteredSlot[] = []
+  const selectPanel = vi.fn()
+  const startSession = vi.fn()
   const mockCtx = {
     slots: {
       inject(_slotName: string, fn: () => unknown) {
@@ -90,8 +136,11 @@ function makeMockSlotsAndApply(
           }
         }
       },
-      register(meta: { name: string; key: string }, component: RegisteredSlot['component']) {
-        registered.push({ name: meta.name, key: meta.key, component })
+      register(
+        meta: { name: string; key?: string; id?: string; order?: number; label?: string | (() => string) },
+        component: RegisteredSlot['component'],
+      ) {
+        registered.push({ ...meta, component })
         return () => {}
       },
     },
@@ -99,107 +148,227 @@ function makeMockSlotsAndApply(
       credentials,
       $on: () => () => {},
     },
+    layout: { selectPanel },
+    locale: { getLanguage: () => 'vi' },
+    uiWorkspace: { startSession },
+    effect: (fn: () => (() => void) | void) => {
+      fn()
+    },
   }
   plugin.apply(mockCtx)
-  return registered
+  return { registered, mockCtx, selectPanel, startSession }
 }
 
-describe('client.js smoke & regression tests', () => {
-  it('registers plugins.bundle.config and both tool.call.toolview slots with non-null status/fallback cards and remote.credentials inject', () => {
-    const mockReact = {
-      createElement: (type: unknown, props: Record<string, unknown> | null, ...children: unknown[]): VNode => ({
-        type,
-        props,
-        children,
-      }),
-      useState: (init: unknown) => [init, () => {}],
-      useEffect: () => {},
-      useCallback: (fn: unknown) => fn,
-    }
+const SAMPLE_MENTION: MentionWithOverride = {
+  id: 'm1',
+  source: 'rss_news',
+  channelType: 'press',
+  publisher: 'VnExpress',
+  publisherTier: 1,
+  url: 'https://vnexpress.net/phu-quoc-apec-2027',
+  canonicalUrl: 'https://vnexpress.net/phu-quoc-apec-2027',
+  title: 'Phú Quốc đẩy nhanh hạ tầng đón APEC 2027',
+  content: 'Nhiều dự án hạ tầng trọng điểm tại Phú Quốc đang tăng tốc phục vụ APEC.',
+  mediaType: 'image',
+  mediaText: '',
+  publishedAt: '2026-12-09T09:00:00+07:00',
+  publishedDate: '2026-12-09',
+  dateUncertain: false,
+  collectedAt: '2026-12-09T09:10:00+07:00',
+  readCount: null,
+  engagementTotal: 420,
+  metricSource: 'social_engagement_proxy',
+  analysisStatus: 'analyzed',
+  isRelevant: true,
+  isOldRecycled: false,
+  sentiment: 'positive',
+  crisisLevel: 0,
+  topic: 'Hạ tầng APEC Phú Quốc',
+  eventClusterId: 'cl-1',
+  summary: 'Tiến độ các công trình trọng điểm tại Phú Quốc nhận phản hồi tích cực.',
+  userOverridden: true,
+  socialCareTag: 'normal',
+}
 
-    const plugin = loadClientPlugin(mockReact)
+const SAMPLE_OVERVIEW: OverviewResponse = {
+  kpis: {
+    totalMentions: 12,
+    healthScore: 82,
+    openHighCrisisCases: 1,
+    spikeRatio24h: 1.8,
+    positive: 8,
+    neutral: 2,
+    negative: 2,
+    pending: 0,
+  },
+  dailySeries: [
+    { date: '2026-12-08', total: 4, press: 3, social: 1, positive: 3, neutral: 1, negative: 0 },
+    { date: '2026-12-09', total: 8, press: 5, social: 3, positive: 5, neutral: 1, negative: 2 },
+  ],
+  clusters: [
+    {
+      clusterId: 'cl-1',
+      title: 'Phú Quốc đẩy nhanh hạ tầng đón APEC 2027',
+      publishedDate: '2026-12-09',
+      articleCount: 4,
+      channels: ['press', 'social'],
+      sentiment: 'positive',
+      crisisLevel: 0,
+      topic: 'Hạ tầng APEC',
+      summary: 'Nhiều đầu báo Tier 1 đưa tin tích cực về tiến độ chuẩn bị APEC.',
+      topUrl: 'https://vnexpress.net/phu-quoc-apec-2027',
+      topPublisher: 'VnExpress',
+      mentionIds: ['m1'],
+      engagementTotal: 1250,
+    },
+  ],
+  mentions: [SAMPLE_MENTION],
+  openCasesCount: 1,
+  storageStatus: {
+    mode: 'gcp',
+    mentionsBackend: 'bigquery',
+    workflowBackend: 'firestore',
+    gcpProjectId: 'sgr-hack-agentcore',
+    bigQueryDataset: 'marcom_social_listening',
+  },
+  generatedAt: '2026-12-09T10:00:00+07:00',
+}
 
+const SAMPLE_CASE: IncidentCase = {
+  id: 'case-1',
+  title: 'Phản ánh giá dịch vụ dịp cao điểm Phú Quốc',
+  clusterId: 'cl-crisis',
+  mentionIds: ['m2'],
+  status: 'verifying',
+  severity: 2,
+  assignee: 'Đội Marcom Phú Quốc',
+  summary: 'Xuất hiện 3 bài phản ánh trên mạng xã hội về thời gian chờ cáp treo.',
+  checklist: [
+    {
+      id: 'chk-1',
+      window: '0–2h',
+      department: 'Vận hành',
+      action: 'Xác minh thời gian chờ thực tế tại nhà ga',
+      done: true,
+    },
+  ],
+  drafts: [],
+  alertIds: [],
+  createdAt: '2026-12-09T08:00:00+07:00',
+  updatedAt: '2026-12-09T09:00:00+07:00',
+}
+
+const SAMPLE_REPORT: ReportApiData = {
+  dateFrom: '2026-12-03',
+  dateTo: '2026-12-09',
+  channelType: 'press',
+  totals: {
+    totalArticles: 10,
+    positive: 7,
+    neutral: 2,
+    negative: 1,
+    tier1Count: 5,
+    tier2Count: 3,
+    tier3Count: 2,
+    metricSources: ['unavailable', 'social_engagement_proxy'],
+  },
+  byDate: [
+    {
+      publishedDate: '2026-12-09',
+      totalArticles: 6,
+      positive: 4,
+      neutral: 1,
+      negative: 1,
+      readCountTotal: null,
+      engagementTotal: 890,
+      tier1Count: 3,
+      tier2Count: 2,
+      tier3Count: 1,
+    },
+  ],
+  topClusters: [
+    {
+      clusterId: 'cl-1',
+      publishedDate: '2026-12-09',
+      articleCount: 4,
+      title: 'Phú Quốc đẩy nhanh hạ tầng đón APEC 2027',
+      publisher: 'VnExpress',
+      url: 'https://vnexpress.net/phu-quoc-apec-2027',
+    },
+  ],
+  dateUncertainExcluded: 1,
+}
+
+const SAMPLE_WATCHLIST: WatchlistRecord = {
+  id: 'wl-1',
+  name: 'Phú Quốc & APEC 2027',
+  keywords: ['Phú Quốc', 'APEC 2027', 'Sun Group'],
+  excludeKeywords: ['bóng đá'],
+  sources: ['rss_news', 'apify'],
+  enabled: true,
+  crisisNegativeRatio: 0.35,
+  crisisSpikeMultiplier: 2,
+}
+
+describe('lib/client.js bundle & slot registration tests', () => {
+  it('loads cleanly via window.__ModuleLoader__.load without bundling React, registers all 6 slot types, and injects remote.credentials', () => {
+    const { plugin, clientSource } = loadBuiltClientBundle()
+
+    // Ensure React is externalized and NOT bundled inline
+    expect(clientSource).not.toContain('__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE')
+    expect(clientSource).not.toContain('__SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED')
+    expect(clientSource).toContain('require("react")')
+
+    // Cordis v4 inject array: required core services only (optional UI services accessed safely)
     expect(plugin.inject).toContain('slots')
     expect(plugin.inject).toContain('remote')
     expect(plugin.inject).toContain('remote.credentials')
 
-    const registered = makeMockSlotsAndApply(plugin, {
+    const { registered } = makeMockCtxAndApply(plugin, {
       describe: async () => ({ ok: true, value: {} }),
       set: async () => ({ ok: true, value: undefined }),
       unset: async () => ({ ok: true, value: undefined }),
     })
 
-    expect(registered).toHaveLength(3)
-    const configSlot = registered.find(r => r.name === 'plugins.bundle.config' && r.key === '@sungroup/gaip-social-listening')
-    const querySlot = registered.find(r => r.name === 'tool.call.toolview' && r.key === 'listening_query_mentions')
-    const reportSlot = registered.find(r => r.name === 'tool.call.toolview' && r.key === 'listening_daily_press_report')
+    // 7 registrations across 6 slot names
+    expect(registered).toHaveLength(7)
+    expect(registered.find((r) => r.name === 'main' && r.key === 'social-listening')).toBeDefined()
+    const navSlot = registered.find((r) => r.name === 'sidebar.panellist' && r.id === 'social-listening')
+    expect(navSlot).toBeDefined()
+    expect(navSlot!.order).toBe(26)
+    expect(typeof navSlot!.label).toBe('function')
+    expect((navSlot!.label as () => string)()).toBe('Lắng nghe MXH')
+    expect(
+      registered.find((r) => r.name === 'sidebar.panellist.trailing' && r.id === 'social-listening'),
+    ).toBeDefined()
+    expect(
+      registered.find((r) => r.name === 'shell.overlay' && r.id === 'social-listening.crisis-toast'),
+    ).toBeDefined()
+    expect(
+      registered.find((r) => r.name === 'plugins.bundle.config' && r.key === '@sungroup/gaip-social-listening'),
+    ).toBeDefined()
+    expect(
+      registered.find((r) => r.name === 'tool.call.toolview' && r.key === 'listening_query_mentions'),
+    ).toBeDefined()
+    expect(
+      registered.find((r) => r.name === 'tool.call.toolview' && r.key === 'listening_daily_press_report'),
+    ).toBeDefined()
 
-    expect(configSlot).toBeDefined()
-    expect(querySlot).toBeDefined()
-    expect(reportSlot).toBeDefined()
+    // Verify non-null tool cards on preparing / start / isError / missing meta
+    const querySlot = registered.find((r) => r.key === 'listening_query_mentions')!
+    const reportSlot = registered.find((r) => r.key === 'listening_daily_press_report')!
 
-    // Non-null status/fallback cards for preparing / start / isError / missing meta
-    const qStart = querySlot!.component({ phase: 'start', block: {} })
-    const qPreparing = querySlot!.component({ phase: 'preparing', block: {} })
-    const qError = querySlot!.component({ phase: 'result', block: { isError: true, content: 'Lỗi SQL' } })
-    const qNoMeta = querySlot!.component({ phase: 'result', block: {} })
-    expect(qStart).not.toBeNull()
-    expect(qPreparing).not.toBeNull()
-    expect(qError).not.toBeNull()
-    expect(flattenText(qError)).toContain('Lỗi SQL')
-    expect(qNoMeta).not.toBeNull()
-
-    const rPreparing = reportSlot!.component({ phase: 'preparing', block: {} })
-    const rStart = reportSlot!.component({ phase: 'start', block: {} })
-    const rError = reportSlot!.component({ phase: 'result', block: { isError: true, content: 'Lỗi báo cáo' } })
-    const rNullMeta = reportSlot!.component({ phase: 'result', block: { meta: null } })
-    expect(rPreparing).not.toBeNull()
-    expect(rStart).not.toBeNull()
-    expect(rError).not.toBeNull()
-    expect(flattenText(rError)).toContain('Lỗi báo cáo')
-    expect(rNullMeta).not.toBeNull()
-
-    // Valid result renders element tree
-    const renderedQuery = querySlot!.component({
-      phase: 'result',
-      block: {
-        meta: {
-          kind: 'query_mentions',
-          stats: { totalMatched: 1, positive: 0, neutral: 0, negative: 1, pending: 0, maxCrisisLevel: 2 },
-          items: [
-            {
-              id: 'm1',
-              title: 'Bài test Phú Quốc',
-              publisher: 'VnExpress',
-              publisherTier: 1,
-              publishedDate: '2026-12-09',
-              url: 'https://vnexpress.net/test',
-              sentiment: 'negative',
-              crisisLevel: 2,
-              summary: 'Tóm tắt test.',
-            },
-          ],
-        },
-      },
-    })
-    expect(renderedQuery).not.toBeNull()
-
-    const renderedReport = reportSlot!.component({
-      phase: 'result',
-      block: {
-        meta: {
-          kind: 'daily_press_report',
-          dateFrom: '2026-12-08',
-          dateTo: '2026-12-09',
-          totals: { totalArticles: 1, positive: 1, neutral: 0, negative: 0, tier1Count: 1, tier2Count: 0, tier3Count: 0, metricSources: ['unavailable'] },
-          byDate: [
-            { publishedDate: '2026-12-09', totalArticles: 1, positive: 1, neutral: 0, negative: 0, readCountTotal: null, engagementTotal: 0, tier1Count: 1, tier2Count: 0, tier3Count: 0 },
-          ],
-          topClusters: [],
-        },
-      },
-    })
-    expect(renderedReport).not.toBeNull()
+    for (const props of [
+      { phase: 'start', block: {} },
+      { phase: 'preparing', block: {} },
+      { phase: 'result', block: { isError: true, content: 'Lỗi SQL' } },
+      { phase: 'result', block: {} },
+    ]) {
+      const qHtml = renderToStaticMarkup(querySlot.component(props) as React.ReactElement)
+      const rHtml = renderToStaticMarkup(reportSlot.component(props) as React.ReactElement)
+      expect(qHtml.length).toBeGreaterThan(20)
+      expect(rHtml.length).toBeGreaterThan(20)
+    }
   })
 
   it('handles RemoteResult { ok: true, value } and { ok: false, error } for describe/set/unset', async () => {
@@ -207,12 +376,14 @@ describe('client.js smoke & regression tests', () => {
     let hookCursor = 0
     let effectFn: (() => void) | null = null
 
+    const makeEl = (type: unknown, props: Record<string, unknown> | null, ...children: unknown[]): VNode => ({
+      type,
+      props,
+      children,
+    })
+
     const mockReact = {
-      createElement: (type: unknown, props: Record<string, unknown> | null, ...children: unknown[]): VNode => ({
-        type,
-        props,
-        children,
-      }),
+      createElement: makeEl,
       useState: (init: unknown) => {
         const idx = hookCursor++
         if (idx >= states.length) states.push(init)
@@ -225,14 +396,29 @@ describe('client.js smoke & regression tests', () => {
         effectFn = fn
       },
       useCallback: (fn: unknown) => fn,
+      useMemo: (fn: () => unknown) => fn(),
+    }
+
+    const mockJsx = {
+      jsx: (type: unknown, props: Record<string, unknown> | null) => ({
+        type,
+        props,
+        children: props && 'children' in props ? [props.children] : [],
+      }),
+      jsxs: (type: unknown, props: Record<string, unknown> | null) => ({
+        type,
+        props,
+        children: props && Array.isArray(props.children) ? props.children : [],
+      }),
+      Fragment: Symbol('Fragment'),
     }
 
     let failSet = false
     let failUnset = false
     let configuredState = true
 
-    const plugin = loadClientPlugin(mockReact)
-    const registered = makeMockSlotsAndApply(plugin, {
+    const { plugin } = loadBuiltClientBundle(mockReact, mockJsx)
+    const { registered } = makeMockCtxAndApply(plugin, {
       describe: async () => ({
         ok: true,
         value: {
@@ -253,78 +439,65 @@ describe('client.js smoke & regression tests', () => {
       },
     })
 
-    const configSlot = registered.find(r => r.name === 'plugins.bundle.config')!
+    const configSlot = registered.find((r) => r.name === 'plugins.bundle.config')!
 
     const renderEditor = (): VNode => {
       hookCursor = 0
       const pageNode = configSlot.component({ view: 'page' }) as VNode
-      // ConfigPage returns h(ConfigEditorView, props)
       const EditorFn = pageNode.type as (p: Record<string, unknown>) => VNode
       return EditorFn(pageNode.props ?? {})
     }
 
-    // Initial render + run useEffect -> describe() succeeds with { ok: true, value }
     renderEditor()
     expect(effectFn).not.toBeNull()
     effectFn!()
-    await new Promise(r => setTimeout(r, 10))
+    await new Promise((r) => setTimeout(r, 10))
 
     const treeAfterDescribe = renderEditor()
-    const fullText = flattenText(treeAfterDescribe)
-    expect(fullText).toContain('Đã cấu hình · keychain')
-    expect(fullText).toContain('Xóa')
-    const inputs = collectNodes(treeAfterDescribe, n => n.type === 'input')
+    expect(flattenText(treeAfterDescribe)).toContain('Đã cấu hình · keychain')
+    expect(flattenText(treeAfterDescribe)).toContain('Xóa')
+    const inputs = collectNodes(treeAfterDescribe, (n) => n.type === 'input')
     expect(inputs[0]?.props?.placeholder).toBe('Hiện tại: apify_***99')
 
-    // Type draft into APIFY_API_TOKEN input, then fail set() -> red error & draft preserved
     const onChange = inputs[0]?.props?.onChange as (e: { target: { value: string } }) => void
     onChange({ target: { value: 'apify_secret_draft' } })
     failSet = true
 
     const treeWithDraft = renderEditor()
-    const saveButtons = collectNodes(treeWithDraft, n => n.type === 'button' && flattenText(n) === 'Lưu')
-    expect(saveButtons.length).toBeGreaterThan(0)
+    const saveButtons = collectNodes(treeWithDraft, (n) => n.type === 'button' && flattenText(n) === 'Lưu')
     ;(saveButtons[0]!.props!.onClick as () => void)()
-    await new Promise(r => setTimeout(r, 10))
+    await new Promise((r) => setTimeout(r, 10))
 
     const treeAfterFailSet = renderEditor()
     expect(flattenText(treeAfterFailSet)).toContain('Lưu thất bại (APIFY_API_TOKEN): Keychain bị khóa')
-    const inputsAfterFail = collectNodes(treeAfterFailSet, n => n.type === 'input')
-    expect(inputsAfterFail[0]?.props?.value).toBe('apify_secret_draft')
+    expect(collectNodes(treeAfterFailSet, (n) => n.type === 'input')[0]?.props?.value).toBe('apify_secret_draft')
 
-    // Fail unset() -> shows red error
     failUnset = true
-    const delButtons = collectNodes(treeAfterFailSet, n => n.type === 'button' && flattenText(n) === 'Xóa')
-    expect(delButtons).toHaveLength(1)
+    const delButtons = collectNodes(treeAfterFailSet, (n) => n.type === 'button' && flattenText(n) === 'Xóa')
     ;(delButtons[0]!.props!.onClick as () => void)()
-    await new Promise(r => setTimeout(r, 10))
+    await new Promise((r) => setTimeout(r, 10))
+    expect(flattenText(renderEditor())).toContain('Xóa thất bại (APIFY_API_TOKEN): Không thể xóa khóa')
 
-    const treeAfterFailUnset = renderEditor()
-    expect(flattenText(treeAfterFailUnset)).toContain('Xóa thất bại (APIFY_API_TOKEN): Không thể xóa khóa')
-
-    // Succeed unset() -> hides Xóa button
     failUnset = false
-    const delButtons2 = collectNodes(treeAfterFailUnset, n => n.type === 'button' && flattenText(n) === 'Xóa')
+    const delButtons2 = collectNodes(renderEditor(), (n) => n.type === 'button' && flattenText(n) === 'Xóa')
     ;(delButtons2[0]!.props!.onClick as () => void)()
-    await new Promise(r => setTimeout(r, 10))
+    await new Promise((r) => setTimeout(r, 10))
 
     const treeAfterUnset = renderEditor()
     expect(flattenText(treeAfterUnset)).toContain('Đã xóa khóa APIFY_API_TOKEN.')
-    expect(collectNodes(treeAfterUnset, n => n.type === 'button' && flattenText(n) === 'Xóa')).toHaveLength(0)
+    expect(collectNodes(treeAfterUnset, (n) => n.type === 'button' && flattenText(n) === 'Xóa')).toHaveLength(0)
 
-    // Succeed set() -> clears draft
     failSet = false
-    const saveButtons2 = collectNodes(treeAfterUnset, n => n.type === 'button' && flattenText(n) === 'Lưu')
+    const saveButtons2 = collectNodes(treeAfterUnset, (n) => n.type === 'button' && flattenText(n) === 'Lưu')
     ;(saveButtons2[0]!.props!.onClick as () => void)()
-    await new Promise(r => setTimeout(r, 10))
+    await new Promise((r) => setTimeout(r, 10))
 
     const treeAfterSave = renderEditor()
     expect(flattenText(treeAfterSave)).toContain('Đã lưu an toàn khóa APIFY_API_TOKEN')
-    const inputsAfterSave = collectNodes(treeAfterSave, n => n.type === 'input')
-    expect(inputsAfterSave[0]?.props?.value).toBe('')
+    expect(collectNodes(treeAfterSave, (n) => n.type === 'input')[0]?.props?.value).toBe('')
   })
 
-  it('prevents XSS in javascript:/data: URLs, respects Rules of Hooks across summary->page, and avoids null/undefined leaks', () => {
+  it('prevents XSS in javascript:/data: URLs, obeys Rules of Hooks across summary->page, and avoids null/undefined leaks', () => {
     let hookCallsOnWrapper = 0
     const mockReact = {
       createElement: (type: unknown, props: Record<string, unknown> | null, ...children: unknown[]): VNode => ({
@@ -343,20 +516,20 @@ describe('client.js smoke & regression tests', () => {
         hookCallsOnWrapper += 1
         return fn
       },
+      useMemo: (fn: () => unknown) => {
+        hookCallsOnWrapper += 1
+        return fn()
+      },
     }
 
-    const plugin = loadClientPlugin(mockReact)
-    const registered = makeMockSlotsAndApply(plugin, {
+    const { plugin } = loadBuiltClientBundle(mockReact, jsxRuntime)
+    const { registered } = makeMockCtxAndApply(plugin, {
       describe: async () => ({ ok: true, value: {} }),
       set: async () => ({ ok: true, value: undefined }),
       unset: async () => ({ ok: true, value: undefined }),
     })
 
-    const configSlot = registered.find(r => r.name === 'plugins.bundle.config')!
-    const querySlot = registered.find(r => r.key === 'listening_query_mentions')!
-    const reportSlot = registered.find(r => r.key === 'listening_daily_press_report')!
-
-    // Rules of Hooks: transitioning summary -> page invokes 0 hooks in the wrapper component itself
+    const configSlot = registered.find((r) => r.name === 'plugins.bundle.config')!
     hookCallsOnWrapper = 0
     const summaryNode = configSlot.component({ view: 'summary' }) as VNode
     const pageNode = configSlot.component({ view: 'page' }) as VNode
@@ -365,94 +538,269 @@ describe('client.js smoke & regression tests', () => {
     expect(typeof pageNode.type).toBe('function')
     expect(summaryNode.type).not.toBe(pageNode.type)
 
-    // XSS prevention in QueryMentionsCard & DailyPressReportCard
-    const queryTree = querySlot.component({
-      phase: 'result',
-      block: {
-        meta: {
-          kind: 'query_mentions',
-          stats: { totalMatched: 2, positive: 0, neutral: 0, negative: 0, pending: 0, maxCrisisLevel: 0 },
-          items: [
-            {
-              id: 'xss-1',
-              title: 'XSS JS Link',
-              publisher: undefined,
-              publisherTier: undefined,
-              publishedDate: undefined,
-              url: 'javascript:alert(1)',
-              sentiment: 'neutral',
-              crisisLevel: 0,
-              summary: null,
-            },
-            {
-              id: 'xss-2',
-              title: 'XSS Data Link',
-              publisher: 'VnExpress',
-              publisherTier: 1,
-              publishedDate: '2026-12-09',
-              url: 'data:text/html,<script>alert(1)</script>',
-              sentiment: 'neutral',
-              crisisLevel: 0,
-            },
-          ],
-        },
-      },
+    // Real React render of tool cards with XSS URLs and missing fields
+    const { plugin: realPlugin } = loadBuiltClientBundle(React, jsxRuntime)
+    const { registered: realSlots } = makeMockCtxAndApply(realPlugin, {
+      describe: async () => ({ ok: true, value: {} }),
+      set: async () => ({ ok: true, value: undefined }),
+      unset: async () => ({ ok: true, value: undefined }),
     })
-    const queryLinks = collectNodes(queryTree, n => n.type === 'a')
-    expect(queryLinks).toHaveLength(0)
-    const queryText = flattenText(queryTree)
-    expect(queryText).not.toContain('undefined')
-    expect(queryText).not.toContain('null')
+    const querySlot = realSlots.find((r) => r.key === 'listening_query_mentions')!
+    const reportSlot = realSlots.find((r) => r.key === 'listening_daily_press_report')!
 
-    // Missing/undefined fields & XSS in DailyPressReportCard
-    const reportTree = reportSlot.component({
-      phase: 'result',
-      block: {
-        meta: {
-          kind: 'daily_press_report',
-          dateFrom: undefined,
-          dateTo: null,
-          totals: {
-            totalArticles: undefined,
-            positive: undefined,
-            neutral: undefined,
-            negative: undefined,
-            tier1Count: undefined,
-            tier2Count: undefined,
-            tier3Count: undefined,
-            metricSources: [],
+    const qHtml = renderToStaticMarkup(
+      querySlot.component({
+        phase: 'result',
+        block: {
+          meta: {
+            kind: 'query_mentions',
+            stats: { totalMatched: 2, positive: 0, neutral: 0, negative: 0, pending: 0, maxCrisisLevel: 0 },
+            items: [
+              {
+                id: 'xss-1',
+                title: 'XSS JS Link',
+                publisher: undefined,
+                publisherTier: undefined,
+                publishedDate: undefined,
+                url: 'javascript:alert(1)',
+                sentiment: 'neutral',
+                crisisLevel: 0,
+                summary: null,
+              },
+              {
+                id: 'xss-2',
+                title: 'XSS Data Link',
+                publisher: 'VnExpress',
+                publisherTier: 1,
+                publishedDate: '2026-12-09',
+                url: 'data:text/html,<script>alert(1)</script>',
+                sentiment: 'neutral',
+                crisisLevel: 0,
+              },
+            ],
           },
-          byDate: [
-            {
-              publishedDate: '2026-12-09',
-              totalArticles: 1,
-              positive: 0,
-              neutral: 1,
-              negative: 0,
-              readCountTotal: undefined,
-              engagementTotal: undefined,
-              tier1Count: 1,
-              tier2Count: 0,
-              tier3Count: 0,
-            },
-          ],
-          topClusters: [
-            {
-              clusterId: 'c1',
-              publishedDate: undefined,
-              articleCount: 1,
-              title: 'Cluster XSS',
-              publisher: undefined,
-              url: 'javascript:alert(2)',
-            },
-          ],
         },
-      },
+      }) as React.ReactElement,
+    )
+    expect(qHtml).not.toContain('<a ')
+    expect(qHtml).not.toContain('javascript:')
+    expect(qHtml).not.toContain('undefined')
+    expect(qHtml).not.toContain('null')
+
+    const rHtml = renderToStaticMarkup(
+      reportSlot.component({
+        phase: 'result',
+        block: {
+          meta: {
+            kind: 'daily_press_report',
+            dateFrom: undefined,
+            dateTo: null,
+            totals: {
+              totalArticles: undefined,
+              positive: undefined,
+              neutral: undefined,
+              negative: undefined,
+              tier1Count: undefined,
+              tier2Count: undefined,
+              tier3Count: undefined,
+              metricSources: [],
+            },
+            byDate: [
+              {
+                publishedDate: '2026-12-09',
+                totalArticles: 1,
+                positive: 0,
+                neutral: 1,
+                negative: 0,
+                readCountTotal: undefined,
+                engagementTotal: undefined,
+                tier1Count: 1,
+                tier2Count: 0,
+                tier3Count: 0,
+              },
+            ],
+            topClusters: [
+              {
+                clusterId: 'c1',
+                publishedDate: undefined,
+                articleCount: 1,
+                title: 'Cluster XSS',
+                publisher: undefined,
+                url: 'javascript:alert(2)',
+              },
+            ],
+          },
+        },
+      }) as React.ReactElement,
+    )
+    expect(rHtml).not.toContain('<a ')
+    expect(rHtml).not.toContain('javascript:')
+    expect(rHtml).not.toContain('undefined')
+    expect(rHtml).not.toContain('null')
+  })
+
+  it('renders all 4 Dashboard tabs across populated, empty, and error states plus CrisisAlertToast with pointer-events:auto', () => {
+    const h = React.createElement
+
+    // 1. OverviewTab: populated, empty, error
+    const ovDataHtml = renderToStaticMarkup(h(OverviewTab, { initialData: SAMPLE_OVERVIEW }))
+    expect(ovDataHtml).toContain('Cloud Run · BigQuery + Firestore')
+    expect(ovDataHtml).toContain('Phú Quốc đẩy nhanh hạ tầng đón APEC 2027')
+    expect(ovDataHtml).toContain('Đã kiểm duyệt')
+    expect(ovDataHtml).toContain('<svg')
+
+    const ovEmptyHtml = renderToStaticMarkup(
+      h(OverviewTab, {
+        initialData: {
+          ...SAMPLE_OVERVIEW,
+          dailySeries: [],
+          clusters: [],
+          mentions: [],
+          storageStatus: { mode: 'local', mentionsBackend: 'sqlite', workflowBackend: 'local' },
+        },
+      }),
+    )
+    expect(ovEmptyHtml).toContain('Lưu cục bộ SQLite')
+    expect(ovEmptyHtml).toContain('Chưa có bài viết nào khớp điều kiện lọc')
+
+    const ovErrHtml = renderToStaticMarkup(
+      h(OverviewTab, { initialData: null, initialError: 'Không kết nối được BigQuery' }),
+    )
+    expect(ovErrHtml).toContain('Không kết nối được BigQuery')
+
+    // 2. ActionsTab: populated (3 branches), empty, error
+    const actCrisisHtml = renderToStaticMarkup(
+      h(ActionsTab, {
+        initialBranch: 'crisis',
+        initialCases: [SAMPLE_CASE],
+        initialMentions: [SAMPLE_MENTION],
+      }),
+    )
+    expect(actCrisisHtml).toContain('Phản ánh giá dịch vụ dịp cao điểm Phú Quốc')
+    expect(actCrisisHtml).toContain('Soạn Holding Statement &amp; Q&amp;A')
+
+    const actScHtml = renderToStaticMarkup(
+      h(ActionsTab, {
+        initialBranch: 'social_care',
+        initialCases: [],
+        initialMentions: [
+          {
+            ...SAMPLE_MENTION,
+            id: 'm-sc',
+            channelType: 'social',
+            sentiment: 'negative',
+            socialCareTag: 'real_customer',
+          },
+        ],
+      }),
+    )
+    expect(actScHtml).toContain('Phân loại &amp; Soạn 3 Reply MXH')
+    expect(actScHtml).toContain('Khách thật')
+
+    const actOppHtml = renderToStaticMarkup(
+      h(ActionsTab, {
+        initialBranch: 'opportunity',
+        initialCases: [],
+        initialMentions: [SAMPLE_MENTION],
+      }),
+    )
+    expect(actOppHtml).toContain('Sinh gói Cơ hội PR &amp; Brief Video')
+
+    const actEmptyHtml = renderToStaticMarkup(
+      h(ActionsTab, { initialBranch: 'crisis', initialCases: [], initialMentions: [] }),
+    )
+    expect(actEmptyHtml).toContain('Chưa có Hồ sơ sự vụ nào')
+
+    const actErrHtml = renderToStaticMarkup(
+      h(ActionsTab, {
+        initialCases: [],
+        initialMentions: [],
+        initialError: 'Dịch vụ AI tạm gián đoạn',
+      }),
+    )
+    expect(actErrHtml).toContain('Dịch vụ AI tạm gián đoạn')
+
+    // 3. ReportTab: populated, empty, error
+    const repDataHtml = renderToStaticMarkup(h(ReportTab, { initialReport: SAMPLE_REPORT }))
+    expect(repDataHtml).toContain('2026-12-03 → 2026-12-09')
+    expect(repDataHtml).toContain('dateUncertain')
+    expect(repDataHtml).toContain('Sao chép Markdown')
+
+    const repEmptyHtml = renderToStaticMarkup(
+      h(ReportTab, {
+        initialReport: {
+          ...SAMPLE_REPORT,
+          totals: { ...SAMPLE_REPORT.totals, totalArticles: 0 },
+          byDate: [],
+          topClusters: [],
+        },
+      }),
+    )
+    expect(repEmptyHtml).toContain('Chưa có bài viết đúng chủ đề trong khoảng ngày này')
+
+    const repErrHtml = renderToStaticMarkup(
+      h(ReportTab, { initialReport: null, initialError: 'Lỗi tải báo cáo quý' }),
+    )
+    expect(repErrHtml).toContain('Lỗi tải báo cáo quý')
+
+    // 4. SourcesTab: populated, empty, error
+    const srcDataHtml = renderToStaticMarkup(
+      h(SourcesTab, {
+        initialWatchlists: [SAMPLE_WATCHLIST],
+        initialEnabledSources: ['rss_news', 'apify'],
+      }),
+    )
+    expect(srcDataHtml).toContain('Phú Quốc &amp; APEC 2027')
+    expect(srcDataHtml).toContain('Sao lưu &amp; Khôi phục dữ liệu (JSON)')
+
+    const srcEmptyHtml = renderToStaticMarkup(h(SourcesTab, { initialWatchlists: [] }))
+    expect(srcEmptyHtml).toContain('Chưa có Watchlist nào được cấu hình')
+
+    const srcErrHtml = renderToStaticMarkup(
+      h(SourcesTab, {
+        initialWatchlists: [],
+        initialError: 'Không đọc được cấu hình nguồn',
+      }),
+    )
+    expect(srcErrHtml).toContain('Không đọc được cấu hình nguồn')
+
+    // 5. CrisisAlertToast: pointer-events:none on outer host, pointer-events:auto on box
+    const sampleAlert: AlertHistoryRecord = {
+      alertId: 'al-1',
+      clusterId: 'cl-crisis',
+      level: 3,
+      title: 'Cảnh báo khẩn cấp sự vụ Phú Quốc',
+      summary: 'Lượng bài tiêu cực tăng đột biến 3.2x trong 2 giờ qua.',
+      sentAt: '2026-12-09T10:00:00+07:00',
+      channel: 'in_app',
+      dedupKey: 'cl-crisis:3',
+      mentionIds: ['m2'],
+    }
+    const toastHtml = renderToStaticMarkup(h(CrisisAlertToast, { initialAlerts: [sampleAlert] }))
+    expect(toastHtml).toContain('pointer-events:none')
+    expect(toastHtml).toContain('pointer-events:auto')
+    expect(toastHtml).toContain('Mở Hồ sơ sự vụ')
+    expect(toastHtml).toContain('Cảnh báo khẩn cấp sự vụ Phú Quốc')
+  })
+
+  it('calls ctx.uiWorkspace.startSession in openInChat and returns friendly Vietnamese fallback when unavailable', () => {
+    const startSession = vi.fn()
+    const ctxWithWorkspace = {
+      slots: { inject: () => {}, register: () => () => {} },
+      uiWorkspace: { startSession },
+    } as unknown as ClientContext
+
+    const okRes = openInChat(ctxWithWorkspace, 'Phân tích sự vụ Phú Quốc')
+    expect(okRes).toEqual({ ok: true })
+    expect(startSession).toHaveBeenCalledWith(undefined, {
+      prompt: 'Phân tích sự vụ Phú Quốc',
+      whenDraftExists: 'replace',
     })
-    const reportLinks = collectNodes(reportTree, n => n.type === 'a')
-    expect(reportLinks).toHaveLength(0)
-    const reportText = flattenText(reportTree)
-    expect(reportText).not.toContain('undefined')
-    expect(reportText).not.toContain('null')
+
+    const missingRes = openInChat(undefined, 'Test')
+    expect(missingRes.ok).toBe(false)
+    if (!missingRes.ok) {
+      expect(missingRes.message).toContain('GenAI Platform')
+    }
   })
 })

@@ -1,21 +1,27 @@
 ---
 name: social-crisis-triage
-description: Quy trình lọc ngữ nghĩa, nhận diện tin cũ đào lại và chấm điểm khủng hoảng truyền thông Cấp 0–3 cho chủ đề Phú Quốc và APEC trên GenAI Platform.
+description: Quy trình lọc ngữ nghĩa, nhận diện tin cũ đào lại, chấm điểm khủng hoảng truyền thông Cấp 0–3, lập Hồ sơ sự vụ và sinh phương án ứng phó cho chủ đề Phú Quốc và APEC trên GenAI Platform.
 ---
 
 # Quy trình Lọc ngữ nghĩa & Đánh giá Khủng hoảng Truyền thông (Phú Quốc & APEC)
 
-Sử dụng quy trình này khi người dùng yêu cầu kiểm tra rủi ro truyền thông, phát hiện sớm khủng hoảng, hoặc phân loại các bài báo và bài đăng mạng xã hội mới thu thập (`analysis_status = pending`).
+Sử dụng quy trình này khi người dùng yêu cầu kiểm tra rủi ro truyền thông, phát hiện sớm khủng hoảng, xử lý phản ánh Social Care, hoặc phân loại các bài báo và bài đăng mạng xã hội mới thu thập (`analysis_status = pending`).
 
 ## 1. Quy trình gọi công cụ chuẩn
 
 1. Gọi `listening_fetch_mentions` để kéo tin mới từ các nguồn đã bật (mặc định theo watchlist `phu-quoc` và `apec-phu-quoc`).
 2. Với các bài chỉ có tiêu đề hoặc trích đoạn quá ngắn (< 100 ký tự) nhưng có dấu hiệu nhạy cảm, gọi `listening_enrich_article` để lấy toàn văn bài báo trước khi chấm điểm.
-3. Đọc theo lô 10–20 bài `pending` và chấm từng bài theo bộ tiêu chí ở Mục 2 & Mục 3.
-4. Gọi `listening_save_analysis` để lưu toàn bộ kết quả vào SQLite (`isRelevant`, `isOldRecycled`, `sentiment`, `crisisLevel`, `topic`, `summary`).
-5. Nếu có bài **Cấp 2** hoặc **Cấp 3**:
-   - Trình bày ngay tóm tắt sự vụ, mức độ rủi ro, link nguồn tiêu biểu (ưu tiên báo Tier 1) và gợi ý thông điệp phản hồi.
-   - Đề xuất hoặc gọi `listening_send_alert` (dùng `dryRun: true` trước nếu cần người dùng duyệt nội dung, hoặc gửi trực tiếp khi người dùng đã yêu cầu cảnh báo ngay).
+3. Đọc theo lô 10–15 bài `pending` và chấm từng bài theo bộ tiêu chí ở Mục 2 & Mục 3.
+4. Gọi `listening_save_analysis` để lưu toàn bộ kết quả vào kho lưu trữ (`isRelevant`, `isOldRecycled`, `sentiment`, `crisisLevel`, `topic`, `summary`).
+5. Xử lý tiếp theo 3 nhánh nghiệp vụ sau khi phân loại:
+   - **Nhánh A — Sự vụ Cấp 2 hoặc Cấp 3:**
+     - Gọi `listening_manage_case` (`action: "create"`) theo `clusterId` hoặc `mentionIds` để gom các bài liên quan thành một Hồ sơ sự vụ duy nhất (tự kế thừa mức nghiêm trọng cao nhất, trạng thái `new`), cập nhật vòng đời (`verifying` → `pending_approval` → `mitigating` → `resolved`) và đánh dấu checklist bằng `action: "toggle_checklist"` khi tiến độ thay đổi.
+     - Gọi `listening_generate_action` (`kind: "crisis_pack"`, kèm `saveToCaseId`) để sinh ngay bộ tài liệu ứng phó 5 phần (Tóm tắt sự vụ, Holding Statement, 5 Q&A, Checklist 0–24h theo phòng ban, Lưu ý Người phát ngôn) và đồng bộ lên Dashboard.
+     - Đề xuất hoặc gọi `listening_send_alert` (dùng `dryRun: true` trước nếu cần người dùng duyệt nội dung, hoặc gửi trực tiếp khi người dùng đã yêu cầu cảnh báo ngay).
+   - **Nhánh B — Phản ánh khách hàng / nghi seeding / tin đồn trên MXH:**
+     - Gọi `listening_generate_action` (`kind: "social_care_reply"`, truyền `mentionIds` và `channel: "facebook" | "tiktok" | "youtube" | "press"`) để phân loại nguồn (`real_customer`, `seeding_suspect`, `rumor`, `normal`) và soạn 3 phương án phản hồi đúng giọng kênh.
+   - **Nhánh C — Cụm tin tích cực / lan truyền tốt:**
+     - Gọi `listening_generate_action` (`kind: "opportunity_brief"`) để tạo nháp bài Facebook, 2 góc PR và Brief kịch bản Video ngắn gắn với Phú Quốc & APEC.
 
 ## 2. Tiêu chí lọc ngữ nghĩa (`isRelevant` & `isOldRecycled`)
 

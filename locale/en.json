@@ -1,7 +1,23 @@
 {
   "meta": {
-    "title": "Social & Press Listening",
-    "description": "Early media crisis detection and daily leadership press reports grouped by original publication date in GenAI Platform (focused on Phu Quoc & APEC).",
+    "title": "Social & Press Listening Studio",
+    "description": "Visual 4-tab Dashboard for Phu Quoc & APEC media monitoring, Crisis Incident Cases, Social Care replies, PR/Video opportunities, and daily leadership press reports in GenAI Platform.",
     "detail": "docs/DETAIL.md"
+  },
+  "nav": {
+    "title": "Social Listening"
+  },
+  "tabs": {
+    "overview": "Overview & Feed",
+    "actions": "Incident & Social Actions",
+    "report": "Leadership & Quarterly Reports",
+    "sources": "Watchlists, Sources & API Keys"
+  },
+  "actions": {
+    "scanNow": "Scan now",
+    "triageAi": "AI Triage New",
+    "openInChat": "Open in Chat",
+    "createCase": "Create Incident Case",
+    "editLabel": "Edit AI Label"
   }
 }

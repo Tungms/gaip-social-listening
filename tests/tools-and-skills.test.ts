@@ -119,7 +119,7 @@ describe('All 7 tools, skills provider & poller', () => {
     }
 
     const tools = createListeningTools(runtime)
-    expect(tools).toHaveLength(7)
+    expect(tools).toHaveLength(9)
     const byName = new Map<string, ToolDefinition>(tools.map(t => [t.name, t]))
     const exec = makeExec()
 

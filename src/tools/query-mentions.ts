@@ -138,7 +138,7 @@ export function createQueryMentionsTool(runtime: ListeningRuntime): ToolDefiniti
       const dateFrom = args.dateFrom !== undefined ? assertValidIsoDate(args.dateFrom, 'dateFrom') : undefined
       const dateTo = args.dateTo !== undefined ? assertValidIsoDate(args.dateTo, 'dateTo') : undefined
 
-      const result = runtime.repo.query({
+      const queryFilter = {
         dateFrom,
         dateTo,
         channelType: args.channelType as ChannelType | undefined,
@@ -149,7 +149,10 @@ export function createQueryMentionsTool(runtime: ListeningRuntime): ToolDefiniti
         topic: args.topic,
         search: args.search,
         limit: args.limit ?? 30,
-      })
+      }
+      const result = runtime.storage
+        ? await runtime.storage.getEffectiveMentions(queryFilter)
+        : runtime.repo.query(queryFilter)
 
       return {
         stats: result.stats,

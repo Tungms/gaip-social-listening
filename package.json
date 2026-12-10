@@ -1,6 +1,6 @@
 {
   "name": "@sungroup/gaip-social-listening",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Plugin Lắng nghe Mạng xã hội & Báo chí cho GenAI Platform — phát hiện sớm khủng hoảng truyền thông và tổng hợp báo cáo báo chí lãnh đạo theo ngày.",
   "type": "module",
   "main": "lib/index.js",
@@ -8,16 +8,15 @@
   "exports": {
     ".": {
       "types": "./lib/index.d.ts",
-      "default": "./lib/index.js"
+      "import": "./lib/index.js"
     },
-    "./client": "./client.js",
+    "./client": "./lib/client.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",
     "./package.json": "./package.json"
   },
   "files": [
     "lib",
-    "client.js",
     "skills",
     "locale",
     "icon.svg",
@@ -36,21 +35,32 @@
       "platform": "web",
       "inject": [
         "@deepseek-ai/dsh-api-remotes",
+        "@deepseek-ai/dsh-client-connection",
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-layout",
         "@deepseek-ai/dsh-client-ui-plugin-manager",
-        "@deepseek-ai/dsh-client-ui-tool"
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-tool",
+        "@deepseek-ai/dsh-client-ui-workspace"
       ]
     }
   },
   "scripts": {
-    "build": "tsdown",
+    "build:host": "tsdown",
+    "build:client": "node scripts/build-client.mjs",
+    "build": "pnpm run build:host && pnpm run build:client",
     "dev": "tsdown --watch",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.2.0-alpha.3",
+    "@deepseek-ai/dsh-agent-default-model": ">=0.2.3-alpha.4 <0.3.0",
+    "@deepseek-ai/dsh-client-connection": ">=0.2.3-alpha.4 <0.3.0",
     "@deepseek-ai/dsh-credentials": ">=0.2.3-alpha.4 <0.3.0",
     "@deepseek-ai/dsh-home-paths": ">=0.2.3-alpha.4 <0.3.0",
+    "@deepseek-ai/dsh-llm": ">=0.2.3-alpha.4 <0.3.0",
     "@deepseek-ai/dsh-skill": ">=0.2.3-alpha.4 <0.3.0",
     "@deepseek-ai/dsh-storage-domain": ">=0.2.3-alpha.4 <0.3.0",
     "@deepseek-ai/dsh-tools": ">=0.2.3-alpha.4 <0.3.0",
@@ -58,6 +68,15 @@
     "@deepseek-ai/schemastery": "^3.20.0-alpha.3"
   },
   "peerDependenciesMeta": {
+    "@deepseek-ai/dsh-agent-default-model": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-client-connection": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-llm": {
+      "optional": true
+    },
     "@deepseek-ai/dsh-storage-domain": {
       "optional": true
     },
@@ -78,6 +97,11 @@
     "@deepseek-ai/dsh-web": "0.2.3-alpha.4",
     "@deepseek-ai/schemastery": "3.20.0-alpha.3",
     "@types/node": "^24.0.0",
+    "@types/react": "^19.3.2",
+    "@types/react-dom": "^19.3.0",
+    "esbuild": "^0.28.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "tsdown": "^0.16.0",
     "typescript": "^5.9.0",
     "vitest": "^3.2.4"
