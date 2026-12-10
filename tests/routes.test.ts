@@ -571,4 +571,55 @@ describe('Host API Routes (/api/social-listening/*)', () => {
 
     await harness.storage.close()
   })
+
+  it('clamps Crisis Case severity to minimum 1 on create (HTTP & tool) and deletes cases cleanly', async () => {
+    const harness = await createTestHarness()
+    const manageCaseTool = createManageCaseTool(harness.runtime)
+    const execCtx = { signal: new AbortController().signal } as Parameters<typeof manageCaseTool.execute>[1]
+
+    // HTTP create with severity: 0 -> clamped to 1
+    const httpCreate = await harness.callRoute('/api/social-listening/cases', {
+      method: 'POST',
+      body: {
+        action: 'create',
+        title: 'Sự vụ kiểm thử clamp severity 0',
+        severity: 0,
+      },
+    })
+    expect(httpCreate.status).toBe(201)
+    expect(httpCreate.json.ok).toBe(true)
+    const createdHttpCase = (httpCreate.json.data as { case: { id: string; severity: number } }).case
+    expect(createdHttpCase.severity).toBe(1)
+
+    // Tool create with severity: 0 -> clamped to 1
+    const toolCreate = (await manageCaseTool.execute(
+      { action: 'create', title: 'Tool case clamp severity 0', severity: 0 },
+      execCtx,
+    )) as { caseId: string; cases: Array<{ id: string; severity: number }> }
+    const createdToolCase = toolCreate.cases.find((c) => c.id === toolCreate.caseId)
+    expect(createdToolCase?.severity).toBe(1)
+
+    // HTTP delete using caseId -> returns { deleted: true, id } and removes case
+    const delRes = await harness.callRoute('/api/social-listening/cases', {
+      method: 'POST',
+      body: {
+        action: 'delete',
+        caseId: createdHttpCase.id,
+      },
+    })
+    expect(delRes.status).toBe(200)
+    expect(delRes.json.ok).toBe(true)
+    const delData = delRes.json.data as { deleted: boolean; id: string; cases: Array<{ id: string }> }
+    expect(delData.deleted).toBe(true)
+    expect(delData.id).toBe(createdHttpCase.id)
+    expect(delData.cases.some((c) => c.id === createdHttpCase.id)).toBe(false)
+
+    // Verify GET /cases no longer contains the deleted case
+    const afterList = await harness.callRoute('/api/social-listening/cases', { method: 'GET' })
+    const remaining = (afterList.json.data as { cases: Array<{ id: string }> }).cases
+    expect(remaining.some((c) => c.id === createdHttpCase.id)).toBe(false)
+    expect(remaining.some((c) => c.id === toolCreate.caseId)).toBe(true)
+
+    await harness.storage.close()
+  })
 })

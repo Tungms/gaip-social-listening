@@ -162,6 +162,7 @@ export interface CasesApiData {
   cases: IncidentCase[]
   case?: IncidentCase
   deleted?: boolean
+  id?: string
 }
 
 export interface BackupImportResult {

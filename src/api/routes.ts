@@ -1037,9 +1037,9 @@ export function createSocialListeningRoutes(runtime: ListeningRuntime): Connecti
           return jsonError(400, 'INVALID_INPUT', 'Cần cung cấp tiêu đề, clusterId hoặc mentionIds khi tạo Hồ sơ sự vụ.')
         }
 
-        let maxCrisis: CrisisLevel = args.severity ?? 0
+        let maxCrisis = Math.max(1, Number(args.severity ?? 1)) as 1 | 2 | 3
         for (const m of resolvedMentions) {
-          if (m.crisisLevel > maxCrisis) maxCrisis = m.crisisLevel
+          if (m.crisisLevel > maxCrisis) maxCrisis = m.crisisLevel as 1 | 2 | 3
         }
 
         const checklist: CaseChecklistItem[] = (args.checklist ?? []).map((item, idx) => ({
@@ -1081,7 +1081,7 @@ export function createSocialListeningRoutes(runtime: ListeningRuntime): Connecti
       if (args.action === 'delete') {
         const deleted = await workflow.deleteCase(targetId)
         const cases = await workflow.listCases()
-        return jsonOk({ cases, deleted })
+        return jsonOk({ deleted, id: targetId, cases })
       }
 
       const existing = await workflow.getCase(targetId)

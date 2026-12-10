@@ -165,6 +165,22 @@ export async function mutateCase(
   return data as CasesApiData
 }
 
+export async function deleteCase(
+  caseId: string,
+  signal?: AbortSignal,
+): Promise<{ deleted: boolean; id: string; cases?: IncidentCase[] }> {
+  const data = await requestJson<CasesApiData>('cases', {
+    method: 'POST',
+    body: { action: 'delete', caseId, id: caseId },
+    signal,
+  })
+  return {
+    deleted: Boolean(data?.deleted),
+    id: data?.id ?? caseId,
+    ...(Array.isArray(data?.cases) ? { cases: data.cases } : {}),
+  }
+}
+
 export async function runAiAction(
   payload: AiActionRequest,
   signal?: AbortSignal,

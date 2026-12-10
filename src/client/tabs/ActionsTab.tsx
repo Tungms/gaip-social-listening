@@ -13,6 +13,7 @@ import type {
   SocialCareTag,
 } from '../../types.ts'
 import {
+  deleteCase,
   fetchCases,
   fetchOverview,
   mutateCase,
@@ -27,6 +28,7 @@ import {
   copyToClipboard,
   CRISIS_BADGE,
   formatNumber,
+  notifyOpenCasesCount,
   openInChat,
   safeHttpUrl,
   safeText,
@@ -42,6 +44,7 @@ export interface ActionsTabProps {
   initialMentions?: MentionWithOverride[]
   initialError?: string | null
   onOpenCasesChange?: (count: number) => void
+  onChanged?: () => void
 }
 
 const CASE_STATUS_ORDER: readonly CaseStatus[] = [
@@ -109,6 +112,7 @@ export function ActionsTab({
   initialMentions,
   initialError,
   onOpenCasesChange,
+  onChanged,
 }: ActionsTabProps): React.ReactElement {
   const [branch, setBranch] = useState<ActionBranchId>(
     navigationTarget?.branch ?? initialBranch ?? 'crisis',
@@ -132,6 +136,7 @@ export function ActionsTab({
   const [assigneeDraft, setAssigneeDraft] = useState('')
   const [crisisPack, setCrisisPack] = useState<CrisisPackOutput | null>(null)
   const [webhookPreview, setWebhookPreview] = useState<string | null>(null)
+  const [confirmDeleteCaseId, setConfirmDeleteCaseId] = useState<string | null>(null)
 
   // Branch B state
   const [scTagFilter, setScTagFilter] = useState<SocialCareTag | 'all'>('all')
@@ -200,6 +205,7 @@ export function ActionsTab({
   )
 
   useEffect(() => {
+    setConfirmDeleteCaseId(null)
     if (!selectedCase) return
     setAssigneeDraft(selectedCase.assignee ?? '')
     const latestCrisisDraft = [...selectedCase.drafts]
@@ -271,7 +277,7 @@ export function ActionsTab({
       const res = await mutateCase({
         action: 'create',
         title: newCaseTitle.trim(),
-        severity: newCaseSeverity,
+        severity: Math.max(1, newCaseSeverity || 1) as CrisisLevel,
         summary: newCaseSummary.trim() || newCaseTitle.trim(),
         mentionIds: [],
       })
@@ -280,10 +286,38 @@ export function ActionsTab({
       if (res.case?.id) setSelectedCaseId(res.case.id)
       setNotice({ tone: 'ok', text: 'Đã tạo Hồ sơ sự vụ mới.' })
       await loadAll()
+      onChanged?.()
     } catch (err) {
       setNotice({
         tone: 'error',
         text: err instanceof Error ? err.message : 'Tạo Hồ sơ sự vụ thất bại.',
+      })
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const handleDeleteCase = async (caseToDelete: IncidentCase) => {
+    setBusy('delete-case')
+    setNotice(null)
+    try {
+      const res = await deleteCase(caseToDelete.id)
+      const remaining = Array.isArray(res.cases)
+        ? res.cases
+        : cases.filter((c) => c.id !== caseToDelete.id)
+      setCases(remaining)
+      setConfirmDeleteCaseId(null)
+      setWebhookPreview(null)
+      setSelectedCaseId(remaining[0]?.id ?? null)
+      const openHigh = remaining.filter((c) => c.status !== 'resolved' && c.severity >= 2).length
+      onOpenCasesChange?.(openHigh)
+      notifyOpenCasesCount(openHigh)
+      onChanged?.()
+      setNotice({ tone: 'ok', text: `Đã xóa hồ sơ "${caseToDelete.title}".` })
+    } catch (err) {
+      setNotice({
+        tone: 'error',
+        text: err instanceof Error ? err.message : 'Xóa Hồ sơ sự vụ thất bại.',
       })
     } finally {
       setBusy(null)
@@ -625,18 +659,60 @@ export function ActionsTab({
                     <strong style={{ fontSize: 16 }}>{safeText(selectedCase.title)}</strong>
                     <div style={{ fontSize: 12, opacity: 0.78 }}>{safeText(selectedCase.summary)}</div>
                   </div>
-                  <button
-                    type="button"
-                    className="gaip-sl-btn gaip-sl-btn-sm"
-                    onClick={() =>
-                      handleOpenChat(
-                        `Hỗ trợ xử lý Hồ sơ sự vụ "${selectedCase.title}" (${CRISIS_BADGE[selectedCase.severity].label}, trạng thái ${CASE_STATUS_LABEL[selectedCase.status]}).\nTóm tắt: ${selectedCase.summary}`,
-                      )
-                    }
-                  >
-                    Mở trong Chat
-                  </button>
+                  <div className="gaip-sl-actions-row">
+                    <button
+                      type="button"
+                      className="gaip-sl-btn gaip-sl-btn-sm"
+                      onClick={() =>
+                        handleOpenChat(
+                          `Hỗ trợ xử lý Hồ sơ sự vụ "${selectedCase.title}" (${CRISIS_BADGE[selectedCase.severity].label}, trạng thái ${CASE_STATUS_LABEL[selectedCase.status]}).\nTóm tắt: ${selectedCase.summary}`,
+                        )
+                      }
+                    >
+                      Mở trong Chat
+                    </button>
+                    <button
+                      type="button"
+                      className="gaip-sl-btn gaip-sl-btn-danger gaip-sl-btn-sm"
+                      disabled={busy !== null}
+                      onClick={() =>
+                        setConfirmDeleteCaseId((prev) =>
+                          prev === selectedCase.id ? null : selectedCase.id,
+                        )
+                      }
+                    >
+                      Xóa hồ sơ
+                    </button>
+                  </div>
                 </div>
+
+                {confirmDeleteCaseId === selectedCase.id ? (
+                  <div className="gaip-sl-notice" data-tone="error" role="alert">
+                    <span>
+                      {`Xác nhận xóa vĩnh viễn hồ sơ "${safeText(selectedCase.title)}"? Thao tác này không thể hoàn tác.`}
+                    </span>
+                    <div className="gaip-sl-actions-row">
+                      <button
+                        type="button"
+                        className="gaip-sl-btn gaip-sl-btn-danger gaip-sl-btn-sm"
+                        disabled={busy !== null}
+                        onClick={() => {
+                          void handleDeleteCase(selectedCase)
+                        }}
+                      >
+                        {busy === 'delete-case' ? 'Đang xóa...' : 'Xác nhận xóa'}
+                      </button>
+                      <button
+                        type="button"
+                        className="gaip-sl-btn gaip-sl-btn-sm"
+                        disabled={busy !== null}
+                        onClick={() => setConfirmDeleteCaseId(null)}
+                      >
+                        Hủy
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
 
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                   <select

@@ -276,10 +276,11 @@ export function createManageCaseTool(runtime: ListeningRuntime): ToolDefinition 
         }
 
         const inheritedSeverity = highestCrisisLevel(resolvedMentions)
-        const requestedSeverity = (args.severity ?? 0) as CrisisLevel
-        const severity = (
-          inheritedSeverity > requestedSeverity ? inheritedSeverity : requestedSeverity
-        ) as CrisisLevel
+        const requestedSeverity = (args.severity ?? 1) as CrisisLevel
+        const severity = Math.max(
+          1,
+          inheritedSeverity > requestedSeverity ? inheritedSeverity : requestedSeverity,
+        ) as 1 | 2 | 3
 
         const checklist: CaseChecklistItem[] = (args.checklist ?? []).map((item, idx) => ({
           id: item.id?.trim() || `chk-${idx + 1}-${randomUUID().slice(0, 6)}`,

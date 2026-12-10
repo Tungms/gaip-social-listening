@@ -821,4 +821,102 @@ describe('lib/client.js bundle & slot registration tests', () => {
       expect(missingRes.message).toContain('GenAI Platform')
     }
   })
+
+  it('routes Tab 1 actions smartly by sentiment/crisis/channel and renders Xóa hồ sơ button in ActionsTab Nhánh A', () => {
+    const h = React.createElement
+
+    // Positive Cấp 0 press mention & cluster -> shows "Sinh gói PR & Video", does NOT show "Tạo Hồ sơ Khủng hoảng"
+    const positiveOverview: OverviewResponse = {
+      ...SAMPLE_OVERVIEW,
+      clusters: [
+        {
+          ...SAMPLE_OVERVIEW.clusters[0]!,
+          channels: ['press'],
+          sentiment: 'positive',
+          crisisLevel: 0,
+        },
+      ],
+      mentions: [
+        {
+          ...SAMPLE_MENTION,
+          channelType: 'press',
+          sentiment: 'positive',
+          crisisLevel: 0,
+          socialCareTag: 'normal',
+        },
+      ],
+    }
+    const posHtml = renderToStaticMarkup(h(OverviewTab, { initialData: positiveOverview }))
+    expect(posHtml).toContain('Sinh gói PR &amp; Video')
+    expect(posHtml).not.toContain('Tạo Hồ sơ Khủng hoảng')
+
+    // Neutral Cấp 0 press mention -> shows "Chỉnh nhãn AI" & "Mở trong Chat", no crisis/PR/reply buttons
+    const neutralOverview: OverviewResponse = {
+      ...SAMPLE_OVERVIEW,
+      clusters: [],
+      mentions: [
+        {
+          ...SAMPLE_MENTION,
+          id: 'm-neutral',
+          channelType: 'press',
+          sentiment: 'neutral',
+          crisisLevel: 0,
+          socialCareTag: 'normal',
+        },
+      ],
+    }
+    const neuHtml = renderToStaticMarkup(h(OverviewTab, { initialData: neutralOverview }))
+    expect(neuHtml).toContain('Chỉnh nhãn AI')
+    expect(neuHtml).toContain('Mở trong Chat')
+    expect(neuHtml).not.toContain('Tạo Hồ sơ Khủng hoảng')
+    expect(neuHtml).not.toContain('Sinh gói PR &amp; Video')
+    expect(neuHtml).not.toContain('Soạn Reply MXH')
+
+    // Negative / Cấp 2 mention & cluster -> shows "Tạo Hồ sơ Khủng hoảng"
+    const crisisOverview: OverviewResponse = {
+      ...SAMPLE_OVERVIEW,
+      clusters: [
+        {
+          ...SAMPLE_OVERVIEW.clusters[0]!,
+          clusterId: 'cl-crisis',
+          channels: ['press', 'social'],
+          sentiment: 'negative',
+          crisisLevel: 2,
+        },
+      ],
+      mentions: [
+        {
+          ...SAMPLE_MENTION,
+          id: 'm-crisis',
+          channelType: 'social',
+          sentiment: 'negative',
+          crisisLevel: 2,
+          socialCareTag: 'rumor',
+        },
+      ],
+    }
+    const crisisHtml = renderToStaticMarkup(h(OverviewTab, { initialData: crisisOverview }))
+    expect(crisisHtml).toContain('Tạo Hồ sơ Khủng hoảng')
+    expect(crisisHtml).toContain('Soạn Reply MXH')
+    expect(crisisHtml).not.toContain('Sinh gói PR &amp; Video')
+
+    // Linked existing case -> shows "Xem Hồ sơ"
+    const linkedOverview: OverviewResponse = {
+      ...crisisOverview,
+      clusters: [{ ...crisisOverview.clusters[0]!, caseId: 'case-1', mentionIds: ['m-crisis'] }],
+    }
+    const linkedHtml = renderToStaticMarkup(h(OverviewTab, { initialData: linkedOverview }))
+    expect(linkedHtml).toContain('Xem Hồ sơ')
+    expect(linkedHtml).not.toContain('Tạo Hồ sơ Khủng hoảng')
+
+    // ActionsTab Nhánh A -> renders "Xóa hồ sơ" when a case is selected
+    const actCrisisHtml = renderToStaticMarkup(
+      h(ActionsTab, {
+        initialBranch: 'crisis',
+        initialCases: [SAMPLE_CASE],
+        initialMentions: [SAMPLE_MENTION],
+      }),
+    )
+    expect(actCrisisHtml).toContain('Xóa hồ sơ')
+  })
 })

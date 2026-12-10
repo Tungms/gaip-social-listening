@@ -19,6 +19,25 @@ import type {
 export const PKG_NAME = '@sungroup/gaip-social-listening'
 export const PANEL_ID = 'social-listening'
 
+const openCasesListeners = new Set<(count: number) => void>()
+
+export function subscribeOpenCasesCount(listener: (count: number) => void): () => void {
+  openCasesListeners.add(listener)
+  return () => {
+    openCasesListeners.delete(listener)
+  }
+}
+
+export function notifyOpenCasesCount(count: number): void {
+  for (const listener of openCasesListeners) {
+    try {
+      listener(count)
+    } catch (_err) {
+      // Ignore individual sidebar badge listener errors
+    }
+  }
+}
+
 export const CRISIS_BADGE: Record<CrisisLevel, BadgeTone> = {
   0: {
     label: 'Cấp 0 · Bình thường',

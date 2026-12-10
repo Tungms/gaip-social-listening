@@ -9,7 +9,13 @@ import { OverviewTab } from './tabs/OverviewTab.tsx'
 import { ReportTab } from './tabs/ReportTab.tsx'
 import { SourcesTab } from './tabs/SourcesTab.tsx'
 import type { ActionNavigationTarget, ClientContext, DashboardTabId } from './types.ts'
-import { isEnglishLocale, PANEL_ID, PKG_NAME } from './utils.ts'
+import {
+  isEnglishLocale,
+  notifyOpenCasesCount,
+  PANEL_ID,
+  PKG_NAME,
+  subscribeOpenCasesCount,
+} from './utils.ts'
 
 export const inject = ['slots', 'remote', 'remote.credentials'] as const
 
@@ -61,6 +67,7 @@ export function OpenCasesBadge({ initialCount }: OpenCasesBadgeProps): React.Rea
 
   useEffect(() => {
     if (initialCount !== undefined) return undefined
+    const unsubscribe = subscribeOpenCasesCount(setCount)
     const ac = new AbortController()
     const load = async () => {
       try {
@@ -79,6 +86,7 @@ export function OpenCasesBadge({ initialCount }: OpenCasesBadgeProps): React.Rea
           }, 60000)
         : undefined
     return () => {
+      unsubscribe()
       ac.abort()
       if (timer !== undefined) clearInterval(timer)
     }
@@ -109,6 +117,11 @@ export function SocialListeningDashboard({
   const [activeTab, setActiveTab] = useState<DashboardTabId>(initialTab)
   const [actionTarget, setActionTarget] = useState<ActionNavigationTarget | null>(null)
   const [openCasesCount, setOpenCasesCount] = useState<number>(0)
+
+  const handleOpenCasesChange = useCallback((count: number) => {
+    setOpenCasesCount(count)
+    notifyOpenCasesCount(count)
+  }, [])
 
   const handleNavigateAction = useCallback((target: ActionNavigationTarget) => {
     setActionTarget(target)
@@ -159,7 +172,7 @@ export function SocialListeningDashboard({
           <OverviewTab
             ctx={ctx}
             onNavigateAction={handleNavigateAction}
-            onOpenCasesChange={setOpenCasesCount}
+            onOpenCasesChange={handleOpenCasesChange}
           />
         ) : null}
 
@@ -167,7 +180,7 @@ export function SocialListeningDashboard({
           <ActionsTab
             ctx={ctx}
             navigationTarget={actionTarget}
-            onOpenCasesChange={setOpenCasesCount}
+            onOpenCasesChange={handleOpenCasesChange}
           />
         ) : null}
 

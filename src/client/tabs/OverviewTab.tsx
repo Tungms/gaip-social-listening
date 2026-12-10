@@ -49,6 +49,37 @@ interface OverrideDraft {
   note: string
 }
 
+export interface ActionRoutingInput {
+  sentiment?: Sentiment | null
+  crisisLevel: CrisisLevel
+  channel?: ChannelType
+  channels?: readonly ChannelType[]
+  socialCareTag?: SocialCareTag
+}
+
+export function isCrisisCandidate(item: ActionRoutingInput): boolean {
+  return (
+    item.sentiment === 'negative' ||
+    item.crisisLevel >= 1 ||
+    item.socialCareTag === 'rumor' ||
+    item.socialCareTag === 'seeding_suspect'
+  )
+}
+
+export function isSocialCareCandidate(item: ActionRoutingInput): boolean {
+  return (
+    item.channel === 'social' ||
+    Boolean(item.channels?.includes('social')) ||
+    item.socialCareTag === 'real_customer' ||
+    item.socialCareTag === 'seeding_suspect' ||
+    item.socialCareTag === 'rumor'
+  )
+}
+
+export function isPositiveOpportunity(item: ActionRoutingInput): boolean {
+  return item.sentiment === 'positive' && item.crisisLevel === 0
+}
+
 function buildClusterChatPrompt(cluster: OverviewClusterSummary): string {
   const safeUrl = safeHttpUrl(cluster.topUrl)
   const channels = cluster.channels.map((c) => (c === 'press' ? 'Báo chí' : 'Mạng xã hội')).join(', ')
@@ -193,15 +224,16 @@ export function OverviewTab({
     setBusyAction(`case-${cluster.clusterId}`)
     setNotice(null)
     try {
+      const severity = Math.max(1, cluster.crisisLevel || 1) as CrisisLevel
       const res = await mutateCase({
         action: 'create',
         title: cluster.title,
         clusterId: cluster.clusterId,
         mentionIds: cluster.mentionIds,
-        severity: cluster.crisisLevel,
+        severity,
         summary: cluster.summary ?? `Cụm ${cluster.articleCount} bài từ ${cluster.topPublisher}.`,
       })
-      setNotice({ tone: 'ok', text: `Đã tạo Hồ sơ sự vụ cho "${cluster.title}".` })
+      setNotice({ tone: 'ok', text: `Đã tạo Hồ sơ Khủng hoảng cho "${cluster.title}".` })
       await loadData()
       onNavigateAction?.({
         branch: 'crisis',
@@ -211,7 +243,7 @@ export function OverviewTab({
     } catch (err) {
       setNotice({
         tone: 'error',
-        text: err instanceof Error ? err.message : 'Không thể tạo Hồ sơ sự vụ.',
+        text: err instanceof Error ? err.message : 'Không thể tạo Hồ sơ Khủng hoảng.',
       })
     } finally {
       setBusyAction(null)
@@ -222,21 +254,22 @@ export function OverviewTab({
     setBusyAction(`case-${m.id}`)
     setNotice(null)
     try {
+      const severity = Math.max(1, m.crisisLevel || 1) as CrisisLevel
       const res = await mutateCase({
         action: 'create',
         title: m.title,
         clusterId: m.eventClusterId ?? undefined,
         mentionIds: [m.id],
-        severity: m.crisisLevel,
+        severity,
         summary: m.summary ?? `Bài viết từ ${m.publisher} (${m.publishedDate}).`,
       })
-      setNotice({ tone: 'ok', text: `Đã tạo Hồ sơ sự vụ từ bài "${m.title}".` })
+      setNotice({ tone: 'ok', text: `Đã tạo Hồ sơ Khủng hoảng từ bài "${m.title}".` })
       await loadData()
       onNavigateAction?.({ branch: 'crisis', caseId: res.case?.id, mentionId: m.id })
     } catch (err) {
       setNotice({
         tone: 'error',
-        text: err instanceof Error ? err.message : 'Không thể tạo Hồ sơ sự vụ.',
+        text: err instanceof Error ? err.message : 'Không thể tạo Hồ sơ Khủng hoảng.',
       })
     } finally {
       setBusyAction(null)
@@ -297,6 +330,16 @@ export function OverviewTab({
   const mentions = data?.mentions ?? []
   const clusters = data?.clusters ?? []
   const highCrisisMentions = mentions.filter((m) => m.crisisLevel >= 2).length
+  const caseIdByMentionId = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const cl of clusters) {
+      if (!cl.caseId) continue
+      for (const mid of cl.mentionIds) {
+        if (!map.has(mid)) map.set(mid, cl.caseId)
+      }
+    }
+    return map
+  }, [clusters])
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
@@ -563,17 +606,41 @@ export function OverviewTab({
                   ) : null}
 
                   <div className="gaip-sl-actions-row">
-                    <button
-                      type="button"
-                      className="gaip-sl-btn gaip-sl-btn-sm"
-                      disabled={busyAction !== null}
-                      onClick={() => {
-                        void handleCreateCaseFromCluster(cluster)
-                      }}
-                    >
-                      {cluster.caseId ? 'Xem Hồ sơ sự vụ' : 'Tạo Hồ sơ sự vụ'}
-                    </button>
-                    {cluster.sentiment === 'positive' ? (
+                    {cluster.caseId ? (
+                      <button
+                        type="button"
+                        className="gaip-sl-btn gaip-sl-btn-sm"
+                        onClick={() =>
+                          onNavigateAction?.({
+                            branch: 'crisis',
+                            caseId: cluster.caseId,
+                            clusterId: cluster.clusterId,
+                          })
+                        }
+                      >
+                        Xem Hồ sơ
+                      </button>
+                    ) : isCrisisCandidate({
+                        sentiment: cluster.sentiment,
+                        crisisLevel: cluster.crisisLevel,
+                        channels: cluster.channels,
+                      }) ? (
+                      <button
+                        type="button"
+                        className="gaip-sl-btn gaip-sl-btn-danger gaip-sl-btn-sm"
+                        disabled={busyAction !== null}
+                        onClick={() => {
+                          void handleCreateCaseFromCluster(cluster)
+                        }}
+                      >
+                        Tạo Hồ sơ Khủng hoảng
+                      </button>
+                    ) : null}
+                    {isPositiveOpportunity({
+                      sentiment: cluster.sentiment,
+                      crisisLevel: cluster.crisisLevel,
+                      channels: cluster.channels,
+                    }) ? (
                       <button
                         type="button"
                         className="gaip-sl-btn gaip-sl-btn-sm"
@@ -584,7 +651,26 @@ export function OverviewTab({
                           })
                         }
                       >
-                        Khai thác Cơ hội PR
+                        Sinh gói PR &amp; Video
+                      </button>
+                    ) : null}
+                    {isSocialCareCandidate({
+                      sentiment: cluster.sentiment,
+                      crisisLevel: cluster.crisisLevel,
+                      channels: cluster.channels,
+                    }) ? (
+                      <button
+                        type="button"
+                        className="gaip-sl-btn gaip-sl-btn-sm"
+                        onClick={() =>
+                          onNavigateAction?.({
+                            branch: 'social_care',
+                            clusterId: cluster.clusterId,
+                            mentionId: cluster.mentionIds[0],
+                          })
+                        }
+                      >
+                        Soạn Reply MXH
                       </button>
                     ) : null}
                     <button
@@ -698,17 +784,43 @@ export function OverviewTab({
                     >
                       {isEditing ? 'Đóng chỉnh nhãn' : 'Chỉnh nhãn AI'}
                     </button>
-                    <button
-                      type="button"
-                      className="gaip-sl-btn gaip-sl-btn-sm"
-                      disabled={busyAction !== null}
-                      onClick={() => {
-                        void handleCreateCaseFromMention(m)
-                      }}
-                    >
-                      Tạo Hồ sơ sự vụ
-                    </button>
-                    {m.sentiment === 'positive' ? (
+                    {caseIdByMentionId.has(m.id) ? (
+                      <button
+                        type="button"
+                        className="gaip-sl-btn gaip-sl-btn-sm"
+                        onClick={() =>
+                          onNavigateAction?.({
+                            branch: 'crisis',
+                            caseId: caseIdByMentionId.get(m.id),
+                            mentionId: m.id,
+                          })
+                        }
+                      >
+                        Xem Hồ sơ
+                      </button>
+                    ) : isCrisisCandidate({
+                        sentiment: m.sentiment,
+                        crisisLevel: m.crisisLevel,
+                        channel: m.channelType,
+                        socialCareTag: m.socialCareTag,
+                      }) ? (
+                      <button
+                        type="button"
+                        className="gaip-sl-btn gaip-sl-btn-danger gaip-sl-btn-sm"
+                        disabled={busyAction !== null}
+                        onClick={() => {
+                          void handleCreateCaseFromMention(m)
+                        }}
+                      >
+                        Tạo Hồ sơ Khủng hoảng
+                      </button>
+                    ) : null}
+                    {isPositiveOpportunity({
+                      sentiment: m.sentiment,
+                      crisisLevel: m.crisisLevel,
+                      channel: m.channelType,
+                      socialCareTag: m.socialCareTag,
+                    }) ? (
                       <button
                         type="button"
                         className="gaip-sl-btn gaip-sl-btn-sm"
@@ -718,7 +830,13 @@ export function OverviewTab({
                       >
                         Sinh gói PR &amp; Video
                       </button>
-                    ) : (
+                    ) : null}
+                    {isSocialCareCandidate({
+                      sentiment: m.sentiment,
+                      crisisLevel: m.crisisLevel,
+                      channel: m.channelType,
+                      socialCareTag: m.socialCareTag,
+                    }) ? (
                       <button
                         type="button"
                         className="gaip-sl-btn gaip-sl-btn-sm"
@@ -728,7 +846,7 @@ export function OverviewTab({
                       >
                         Soạn Reply MXH
                       </button>
-                    )}
+                    ) : null}
                     <button
                       type="button"
                       className="gaip-sl-btn gaip-sl-btn-sm"
