@@ -909,14 +909,33 @@ describe('lib/client.js bundle & slot registration tests', () => {
     expect(linkedHtml).toContain('Xem Hồ sơ')
     expect(linkedHtml).not.toContain('Tạo Hồ sơ Khủng hoảng')
 
-    // ActionsTab Nhánh A -> renders "Xóa hồ sơ" when a case is selected
+    // ActionsTab Nhánh A -> renders "Xóa hồ sơ", enabled checklist checkboxes, and "Checklist X/Y"
+    const multiChecklistCase: IncidentCase = {
+      ...SAMPLE_CASE,
+      checklist: [
+        ...SAMPLE_CASE.checklist,
+        {
+          id: 'chk-2',
+          window: '2–6h',
+          department: 'Marcom',
+          action: 'Chuẩn bị thông cáo phản hồi ngắn',
+          done: false,
+        },
+      ],
+    }
     const actCrisisHtml = renderToStaticMarkup(
       h(ActionsTab, {
         initialBranch: 'crisis',
-        initialCases: [SAMPLE_CASE],
+        initialCases: [multiChecklistCase],
         initialMentions: [SAMPLE_MENTION],
       }),
     )
     expect(actCrisisHtml).toContain('Xóa hồ sơ')
+    expect(actCrisisHtml).toContain('Checklist 1/2')
+    const checkboxMatches = actCrisisHtml.match(/<input[^>]*type="checkbox"[^>]*>/g) ?? []
+    expect(checkboxMatches).toHaveLength(2)
+    for (const inputTag of checkboxMatches) {
+      expect(inputTag).not.toContain('disabled')
+    }
   })
 })

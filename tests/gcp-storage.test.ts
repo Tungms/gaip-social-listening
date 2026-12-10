@@ -782,6 +782,116 @@ describe('BigQueryWorkflowStore (V2 Cloud Run BigQuery Fallback)', () => {
 
     store.close()
   })
+
+  it('caches listCases/getCase within TTL, updates cache on upsertCase, removes on deleteCase, and clears on close()', async () => {
+    let nowMs = 1_000_000
+    const casesDb = new Map<string, string>()
+    let selectAllCount = 0
+    let selectByIdCount = 0
+    let mergeCount = 0
+    let deleteCount = 0
+
+    const getParam = (
+      params: Array<{ name: string; parameterValue?: { value?: string } }>,
+      name: string,
+    ): string => params.find((p) => p.name === name)?.parameterValue?.value ?? ''
+
+    const payloadRows = (values: string[]) => ({
+      jobComplete: true,
+      schema: { fields: [{ name: 'payload_json', type: 'STRING' }] },
+      rows: values.map((v) => toBqRow(['payload_json'], [v])),
+    })
+
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const url = String(input)
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined
+      if (url.endsWith('/tables') && init?.method === 'POST') {
+        return new Response('Already Exists', { status: 409 })
+      }
+      if (url.endsWith('/queries') && init?.method === 'POST') {
+        const sql = body.query as string
+        const params = (body.queryParameters ?? []) as Array<{
+          name: string
+          parameterValue?: { value?: string }
+        }>
+        if (sql.startsWith('MERGE') && sql.includes(`.${BQ_WORKFLOW_TABLES.cases}\``)) {
+          mergeCount += 1
+          casesDb.set(getParam(params, 'id'), getParam(params, 'payloadJson'))
+          return new Response(JSON.stringify({ jobComplete: true, rows: [] }), { status: 200 })
+        }
+        if (sql.startsWith('DELETE') && sql.includes(`.${BQ_WORKFLOW_TABLES.cases}\``)) {
+          deleteCount += 1
+          casesDb.delete(getParam(params, 'id'))
+          return new Response(JSON.stringify({ jobComplete: true, rows: [] }), { status: 200 })
+        }
+        if (sql.includes(`.${BQ_WORKFLOW_TABLES.cases}\``) && sql.includes('WHERE id = @id')) {
+          selectByIdCount += 1
+          const val = casesDb.get(getParam(params, 'id'))
+          return new Response(JSON.stringify(payloadRows(val ? [val] : [])), { status: 200 })
+        }
+        if (sql.includes(`.${BQ_WORKFLOW_TABLES.cases}\``)) {
+          selectAllCount += 1
+          return new Response(JSON.stringify(payloadRows([...casesDb.values()])), { status: 200 })
+        }
+      }
+      return new Response('Not Found', { status: 404 })
+    })
+
+    const store = new BigQueryWorkflowStore({
+      projectId: 'sgr-hack-agentcore',
+      tokenProvider: new AccessTokenProvider({ staticToken: 'test-bq-cache-token' }),
+      fetchImpl: fetchMock,
+      casesCacheTtlMs: 15_000,
+      now: () => nowMs,
+    })
+
+    const c1 = makeSampleCase('case-cache-1')
+    casesDb.set(c1.id, JSON.stringify(c1))
+
+    // 1. Cold listCases -> 1 SELECT
+    expect(await store.listCases()).toEqual([c1])
+    expect(selectAllCount).toBe(1)
+
+    // 2. Warm listCases & getCase within TTL -> 0 additional SELECTs
+    nowMs += 5_000
+    expect(await store.listCases({ status: 'verifying' })).toEqual([c1])
+    expect(await store.getCase('case-cache-1')).toEqual(c1)
+    expect(await store.getCase('case-missing')).toBeUndefined()
+    expect(selectAllCount).toBe(1)
+    expect(selectByIdCount).toBe(0)
+
+    // 3. upsertCase updates warm cache immediately -> subsequent getCase/listCases hit memory with fresh checklist
+    const updatedCase: IncidentCase = {
+      ...c1,
+      checklist: [{ ...c1.checklist[0]!, done: true, updatedAt: '2026-12-09T05:00:00Z' }],
+      updatedAt: '2026-12-09T05:00:00Z',
+    }
+    await store.upsertCase(updatedCase)
+    expect(mergeCount).toBe(1)
+    expect(await store.getCase('case-cache-1')).toEqual(updatedCase)
+    expect(await store.listCases()).toEqual([updatedCase])
+    expect(selectAllCount).toBe(1)
+    expect(selectByIdCount).toBe(0)
+
+    // 4. deleteCase removes from warm cache immediately
+    expect(await store.deleteCase('case-cache-1')).toBe(true)
+    expect(deleteCount).toBe(1)
+    expect(await store.getCase('case-cache-1')).toBeUndefined()
+    expect(await store.listCases()).toEqual([])
+    expect(selectAllCount).toBe(1)
+
+    // 5. After TTL expires, listCases queries BigQuery again
+    const c2 = makeSampleCase('case-cache-2')
+    casesDb.set(c2.id, JSON.stringify(c2))
+    nowMs += 20_000
+    expect(await store.listCases()).toEqual([c2])
+    expect(selectAllCount).toBe(2)
+
+    // 6. close() clears caches so next read queries BigQuery
+    store.close()
+    expect(await store.getCase('case-cache-2')).toEqual(c2)
+    expect(selectByIdCount).toBe(2) // 1 from deleteById + 1 after close()
+  })
 })
 
 describe('FirestoreWorkflowStore (Task 2.3)', () => {

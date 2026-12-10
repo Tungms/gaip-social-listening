@@ -22,6 +22,7 @@ import type { AccessTokenProvider } from './gcp-auth.ts'
 
 const BQ_API_BASE = 'https://bigquery.googleapis.com/bigquery/v2'
 const SAFE_BQ_IDENT_RE = /^[A-Za-z0-9_-]+$/
+const DEFAULT_CASES_CACHE_TTL_MS = 15_000
 
 export const BQ_WORKFLOW_TABLES = {
   cases: 'gaip_sl_cases',
@@ -41,6 +42,8 @@ export interface BigQueryWorkflowStoreOptions {
   tokenProvider: AccessTokenProvider
   fetchImpl?: typeof fetch
   requestTimeoutMs?: number
+  casesCacheTtlMs?: number
+  now?: () => number
 }
 
 interface BqQueryParameter {
@@ -165,7 +168,11 @@ export class BigQueryWorkflowStore implements WorkflowStateStore {
   private readonly tokenProvider: AccessTokenProvider
   private readonly fetchImpl: typeof fetch
   private readonly requestTimeoutMs: number
+  private readonly casesCacheTtlMs: number
+  private readonly now: () => number
   private ensureTablesPromise: Promise<void> | null = null
+  private casesListCache: { items: Map<string, IncidentCase>; expiresAt: number } | null = null
+  private readonly caseByIdCache = new Map<string, { value: IncidentCase; expiresAt: number }>()
 
   constructor(options: BigQueryWorkflowStoreOptions) {
     this.projectId = assertSafeIdentifier(options.projectId, 'projectId')
@@ -174,6 +181,8 @@ export class BigQueryWorkflowStore implements WorkflowStateStore {
     this.tokenProvider = options.tokenProvider
     this.fetchImpl = options.fetchImpl ?? fetch
     this.requestTimeoutMs = options.requestTimeoutMs ?? 15_000
+    this.casesCacheTtlMs = Math.max(0, options.casesCacheTtlMs ?? DEFAULT_CASES_CACHE_TTL_MS)
+    this.now = options.now ?? (() => Date.now())
   }
 
   private tableFqn(table: BigQueryWorkflowTableName): string {
@@ -319,40 +328,96 @@ export class BigQueryWorkflowStore implements WorkflowStateStore {
 
   // --- Cases ---
 
+  private filterAndSortCases(
+    items: Iterable<IncidentCase>,
+    filter?: CaseListFilter,
+  ): IncidentCase[] {
+    const out: IncidentCase[] = []
+    for (const c of items) {
+      if (filter?.status && c.status !== filter.status) continue
+      if (filter?.minSeverity !== undefined && c.severity < filter.minSeverity) continue
+      out.push(c)
+    }
+    return out.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+  }
+
   async listCases(filter?: CaseListFilter): Promise<IncidentCase[]> {
+    const now = this.now()
+    if (this.casesCacheTtlMs > 0 && this.casesListCache && now < this.casesListCache.expiresAt) {
+      return this.filterAndSortCases(this.casesListCache.items.values(), filter)
+    }
+
     const rows = await this.runQuery(
       `SELECT payload_json
        FROM ${this.tableFqn(BQ_WORKFLOW_TABLES.cases)}
        ORDER BY updated_at DESC`,
     )
-    const cases: IncidentCase[] = []
+    const items = new Map<string, IncidentCase>()
     for (const row of rows) {
       const raw = parseJsonPayload(row.payload_json)
       const parsed = incidentCaseSchema.safeParse(raw)
       if (!parsed.success) continue
-      const c = parsed.data
-      if (filter?.status && c.status !== filter.status) continue
-      if (filter?.minSeverity !== undefined && c.severity < filter.minSeverity) continue
-      cases.push(c)
+      items.set(parsed.data.id, parsed.data)
     }
-    return cases.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    if (this.casesCacheTtlMs > 0) {
+      const expiresAt = this.now() + this.casesCacheTtlMs
+      this.casesListCache = { items, expiresAt }
+      this.caseByIdCache.clear()
+      for (const [id, c] of items.entries()) {
+        this.caseByIdCache.set(id, { value: c, expiresAt })
+      }
+    }
+    return this.filterAndSortCases(items.values(), filter)
   }
 
   async getCase(id: string): Promise<IncidentCase | undefined> {
+    if (this.casesCacheTtlMs > 0) {
+      const now = this.now()
+      if (this.casesListCache && now < this.casesListCache.expiresAt) {
+        return this.casesListCache.items.get(id)
+      }
+      const cached = this.caseByIdCache.get(id)
+      if (cached) {
+        if (now < cached.expiresAt) return cached.value
+        this.caseByIdCache.delete(id)
+      }
+    }
+
     const raw = await this.selectPayloadById(BQ_WORKFLOW_TABLES.cases, id)
     if (raw === undefined) return undefined
     const parsed = incidentCaseSchema.safeParse(raw)
-    return parsed.success ? parsed.data : undefined
+    if (!parsed.success) return undefined
+    if (this.casesCacheTtlMs > 0) {
+      this.caseByIdCache.set(id, {
+        value: parsed.data,
+        expiresAt: this.now() + this.casesCacheTtlMs,
+      })
+    }
+    return parsed.data
   }
 
   async upsertCase(record: IncidentCase): Promise<IncidentCase> {
     const parsed = incidentCaseSchema.parse(record)
     await this.mergeById(BQ_WORKFLOW_TABLES.cases, parsed.id, JSON.stringify(parsed))
+    if (this.casesCacheTtlMs > 0) {
+      const now = this.now()
+      const expiresAt = now + this.casesCacheTtlMs
+      this.caseByIdCache.set(parsed.id, { value: parsed, expiresAt })
+      if (this.casesListCache && now < this.casesListCache.expiresAt) {
+        this.casesListCache.items.set(parsed.id, parsed)
+        this.casesListCache.expiresAt = expiresAt
+      }
+    }
     return parsed
   }
 
   async deleteCase(id: string): Promise<boolean> {
-    return this.deleteById(BQ_WORKFLOW_TABLES.cases, id)
+    const deleted = await this.deleteById(BQ_WORKFLOW_TABLES.cases, id)
+    this.caseByIdCache.delete(id)
+    if (this.casesListCache) {
+      this.casesListCache.items.delete(id)
+    }
+    return deleted
   }
 
   // --- Overrides ---
@@ -590,6 +655,7 @@ export class BigQueryWorkflowStore implements WorkflowStateStore {
   }
 
   close(): void {
-    // Stateless REST client; nothing to release.
+    this.casesListCache = null
+    this.caseByIdCache.clear()
   }
 }

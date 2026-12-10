@@ -1,5 +1,5 @@
 import type React from 'react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   CaseChecklistItem,
   CaseStatus,
@@ -20,6 +20,7 @@ import {
   postAlertAction,
   runAiAction,
   saveLabelOverride,
+  updateCase,
 } from '../api.ts'
 import type { ActionBranchId, ActionNavigationTarget, ClientContext } from '../types.ts'
 import {
@@ -54,6 +55,11 @@ const CASE_STATUS_ORDER: readonly CaseStatus[] = [
   'mitigating',
   'resolved',
 ]
+
+const CHECKLIST_DEBOUNCE_MS = 400
+const CHECKLIST_SAVED_BADGE_MS = 2000
+
+type ChecklistSyncState = 'idle' | 'saving' | 'saved' | 'error'
 
 function formatCrisisPackMarkdown(pack: CrisisPackOutput, title: string): string {
   const lines = [
@@ -137,6 +143,16 @@ export function ActionsTab({
   const [crisisPack, setCrisisPack] = useState<CrisisPackOutput | null>(null)
   const [webhookPreview, setWebhookPreview] = useState<string | null>(null)
   const [confirmDeleteCaseId, setConfirmDeleteCaseId] = useState<string | null>(null)
+  const [checklistSyncStatus, setChecklistSyncStatus] = useState<Record<string, ChecklistSyncState>>({})
+
+  // Per-case optimistic checklist sync refs (zero lost ticks, zero stale overwrites)
+  const mountedRef = useRef(true)
+  const checklistRevRef = useRef<Map<string, number>>(new Map())
+  const pendingChecklistRef = useRef<Map<string, CaseChecklistItem[]>>(new Map())
+  const debounceTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
+  const confirmedChecklistRef = useRef<Map<string, CaseChecklistItem[]>>(new Map())
+  const inFlightCaseIdsRef = useRef<Set<string>>(new Set())
+  const savedTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
 
   // Branch B state
   const [scTagFilter, setScTagFilter] = useState<SocialCareTag | 'all'>('all')
@@ -173,7 +189,17 @@ export function ActionsTab({
           fetchCases(signal),
           fetchOverview({ limit: 80 }, signal),
         ])
-        setCases(caseList)
+        for (const c of caseList) {
+          if (!pendingChecklistRef.current.has(c.id)) {
+            confirmedChecklistRef.current.set(c.id, c.checklist)
+          }
+        }
+        setCases(
+          caseList.map((c) => {
+            const pending = pendingChecklistRef.current.get(c.id)
+            return pending ? { ...c, checklist: pending } : c
+          }),
+        )
         setMentions(overview.mentions)
         const openHigh = caseList.filter((c) => c.status !== 'resolved' && c.severity >= 2).length
         onOpenCasesChange?.(openHigh)
@@ -216,7 +242,31 @@ export function ActionsTab({
     } else {
       setCrisisPack(null)
     }
-  }, [selectedCase])
+  }, [selectedCase?.id, selectedCase?.assignee, selectedCase?.drafts])
+
+  // Flush any pending debounced checklist saves on unmount so switching tabs never drops ticks
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      for (const timer of savedTimersRef.current.values()) {
+        clearTimeout(timer)
+      }
+      savedTimersRef.current.clear()
+
+      for (const timer of debounceTimersRef.current.values()) {
+        clearTimeout(timer)
+      }
+      debounceTimersRef.current.clear()
+
+      for (const [caseId, checklist] of pendingChecklistRef.current.entries()) {
+        void updateCase(caseId, { checklist }, { keepalive: true }).catch(() => {
+          // Best-effort flush on unmount
+        })
+      }
+      pendingChecklistRef.current.clear()
+    }
+  }, [])
 
   const socialCareMentions = useMemo(() => {
     return mentions.filter((m) => {
@@ -300,6 +350,20 @@ export function ActionsTab({
   const handleDeleteCase = async (caseToDelete: IncidentCase) => {
     setBusy('delete-case')
     setNotice(null)
+    // Cancel any pending debounced checklist save for this case
+    const pendingTimer = debounceTimersRef.current.get(caseToDelete.id)
+    if (pendingTimer !== undefined) {
+      clearTimeout(pendingTimer)
+      debounceTimersRef.current.delete(caseToDelete.id)
+    }
+    const savedTimer = savedTimersRef.current.get(caseToDelete.id)
+    if (savedTimer !== undefined) {
+      clearTimeout(savedTimer)
+      savedTimersRef.current.delete(caseToDelete.id)
+    }
+    pendingChecklistRef.current.delete(caseToDelete.id)
+    confirmedChecklistRef.current.delete(caseToDelete.id)
+    checklistRevRef.current.delete(caseToDelete.id)
     try {
       const res = await deleteCase(caseToDelete.id)
       const remaining = Array.isArray(res.cases)
@@ -329,13 +393,23 @@ export function ActionsTab({
     setBusy('update-case')
     setNotice(null)
     try {
-      await mutateCase({
-        action: 'update',
-        id: selectedCase.id,
-        ...patch,
-      })
+      const res = await updateCase(selectedCase.id, patch)
+      if (res.case) {
+        const savedCase = res.case
+        setCases((prev) => {
+          const next = prev.map((c) => (c.id === savedCase.id ? savedCase : c))
+          const openHigh = next.filter((c) => c.status !== 'resolved' && c.severity >= 2).length
+          onOpenCasesChange?.(openHigh)
+          notifyOpenCasesCount(openHigh)
+          return next
+        })
+      } else {
+        await loadAll()
+      }
+      if (patch.status !== undefined || patch.severity !== undefined) {
+        onChanged?.()
+      }
       setNotice({ tone: 'ok', text: 'Đã cập nhật Hồ sơ sự vụ.' })
-      await loadAll()
     } catch (err) {
       setNotice({
         tone: 'error',
@@ -346,12 +420,124 @@ export function ActionsTab({
     }
   }
 
-  const handleToggleChecklist = async (item: CaseChecklistItem) => {
+  const flushChecklist = useCallback(async (caseId: string): Promise<void> => {
+    const checklistToSave = pendingChecklistRef.current.get(caseId)
+    if (!checklistToSave) return
+    if (inFlightCaseIdsRef.current.has(caseId)) return
+
+    const flushRev = checklistRevRef.current.get(caseId) ?? 0
+    inFlightCaseIdsRef.current.add(caseId)
+
+    try {
+      const res = await updateCase(caseId, { checklist: checklistToSave })
+      inFlightCaseIdsRef.current.delete(caseId)
+
+      const confirmed = res.case?.checklist ?? checklistToSave
+      confirmedChecklistRef.current.set(caseId, confirmed)
+
+      const latestRev = checklistRevRef.current.get(caseId) ?? 0
+      if (latestRev > flushRev) {
+        // Newer clicks arrived while in-flight: flush latest immediately without overwriting local UI
+        const pendingTimer = debounceTimersRef.current.get(caseId)
+        if (pendingTimer !== undefined) {
+          clearTimeout(pendingTimer)
+          debounceTimersRef.current.delete(caseId)
+        }
+        void flushChecklist(caseId)
+        return
+      }
+
+      pendingChecklistRef.current.delete(caseId)
+      if (!mountedRef.current) return
+
+      if (res.case) {
+        const serverCase = res.case
+        setCases((prev) => prev.map((c) => (c.id === caseId ? serverCase : c)))
+      }
+
+      setChecklistSyncStatus((prev) => ({ ...prev, [caseId]: 'saved' }))
+      const prevSavedTimer = savedTimersRef.current.get(caseId)
+      if (prevSavedTimer !== undefined) clearTimeout(prevSavedTimer)
+      const savedTimer = setTimeout(() => {
+        savedTimersRef.current.delete(caseId)
+        if (!mountedRef.current) return
+        setChecklistSyncStatus((prev) =>
+          prev[caseId] === 'saved' ? { ...prev, [caseId]: 'idle' } : prev,
+        )
+      }, CHECKLIST_SAVED_BADGE_MS)
+      savedTimersRef.current.set(caseId, savedTimer)
+    } catch (err) {
+      inFlightCaseIdsRef.current.delete(caseId)
+      const latestRev = checklistRevRef.current.get(caseId) ?? 0
+      if (latestRev > flushRev) {
+        // Newer clicks superseded the failed batch: retry with latest state
+        const pendingTimer = debounceTimersRef.current.get(caseId)
+        if (pendingTimer !== undefined) {
+          clearTimeout(pendingTimer)
+          debounceTimersRef.current.delete(caseId)
+        }
+        void flushChecklist(caseId)
+        return
+      }
+
+      pendingChecklistRef.current.delete(caseId)
+      if (!mountedRef.current) return
+
+      const rollbackChecklist = confirmedChecklistRef.current.get(caseId)
+      if (rollbackChecklist) {
+        setCases((prev) =>
+          prev.map((c) => (c.id === caseId ? { ...c, checklist: rollbackChecklist } : c)),
+        )
+      }
+      setChecklistSyncStatus((prev) => ({ ...prev, [caseId]: 'error' }))
+      setNotice({
+        tone: 'error',
+        text: err instanceof Error ? err.message : 'Lưu checklist thất bại. Đã hoàn tác thay đổi.',
+      })
+    }
+  }, [])
+
+  const handleToggleChecklist = (item: CaseChecklistItem) => {
     if (!selectedCase) return
-    const nextChecklist = selectedCase.checklist.map((c) =>
-      c.id === item.id ? { ...c, done: !c.done, updatedAt: new Date().toISOString() } : c,
+    const caseId = selectedCase.id
+
+    if (!confirmedChecklistRef.current.has(caseId)) {
+      confirmedChecklistRef.current.set(caseId, selectedCase.checklist)
+    }
+
+    const nextRev = (checklistRevRef.current.get(caseId) ?? 0) + 1
+    checklistRevRef.current.set(caseId, nextRev)
+
+    const nowIso = new Date().toISOString()
+    const baseChecklist = pendingChecklistRef.current.get(caseId) ?? selectedCase.checklist
+    const nextChecklist = baseChecklist.map((c) =>
+      c.id === item.id ? { ...c, done: !c.done, updatedAt: nowIso } : c,
     )
-    await handleUpdateCaseField({ checklist: nextChecklist })
+    pendingChecklistRef.current.set(caseId, nextChecklist)
+
+    // 0ms optimistic state update
+    setCases((prev) =>
+      prev.map((c) => (c.id === caseId ? { ...c, checklist: nextChecklist } : c)),
+    )
+
+    const prevSavedTimer = savedTimersRef.current.get(caseId)
+    if (prevSavedTimer !== undefined) {
+      clearTimeout(prevSavedTimer)
+      savedTimersRef.current.delete(caseId)
+    }
+    setChecklistSyncStatus((prev) =>
+      prev[caseId] === 'saving' ? prev : { ...prev, [caseId]: 'saving' },
+    )
+
+    const prevDebounce = debounceTimersRef.current.get(caseId)
+    if (prevDebounce !== undefined) {
+      clearTimeout(prevDebounce)
+    }
+    const timer = setTimeout(() => {
+      debounceTimersRef.current.delete(caseId)
+      void flushChecklist(caseId)
+    }, CHECKLIST_DEBOUNCE_MS)
+    debounceTimersRef.current.set(caseId, timer)
   }
 
   const handleGenerateCrisisPack = async () => {
@@ -793,7 +979,31 @@ export function ActionsTab({
                 ) : null}
 
                 <div>
-                  <strong>Checklist hành động 0–24 giờ theo phòng ban</strong>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 8,
+                    }}
+                  >
+                    <strong>Checklist hành động 0–24 giờ theo phòng ban</strong>
+                    {checklistSyncStatus[selectedCase.id] === 'saving' ? (
+                      <span
+                        data-checklist-sync="saving"
+                        style={{ fontSize: 11.5, opacity: 0.72 }}
+                      >
+                        Đang lưu...
+                      </span>
+                    ) : checklistSyncStatus[selectedCase.id] === 'saved' ? (
+                      <span
+                        data-checklist-sync="saved"
+                        style={{ fontSize: 11.5, color: '#059669' }}
+                      >
+                        Đã lưu
+                      </span>
+                    ) : null}
+                  </div>
                   {selectedCase.checklist.length === 0 ? (
                     <div style={{ fontSize: 12, opacity: 0.72, marginTop: 4 }}>
                       Chưa có hạng mục checklist. Nhấn &ldquo;Soạn Holding Statement &amp; Q&amp;A&rdquo; để AI khởi tạo checklist 0–24h.
@@ -815,7 +1025,7 @@ export function ActionsTab({
                             type="checkbox"
                             checked={item.done}
                             onChange={() => {
-                              void handleToggleChecklist(item)
+                              handleToggleChecklist(item)
                             }}
                           />
                           <span style={{ textDecoration: item.done ? 'line-through' : 'none' }}>

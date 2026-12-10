@@ -1126,8 +1126,7 @@ export function createSocialListeningRoutes(runtime: ListeningRuntime): Connecti
         updatedAt: nowIso,
       }
       const saved = await workflow.upsertCase(updated)
-      const cases = await workflow.listCases()
-      return jsonOk({ cases, case: saved })
+      return jsonOk({ case: saved })
     } catch (error) {
       if (isAbortError(error, req.signal)) {
         return jsonError(499, 'ABORTED', 'Đã hủy thao tác Hồ sơ sự vụ.')

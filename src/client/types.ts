@@ -159,7 +159,7 @@ export interface AlertsApiData {
 }
 
 export interface CasesApiData {
-  cases: IncidentCase[]
+  cases?: IncidentCase[]
   case?: IncidentCase
   deleted?: boolean
   id?: string

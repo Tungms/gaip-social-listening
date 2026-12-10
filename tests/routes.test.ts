@@ -622,4 +622,58 @@ describe('Host API Routes (/api/social-listening/*)', () => {
 
     await harness.storage.close()
   })
+
+  it('updates case checklist via POST /cases action=update with at most 1 getCase + 1 upsertCase and zero listCases', async () => {
+    const harness = await createTestHarness()
+
+    const createRes = await harness.callRoute('/api/social-listening/cases', {
+      method: 'POST',
+      body: {
+        action: 'create',
+        title: 'Sự vụ kiểm thử checklist batch update',
+        severity: 2,
+        checklist: [
+          { id: 'chk-a', window: '0–2h', department: 'Marcom', action: 'Kiểm tra nguồn tin', done: false },
+          { id: 'chk-b', window: '2–6h', department: 'Vận hành', action: 'Xác minh hiện trường', done: false },
+        ],
+      },
+    })
+    expect(createRes.status).toBe(201)
+    const created = (createRes.json.data as { case: { id: string; checklist: Array<{ id: string; window: string; department: string; action: string; done: boolean }> } }).case
+
+    const workflow = harness.runtime.workflow!
+    const getCaseSpy = vi.spyOn(workflow, 'getCase')
+    const upsertCaseSpy = vi.spyOn(workflow, 'upsertCase')
+    const listCasesSpy = vi.spyOn(workflow, 'listCases')
+
+    const nextChecklist = created.checklist.map((item) => ({
+      ...item,
+      done: true,
+      updatedAt: '2026-12-10T08:00:00Z',
+    }))
+
+    const updateRes = await harness.callRoute('/api/social-listening/cases', {
+      method: 'POST',
+      body: {
+        action: 'update',
+        id: created.id,
+        checklist: nextChecklist,
+      },
+    })
+
+    expect(updateRes.status).toBe(200)
+    expect(updateRes.json.ok).toBe(true)
+    const updateData = updateRes.json.data as {
+      case: { id: string; checklist: Array<{ id: string; done: boolean }> }
+      cases?: unknown
+    }
+    expect(updateData.case.id).toBe(created.id)
+    expect(updateData.case.checklist.every((i) => i.done)).toBe(true)
+    expect(updateData.cases).toBeUndefined()
+    expect(getCaseSpy).toHaveBeenCalledTimes(1)
+    expect(upsertCaseSpy).toHaveBeenCalledTimes(1)
+    expect(listCasesSpy).toHaveBeenCalledTimes(0)
+
+    await harness.storage.close()
+  })
 })

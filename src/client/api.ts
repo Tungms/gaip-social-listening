@@ -69,6 +69,7 @@ async function requestJson<T>(
     method?: 'GET' | 'POST'
     body?: unknown
     signal?: AbortSignal
+    keepalive?: boolean
   } = {},
 ): Promise<T> {
   const url = `${API_BASE}/${endpoint}`
@@ -80,6 +81,7 @@ async function requestJson<T>(
       headers: method === 'POST' ? { 'content-type': 'application/json' } : undefined,
       body: method === 'POST' ? JSON.stringify(options.body ?? {}) : undefined,
       signal: options.signal,
+      ...(options.keepalive ? { keepalive: true } : {}),
     })
   } catch (err) {
     if (err instanceof Error && err.name === 'AbortError') {
@@ -159,8 +161,25 @@ export async function mutateCase(
     body: payload,
     signal,
   })
-  if (data && typeof data === 'object' && 'id' in data && !('cases' in data)) {
+  if (data && typeof data === 'object' && 'id' in data && !('cases' in data) && !('case' in data)) {
     return { cases: [], case: data as IncidentCase }
+  }
+  return data as CasesApiData
+}
+
+export async function updateCase(
+  caseId: string,
+  patch: Partial<IncidentCase>,
+  options?: { signal?: AbortSignal; keepalive?: boolean },
+): Promise<CasesApiData> {
+  const data = await requestJson<CasesApiData | IncidentCase>('cases', {
+    method: 'POST',
+    body: { action: 'update', id: caseId, ...patch },
+    signal: options?.signal,
+    keepalive: options?.keepalive,
+  })
+  if (data && typeof data === 'object' && 'id' in data && !('cases' in data) && !('case' in data)) {
+    return { case: data as IncidentCase }
   }
   return data as CasesApiData
 }
