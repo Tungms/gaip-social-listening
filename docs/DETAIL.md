@@ -2,12 +2,12 @@
 
 Plugin dành cho **GenAI Platform** giúp đội ngũ truyền thông, Social Care và Ban Lãnh đạo theo dõi báo chí Việt Nam cùng mạng xã hội theo thời gian thực (ưu tiên Phú Quốc & APEC), xử lý khủng hoảng 1 chạm và xuất báo cáo lãnh đạo theo ngày đăng gốc.
 
-## Tính năng nổi bật (v0.2.0)
+## Tính năng nổi bật (v0.3.0)
 
 - **Dashboard trực quan 4 tab ngay trên thanh bên trái GenAI Platform:**
   1. **Tổng quan & Luồng tin:** 4 thẻ KPI (Tổng tin đề cập, Điểm sức khỏe thương hiệu `/100`, Sự vụ cấp cao đang mở, Tỷ lệ đột biến 24h), biểu đồ SVG xu hướng Báo chí vs Mạng xã hội theo ngày đăng gốc `+07:00`, thanh phân bổ sắc thái, bộ lọc đa chiều và chỉnh nhanh nhãn AI tại chỗ (Human-in-the-loop).
   2. **Xử lý Sự vụ & Tương tác MXH (3 nhánh A / B / C):**
-     - **Nhánh A — Hồ sơ sự vụ Khủng hoảng:** Gom cụm bài đa kênh thành Hồ sơ sự vụ với vòng đời (`Mới → Xác minh → Chờ duyệt → Đang xử lý → Đã xong`), checklist 0–24 giờ theo phòng ban, sinh 1 chạm **Holding Statement & Q&A 5 phần** và gửi cảnh báo Webhook có xem trước.
+     - **Nhánh A — Hồ sơ sự vụ Khủng hoảng:** Gom cụm bài đa kênh thành Hồ sơ sự vụ với vòng đời (`Mới → Xác minh → Chờ duyệt → Đang xử lý → Đã xong`), **Checklist thực thi 1 chạm ("AI làm giúp")** theo phòng ban (`+ Bám từ khóa vụ này`, `Soạn tin nhanh 30s`, `Soạn Email xác minh`, `Sinh FAQ tổng đài`), **Radar Quét độ lan truyền** đối chiếu kho tin + Google News VN kèm gắn nhanh bài mới vào Hồ sơ, sinh 1 chạm **Holding Statement & Q&A 5 phần** và gửi cảnh báo Webhook có xem trước.
      - **Nhánh B — Social Care MXH:** Phân loại `Khách thật` vs `Nghi Seeding` / `Tin đồn` và soạn 3 phương án phản hồi theo giọng điệu Facebook, TikTok, YouTube hoặc Báo chí.
      - **Nhánh C — Cơ hội Truyền thông:** Chuyển tin tích cực Phú Quốc & APEC thành nháp bài Facebook nối sóng, 2 góc bài PR và Brief kịch bản Video ngắn (hook 3 giây đầu, cảnh quay, CTA).
   3. **Báo cáo Lãnh đạo & Quý:** Tổng hợp theo ngày đăng gốc `+07:00`, hiển thị minh bạch nguồn chỉ số (`Lượt đọc SMCC.vn`, `Tiếp cận SocialHeat`, `Tương tác MXH`, hạng báo Tier 1/2/3), lưu lịch sử báo cáo và xuất Markdown / HTML 1 chạm.

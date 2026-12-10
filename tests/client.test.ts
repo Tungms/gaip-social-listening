@@ -12,6 +12,7 @@ import {
   ReportTab,
   SourcesTab,
   openInChat,
+  resolveChecklistAction,
 } from '../src/client/index.tsx'
 import type {
   AlertHistoryRecord,
@@ -937,5 +938,165 @@ describe('lib/client.js bundle & slot registration tests', () => {
     for (const inputTag of checkboxMatches) {
       expect(inputTag).not.toContain('disabled')
     }
+  })
+
+  it('resolves role-matched checklist actions and renders Spread Radar + Executable Checklist cards safely', () => {
+    expect(resolveChecklistAction({ department: 'Truyền thông PR', action: 'Theo dõi báo chí' })).toEqual({
+      kind: 'create_watchlist',
+      label: '+ Bám từ khóa vụ này',
+    })
+    expect(resolveChecklistAction({ department: 'Ban Lãnh đạo', action: 'Phê duyệt phương án' })).toEqual({
+      kind: 'exec_brief',
+      label: 'Soạn tin nhanh 30s',
+    })
+    expect(resolveChecklistAction({ department: 'Pháp chế', action: 'Rà soát pháp lý' })).toEqual({
+      kind: 'verify_email',
+      label: 'Soạn Email xác minh',
+    })
+    expect(resolveChecklistAction({ department: 'Vận hành', action: 'Kiểm tra hiện trường' })).toEqual({
+      kind: 'verify_email',
+      label: 'Soạn Email xác minh',
+    })
+    expect(resolveChecklistAction({ department: 'CSKH / Social Care', action: 'Hỗ trợ khách hàng' })).toEqual({
+      kind: 'cskh_faq',
+      label: 'Sinh FAQ tổng đài',
+    })
+    expect(resolveChecklistAction({ department: 'Bộ phận khác', action: 'Tổng hợp hồ sơ lưu trữ' })).toEqual({
+      kind: 'generic_task',
+      label: 'AI làm giúp',
+    })
+
+    const h = React.createElement
+    const hydratedCase: IncidentCase = {
+      ...SAMPLE_CASE,
+      checklist: [
+        {
+          id: 'chk-pr',
+          window: '0–1 giờ',
+          department: 'Truyền thông PR',
+          action: 'Bám sát từ khóa vụ việc',
+          done: false,
+        },
+        {
+          id: 'chk-cs',
+          window: '1–4 giờ',
+          department: 'CSKH / Social Care',
+          action: 'Chuẩn bị FAQ tổng đài',
+          done: false,
+        },
+      ],
+      drafts: [
+        {
+          id: 'draft-radar-1',
+          kind: 'spread_radar',
+          createdAt: '2026-12-10T09:30:00+07:00',
+          data: {
+            caseId: SAMPLE_CASE.id,
+            scannedAt: '2026-12-10T09:30:00+07:00',
+            keywordsUsed: ['Cáp treo', 'Hòn Thơm', 'Phú Quốc'],
+            totalRelated: 3,
+            alreadyLinkedCount: 1,
+            newlyDiscoveredCount: 2,
+            tierBreakdown: { tier1: 2, tier2: 1, tier3: 0 },
+            channelBreakdown: { press: 2, social: 1 },
+            trend: 'surging',
+            trendReason: 'Phát hiện 3 bài liên quan (Tier 1: 2) — đang bùng phát.',
+            matchedMentions: [
+              {
+                id: 'm2',
+                title: 'Bài đã gắn',
+                url: 'https://vnexpress.net/bai-da-gan.html',
+                sourceName: 'VnExpress',
+                channel: 'press',
+                tier: 1,
+                sentiment: 'negative',
+                publishedDate: '2026-12-10',
+                alreadyLinked: true,
+              },
+              {
+                id: 'm-new-safe',
+                title: 'Bài mới an toàn',
+                url: 'https://tuoitre.vn/bai-moi-an-toan.htm',
+                sourceName: 'Tuổi Trẻ',
+                channel: 'press',
+                tier: 1,
+                sentiment: 'negative',
+                publishedDate: '2026-12-10',
+                alreadyLinked: false,
+              },
+              {
+                id: 'm-new-xss',
+                title: 'Bài chứa URL độc hại',
+                url: 'javascript:alert(1)',
+                sourceName: 'Unknown',
+                channel: 'social',
+                tier: 2,
+                sentiment: null,
+                publishedDate: '2026-12-10',
+                alreadyLinked: false,
+              },
+            ],
+          },
+        },
+        {
+          id: 'draft-chk-pr',
+          kind: 'checklist_action',
+          checklistItemId: 'chk-pr',
+          createdAt: '2026-12-10T09:31:00+07:00',
+          data: {
+            kind: 'create_watchlist',
+            checklistItemId: 'chk-pr',
+            dept: 'Truyền thông PR',
+            title: 'Đã kích hoạt Watchlist: Bám sát Cáp treo',
+            summary: 'Đã tạo bộ từ khóa bám sát.',
+            contentMarkdown: 'Watchlist active',
+            copyText: 'Watchlist active',
+            watchlistCreated: {
+              id: 'case-wl-1',
+              name: 'Bám sát: Cáp treo',
+              keywords: ['Cáp treo', 'Hòn Thơm'],
+              fetchedCount: 5,
+              insertedCount: 2,
+            },
+            generatedAt: '2026-12-10T09:31:00+07:00',
+          },
+        },
+        {
+          id: 'draft-chk-cs',
+          kind: 'checklist_action',
+          checklistItemId: 'chk-cs',
+          createdAt: '2026-12-10T09:32:00+07:00',
+          data: {
+            kind: 'cskh_faq',
+            checklistItemId: 'chk-cs',
+            dept: 'CSKH / Social Care',
+            title: 'Bộ FAQ tổng đài',
+            summary: '5 câu hỏi nhanh cho tổng đài.',
+            contentMarkdown: 'Q1: Hỏi?\nA1: Đáp.',
+            copyText: 'Q1: Hỏi?\nA1: Đáp.',
+            faqItems: [{ question: 'Thời gian chờ bao lâu?', answer: 'Đang tối ưu điều phối tại nhà ga.' }],
+            generatedAt: '2026-12-10T09:32:00+07:00',
+          },
+        },
+      ],
+    }
+
+    const html = renderToStaticMarkup(
+      h(ActionsTab, {
+        initialBranch: 'crisis',
+        initialCases: [hydratedCase],
+        initialMentions: [SAMPLE_MENTION],
+      }),
+    )
+
+    expect(html).toContain('Quét độ lan truyền')
+    expect(html).toContain('Radar Độ lan truyền vụ việc')
+    expect(html).toContain('Đang bùng phát')
+    expect(html).toContain('+ Gắn 2 bài mới vào Hồ sơ này')
+    expect(html).toContain('+ Bám từ khóa vụ này')
+    expect(html).toContain('Sinh FAQ tổng đài')
+    expect(html).toContain('https://tuoitre.vn/bai-moi-an-toan.htm')
+    // Must never render javascript: hrefs
+    expect(html).not.toContain('javascript:alert(1)')
   })
 })

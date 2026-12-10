@@ -3,24 +3,33 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   CaseChecklistItem,
   CaseStatus,
+  ChecklistActionKind,
+  ChecklistActionOutput,
   CrisisLevel,
   CrisisPackOutput,
   IncidentCase,
+  MentionRecord,
   MentionWithOverride,
   OpportunityBriefOutput,
   SocialCareChannel,
   SocialCareReplyOutput,
   SocialCareTag,
+  SpreadRadarResult,
+  SpreadRadarTrend,
 } from '../../types.ts'
 import {
+  attachMentionsToCase,
   deleteCase,
   fetchCases,
   fetchOverview,
   mutateCase,
   postAlertAction,
   runAiAction,
+  runChecklistAction,
+  runSpreadRadar,
   saveLabelOverride,
   updateCase,
+  type AttachMentionPayload,
 } from '../api.ts'
 import type { ActionBranchId, ActionNavigationTarget, ClientContext } from '../types.ts'
 import {
@@ -60,6 +69,70 @@ const CHECKLIST_DEBOUNCE_MS = 400
 const CHECKLIST_SAVED_BADGE_MS = 2000
 
 type ChecklistSyncState = 'idle' | 'saving' | 'saved' | 'error'
+
+const RADAR_TREND_BADGE: Record<
+  SpreadRadarTrend,
+  { label: string; bg: string; fg: string; border: string }
+> = {
+  calm: {
+    label: 'Yên ắng',
+    bg: 'rgba(16, 185, 129, 0.12)',
+    fg: '#047857',
+    border: 'rgba(16, 185, 129, 0.35)',
+  },
+  rising: {
+    label: 'Đang tăng',
+    bg: 'rgba(249, 115, 22, 0.15)',
+    fg: '#c2410c',
+    border: 'rgba(249, 115, 22, 0.42)',
+  },
+  surging: {
+    label: 'Đang bùng phát',
+    bg: 'rgba(239, 68, 68, 0.16)',
+    fg: '#b91c1c',
+    border: 'rgba(239, 68, 68, 0.45)',
+  },
+}
+
+/**
+ * Map a checklist item's department & action text to a role-matched 1-click AI action.
+ */
+export function resolveChecklistAction(
+  item: Pick<CaseChecklistItem, 'department' | 'action'>,
+): { kind: ChecklistActionKind; label: string } {
+  const dept = (item.department || '').normalize('NFC').toLowerCase()
+  const task = (item.action || '').normalize('NFC').toLowerCase()
+
+  // 1. Department-first deterministic matching
+  if (/\bpr\b|truyền thông|báo chí/.test(dept)) {
+    return { kind: 'create_watchlist', label: '+ Bám từ khóa vụ này' }
+  }
+  if (/ban lãnh đạo|bgđ|lãnh đạo|ban giám đốc/.test(dept)) {
+    return { kind: 'exec_brief', label: 'Soạn tin nhanh 30s' }
+  }
+  if (/pháp chế|vận hành|hiện trường|lưu trú|an ninh/.test(dept)) {
+    return { kind: 'verify_email', label: 'Soạn Email xác minh' }
+  }
+  if (/cskh|social care|tổng đài|chăm sóc khách|fanpage/.test(dept)) {
+    return { kind: 'cskh_faq', label: 'Sinh FAQ tổng đài' }
+  }
+
+  // 2. Task-text fallback matching for custom department names
+  if (/theo dõi từ khóa|bám từ khóa|watchlist|quét từ khóa/.test(task)) {
+    return { kind: 'create_watchlist', label: '+ Bám từ khóa vụ này' }
+  }
+  if (/phê duyệt|báo cáo lãnh đạo|trình duyệt|tin nhanh/.test(task)) {
+    return { kind: 'exec_brief', label: 'Soạn tin nhanh 30s' }
+  }
+  if (/xác minh|hiện trường|lưu trú|an ninh|pháp lý/.test(task)) {
+    return { kind: 'verify_email', label: 'Soạn Email xác minh' }
+  }
+  if (/tổng đài|fanpage|cskh|social care|khách hàng|faq/.test(task)) {
+    return { kind: 'cskh_faq', label: 'Sinh FAQ tổng đài' }
+  }
+
+  return { kind: 'generic_task', label: 'AI làm giúp' }
+}
 
 function formatCrisisPackMarkdown(pack: CrisisPackOutput, title: string): string {
   const lines = [
@@ -141,6 +214,14 @@ export function ActionsTab({
   const [newCaseSummary, setNewCaseSummary] = useState('')
   const [assigneeDraft, setAssigneeDraft] = useState('')
   const [crisisPack, setCrisisPack] = useState<CrisisPackOutput | null>(null)
+  const [spreadRadarByCase, setSpreadRadarByCase] = useState<Record<string, SpreadRadarResult>>({})
+  const [discoveredByCase, setDiscoveredByCase] = useState<Record<string, MentionRecord[]>>({})
+  const [checklistOutputsByCase, setChecklistOutputsByCase] = useState<
+    Record<string, Record<string, ChecklistActionOutput>>
+  >({})
+  const [collapsedOutputs, setCollapsedOutputs] = useState<Record<string, boolean>>({})
+  const [busyChecklistItemId, setBusyChecklistItemId] = useState<string | null>(null)
+  const [copiedChecklistItemId, setCopiedChecklistItemId] = useState<string | null>(null)
   const [webhookPreview, setWebhookPreview] = useState<string | null>(null)
   const [confirmDeleteCaseId, setConfirmDeleteCaseId] = useState<string | null>(null)
   const [checklistSyncStatus, setChecklistSyncStatus] = useState<Record<string, ChecklistSyncState>>({})
@@ -230,9 +311,37 @@ export function ActionsTab({
     [cases, selectedCaseId],
   )
 
+  const spreadRadar = useMemo<SpreadRadarResult | null>(() => {
+    if (!selectedCase) return null
+    const local = spreadRadarByCase[selectedCase.id]
+    if (local) return local
+    const latestRadarDraft = [...selectedCase.drafts]
+      .reverse()
+      .find((d) => d.kind === 'spread_radar')
+    return latestRadarDraft && latestRadarDraft.kind === 'spread_radar'
+      ? latestRadarDraft.data
+      : null
+  }, [selectedCase, spreadRadarByCase])
+
+  const checklistOutputs = useMemo<Record<string, ChecklistActionOutput>>(() => {
+    if (!selectedCase) return {}
+    const hydrated: Record<string, ChecklistActionOutput> = {}
+    for (const draft of selectedCase.drafts) {
+      if (draft.kind === 'checklist_action') {
+        const key = draft.checklistItemId || draft.data.checklistItemId
+        if (key) hydrated[key] = draft.data
+      }
+    }
+    const local = checklistOutputsByCase[selectedCase.id]
+    return local ? { ...hydrated, ...local } : hydrated
+  }, [selectedCase, checklistOutputsByCase])
+
   useEffect(() => {
     setConfirmDeleteCaseId(null)
-    if (!selectedCase) return
+    if (!selectedCase) {
+      setCrisisPack(null)
+      return
+    }
     setAssigneeDraft(selectedCase.assignee ?? '')
     const latestCrisisDraft = [...selectedCase.drafts]
       .reverse()
@@ -538,6 +647,184 @@ export function ActionsTab({
       void flushChecklist(caseId)
     }, CHECKLIST_DEBOUNCE_MS)
     debounceTimersRef.current.set(caseId, timer)
+  }
+
+  const mergeServerCasePreservingPendingChecklist = useCallback((serverCase: IncidentCase) => {
+    const pending = pendingChecklistRef.current.get(serverCase.id)
+    if (!pending) {
+      confirmedChecklistRef.current.set(serverCase.id, serverCase.checklist)
+    }
+    const merged = pending ? { ...serverCase, checklist: pending } : serverCase
+    setCases((prev) => prev.map((c) => (c.id === merged.id ? merged : c)))
+  }, [])
+
+  const handleRunSpreadRadar = async () => {
+    if (!selectedCase) return
+    setBusy('spread-radar')
+    setNotice(null)
+    try {
+      const res = await runSpreadRadar(selectedCase.id)
+      setSpreadRadarByCase((prev) => ({
+        ...prev,
+        [selectedCase.id]: res.radar,
+      }))
+      setDiscoveredByCase((prev) => ({
+        ...prev,
+        [selectedCase.id]: res.discoveredMentions,
+      }))
+      if (res.case) {
+        mergeServerCasePreservingPendingChecklist(res.case)
+      }
+      setNotice({
+        tone: 'ok',
+        text: `Đã quét độ lan truyền: phát hiện ${formatNumber(res.radar.totalRelated)} bài liên quan (${formatNumber(res.radar.newlyDiscoveredCount)} bài mới).`,
+      })
+    } catch (err) {
+      setNotice({
+        tone: 'error',
+        text: err instanceof Error ? err.message : 'Quét độ lan truyền thất bại.',
+      })
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const handleAttachDiscoveredMentions = async () => {
+    if (!selectedCase || !spreadRadar) return
+    const newlyDiscovered = spreadRadar.matchedMentions.filter((m) => !m.alreadyLinked)
+    if (newlyDiscovered.length === 0) return
+
+    setBusy('attach-mentions')
+    setNotice(null)
+    try {
+      const cachedFull = discoveredByCase[selectedCase.id] ?? []
+      const cachedMap = new Map(cachedFull.map((m) => [m.id, m]))
+      const payloadMentions: AttachMentionPayload[] = newlyDiscovered.map((m) => {
+        const full = cachedMap.get(m.id)
+        if (full) {
+          return {
+            id: full.id,
+            source: full.source,
+            channelType: full.channelType,
+            publisher: full.publisher,
+            publisherTier: full.publisherTier,
+            url: full.url,
+            title: full.title,
+            content: full.content,
+            publishedAt: full.publishedAt,
+            publishedDate: full.publishedDate,
+          }
+        }
+        return {
+          id: m.id,
+          url: m.url,
+          title: m.title,
+          sourceName: m.sourceName,
+          channel: m.channel,
+          tier: m.tier,
+          snippet: m.snippet,
+          publishedDate: m.publishedDate,
+        }
+      })
+
+      const res = await attachMentionsToCase(selectedCase.id, payloadMentions)
+      if (res.case) {
+        mergeServerCasePreservingPendingChecklist(res.case)
+        const latestRadar = [...res.case.drafts]
+          .reverse()
+          .find((d) => d.kind === 'spread_radar')
+        if (latestRadar && latestRadar.kind === 'spread_radar') {
+          setSpreadRadarByCase((prev) => ({
+            ...prev,
+            [selectedCase.id]: latestRadar.data,
+          }))
+        }
+      } else {
+        setSpreadRadarByCase((prev) => {
+          const current = prev[selectedCase.id] ?? spreadRadar
+          if (!current) return prev
+          return {
+            ...prev,
+            [selectedCase.id]: {
+              ...current,
+              alreadyLinkedCount: current.totalRelated,
+              newlyDiscoveredCount: 0,
+              matchedMentions: current.matchedMentions.map((m) => ({ ...m, alreadyLinked: true })),
+            },
+          }
+        })
+      }
+      setNotice({
+        tone: 'ok',
+        text: `Đã gắn thêm ${formatNumber(res.attachedCount || newlyDiscovered.length)} bài mới vào Hồ sơ sự vụ.`,
+      })
+      onChanged?.()
+    } catch (err) {
+      setNotice({
+        tone: 'error',
+        text: err instanceof Error ? err.message : 'Gắn bài mới vào Hồ sơ thất bại.',
+      })
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const handleRunChecklistAction = async (item: CaseChecklistItem) => {
+    if (!selectedCase) return
+    const actionSpec = resolveChecklistAction(item)
+    setBusyChecklistItemId(item.id)
+    setNotice(null)
+    try {
+      const res = await runChecklistAction({
+        caseId: selectedCase.id,
+        checklistItemId: item.id,
+        kind: actionSpec.kind,
+      })
+      if (res.checklistOutput) {
+        const output = res.checklistOutput
+        setChecklistOutputsByCase((prev) => ({
+          ...prev,
+          [selectedCase.id]: {
+            ...(prev[selectedCase.id] ?? {}),
+            [item.id]: output,
+          },
+        }))
+        setCollapsedOutputs((prev) => ({ ...prev, [item.id]: false }))
+      }
+      if (res.case) {
+        mergeServerCasePreservingPendingChecklist(res.case)
+      }
+      setNotice({
+        tone: 'ok',
+        text:
+          actionSpec.kind === 'create_watchlist'
+            ? 'Đã tạo Watchlist bám sát từ khóa sự vụ và lưu kết quả vào Hồ sơ.'
+            : `Đã hoàn tất "${actionSpec.label}" cho bộ phận ${item.department}.`,
+      })
+    } catch (err) {
+      setNotice({
+        tone: 'error',
+        text: err instanceof Error ? err.message : 'Không thể thực thi trợ lý AI cho hạng mục checklist.',
+      })
+    } finally {
+      setBusyChecklistItemId(null)
+    }
+  }
+
+  const handleCopyChecklistOutput = async (itemId: string, text: string, label: string) => {
+    const ok = await copyToClipboard(text)
+    if (ok) {
+      setCopiedChecklistItemId(itemId)
+      setTimeout(() => {
+        if (mountedRef.current) {
+          setCopiedChecklistItemId((prev) => (prev === itemId ? null : prev))
+        }
+      }, 2000)
+    }
+    setNotice({
+      tone: ok ? 'ok' : 'error',
+      text: ok ? `Đã sao chép ${label} vào bộ nhớ tạm.` : 'Không thể truy cập bộ nhớ tạm.',
+    })
   }
 
   const handleGenerateCrisisPack = async () => {
@@ -951,6 +1238,16 @@ export function ActionsTab({
                   </button>
                   <button
                     type="button"
+                    className="gaip-sl-btn"
+                    disabled={busy !== null}
+                    onClick={() => {
+                      void handleRunSpreadRadar()
+                    }}
+                  >
+                    {busy === 'spread-radar' ? 'Đang quét độ lan truyền...' : 'Quét độ lan truyền'}
+                  </button>
+                  <button
+                    type="button"
                     className="gaip-sl-btn gaip-sl-btn-sm"
                     disabled={busy !== null}
                     onClick={() => {
@@ -970,6 +1267,157 @@ export function ActionsTab({
                     Gửi cảnh báo Webhook
                   </button>
                 </div>
+
+                {spreadRadar ? (
+                  <div className="gaip-sl-draft-box" data-spread-radar="true">
+                    <div className="gaip-sl-topbar">
+                      <div className="gaip-sl-meta-row">
+                        <strong>Radar Độ lan truyền vụ việc</strong>
+                        <span
+                          className="gaip-sl-badge"
+                          style={{
+                            background: RADAR_TREND_BADGE[spreadRadar.trend].bg,
+                            color: RADAR_TREND_BADGE[spreadRadar.trend].fg,
+                            borderColor: RADAR_TREND_BADGE[spreadRadar.trend].border,
+                          }}
+                        >
+                          {RADAR_TREND_BADGE[spreadRadar.trend].label}
+                        </span>
+                        <span style={{ fontSize: 11.5, opacity: 0.72 }}>
+                          {`Quét lúc ${safeText(spreadRadar.scannedAt)}`}
+                        </span>
+                      </div>
+                      {spreadRadar.newlyDiscoveredCount > 0 ? (
+                        <button
+                          type="button"
+                          className="gaip-sl-btn gaip-sl-btn-primary gaip-sl-btn-sm"
+                          disabled={busy !== null}
+                          onClick={() => {
+                            void handleAttachDiscoveredMentions()
+                          }}
+                        >
+                          {busy === 'attach-mentions'
+                            ? 'Đang gắn bài...'
+                            : `+ Gắn ${formatNumber(spreadRadar.newlyDiscoveredCount)} bài mới vào Hồ sơ này`}
+                        </button>
+                      ) : null}
+                    </div>
+
+                    <div
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))',
+                        gap: 8,
+                      }}
+                    >
+                      <div className="gaip-sl-item" style={{ padding: '8px 10px', gap: 2 }}>
+                        <span style={{ fontSize: 11, opacity: 0.72 }}>Tổng bài liên quan</span>
+                        <strong style={{ fontSize: 16 }}>{formatNumber(spreadRadar.totalRelated)}</strong>
+                      </div>
+                      <div className="gaip-sl-item" style={{ padding: '8px 10px', gap: 2 }}>
+                        <span style={{ fontSize: 11, opacity: 0.72 }}>Tier 1</span>
+                        <strong style={{ fontSize: 16 }}>{formatNumber(spreadRadar.tierBreakdown.tier1)}</strong>
+                      </div>
+                      <div className="gaip-sl-item" style={{ padding: '8px 10px', gap: 2 }}>
+                        <span style={{ fontSize: 11, opacity: 0.72 }}>Tier 2</span>
+                        <strong style={{ fontSize: 16 }}>{formatNumber(spreadRadar.tierBreakdown.tier2)}</strong>
+                      </div>
+                      <div className="gaip-sl-item" style={{ padding: '8px 10px', gap: 2 }}>
+                        <span style={{ fontSize: 11, opacity: 0.72 }}>Tier 3</span>
+                        <strong style={{ fontSize: 16 }}>{formatNumber(spreadRadar.tierBreakdown.tier3)}</strong>
+                      </div>
+                      <div className="gaip-sl-item" style={{ padding: '8px 10px', gap: 2 }}>
+                        <span style={{ fontSize: 11, opacity: 0.72 }}>Báo chí / MXH</span>
+                        <strong style={{ fontSize: 16 }}>
+                          {`${formatNumber(spreadRadar.channelBreakdown.press)} / ${formatNumber(spreadRadar.channelBreakdown.social)}`}
+                        </strong>
+                      </div>
+                      <div className="gaip-sl-item" style={{ padding: '8px 10px', gap: 2 }}>
+                        <span style={{ fontSize: 11, opacity: 0.72 }}>Bài mới phát hiện</span>
+                        <strong style={{ fontSize: 16, color: spreadRadar.newlyDiscoveredCount > 0 ? '#c2410c' : undefined }}>
+                          {formatNumber(spreadRadar.newlyDiscoveredCount)}
+                        </strong>
+                      </div>
+                    </div>
+
+                    <div style={{ fontSize: 12.5 }}>{spreadRadar.trendReason}</div>
+
+                    {spreadRadar.keywordsUsed.length > 0 ? (
+                      <div className="gaip-sl-meta-row">
+                        <span style={{ opacity: 0.72 }}>Từ khóa quét:</span>
+                        {spreadRadar.keywordsUsed.map((kw, idx) => (
+                          <span
+                            key={`${kw}-${idx}`}
+                            className="gaip-sl-badge"
+                            style={{ borderColor: 'var(--sl-border)' }}
+                          >
+                            {kw}
+                          </span>
+                        ))}
+                      </div>
+                    ) : null}
+
+                    {spreadRadar.matchedMentions.length > 0 ? (
+                      <div className="gaip-sl-list" style={{ gap: 6 }}>
+                        {spreadRadar.matchedMentions.slice(0, 12).map((m) => {
+                          const safeUrl = safeHttpUrl(m.url)
+                          return (
+                            <div
+                              key={m.id}
+                              className="gaip-sl-item"
+                              style={{ padding: '8px 10px', gap: 4 }}
+                            >
+                              <div className="gaip-sl-meta-row">
+                                <span
+                                  className="gaip-sl-badge"
+                                  style={
+                                    m.alreadyLinked
+                                      ? {
+                                          background: 'rgba(100, 116, 139, 0.12)',
+                                          color: '#475569',
+                                          borderColor: 'rgba(100, 116, 139, 0.28)',
+                                        }
+                                      : {
+                                          background: 'rgba(249, 115, 22, 0.14)',
+                                          color: '#c2410c',
+                                          borderColor: 'rgba(249, 115, 22, 0.38)',
+                                        }
+                                  }
+                                >
+                                  {m.alreadyLinked ? 'Đã gắn' : 'Mới'}
+                                </span>
+                                <span
+                                  className="gaip-sl-badge"
+                                  style={{ borderColor: 'var(--sl-border)' }}
+                                >
+                                  {`Tier ${m.tier}`}
+                                </span>
+                                <span style={{ opacity: 0.75 }}>
+                                  {`${safeText(m.sourceName)} · ${safeText(m.publishedDate)}`}
+                                </span>
+                              </div>
+                              {safeUrl ? (
+                                <a
+                                  href={safeUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="gaip-sl-link"
+                                  style={{ fontSize: 12.5 }}
+                                >
+                                  {safeText(m.title)}
+                                </a>
+                              ) : (
+                                <span style={{ fontSize: 12.5, fontWeight: 600 }}>
+                                  {safeText(m.title)}
+                                </span>
+                              )}
+                            </div>
+                          )
+                        })}
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
 
                 {webhookPreview ? (
                   <div className="gaip-sl-draft-box">
@@ -1010,30 +1458,186 @@ export function ActionsTab({
                     </div>
                   ) : (
                     <div className="gaip-sl-list" style={{ marginTop: 6 }}>
-                      {selectedCase.checklist.map((item) => (
-                        <label
-                          key={item.id}
-                          style={{
-                            display: 'flex',
-                            gap: 8,
-                            alignItems: 'flex-start',
-                            fontSize: 12.5,
-                            cursor: 'pointer',
-                          }}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={item.done}
-                            onChange={() => {
-                              handleToggleChecklist(item)
+                      {selectedCase.checklist.map((item) => {
+                        const actionSpec = resolveChecklistAction(item)
+                        const rowOutput = checklistOutputs[item.id]
+                        const isCollapsed = collapsedOutputs[item.id] === true
+                        const isRowBusy = busyChecklistItemId === item.id
+                        const isRowCopied = copiedChecklistItemId === item.id
+                        return (
+                          <div
+                            key={item.id}
+                            style={{
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: 6,
+                              paddingBottom: 6,
+                              borderBottom: '1px solid var(--sl-border)',
                             }}
-                          />
-                          <span style={{ textDecoration: item.done ? 'line-through' : 'none' }}>
-                            <strong>{`[${safeText(item.window)} · ${safeText(item.department)}] `}</strong>
-                            {safeText(item.action)}
-                          </span>
-                        </label>
-                      ))}
+                          >
+                            <div
+                              style={{
+                                display: 'flex',
+                                alignItems: 'flex-start',
+                                justifyContent: 'space-between',
+                                gap: 10,
+                                flexWrap: 'wrap',
+                              }}
+                            >
+                              <label
+                                style={{
+                                  display: 'flex',
+                                  gap: 8,
+                                  alignItems: 'flex-start',
+                                  fontSize: 12.5,
+                                  cursor: 'pointer',
+                                  flex: '1 1 240px',
+                                }}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={item.done}
+                                  onChange={() => {
+                                    handleToggleChecklist(item)
+                                  }}
+                                />
+                                <span style={{ textDecoration: item.done ? 'line-through' : 'none' }}>
+                                  <strong>{`[${safeText(item.window)} · ${safeText(item.department)}] `}</strong>
+                                  {safeText(item.action)}
+                                </span>
+                              </label>
+                              <button
+                                type="button"
+                                className="gaip-sl-btn gaip-sl-btn-sm"
+                                data-checklist-action={actionSpec.kind}
+                                disabled={busyChecklistItemId !== null}
+                                onClick={() => {
+                                  void handleRunChecklistAction(item)
+                                }}
+                              >
+                                {isRowBusy ? 'Đang chạy...' : actionSpec.label}
+                              </button>
+                            </div>
+
+                            {rowOutput ? (
+                              <div
+                                className="gaip-sl-draft-box"
+                                data-checklist-output={item.id}
+                                style={{ marginLeft: 22 }}
+                              >
+                                <div className="gaip-sl-topbar">
+                                  <div>
+                                    <strong style={{ fontSize: 12.5 }}>{safeText(rowOutput.title)}</strong>
+                                    {rowOutput.summary ? (
+                                      <div style={{ fontSize: 11.5, opacity: 0.76 }}>
+                                        {rowOutput.summary}
+                                      </div>
+                                    ) : null}
+                                  </div>
+                                  <div className="gaip-sl-actions-row">
+                                    <button
+                                      type="button"
+                                      className="gaip-sl-btn gaip-sl-btn-sm"
+                                      onClick={() => {
+                                        void handleCopyChecklistOutput(
+                                          item.id,
+                                          rowOutput.copyText || rowOutput.contentMarkdown,
+                                          rowOutput.title,
+                                        )
+                                      }}
+                                    >
+                                      {isRowCopied ? 'Đã sao chép' : 'Sao chép'}
+                                    </button>
+                                    {!item.done ? (
+                                      <button
+                                        type="button"
+                                        className="gaip-sl-btn gaip-sl-btn-sm"
+                                        onClick={() => {
+                                          handleToggleChecklist(item)
+                                        }}
+                                      >
+                                        Đánh dấu xong dòng này
+                                      </button>
+                                    ) : null}
+                                    <button
+                                      type="button"
+                                      className="gaip-sl-btn gaip-sl-btn-sm"
+                                      onClick={() => {
+                                        setCollapsedOutputs((prev) => ({
+                                          ...prev,
+                                          [item.id]: !isCollapsed,
+                                        }))
+                                      }}
+                                    >
+                                      {isCollapsed ? 'Hiện' : 'Ẩn'}
+                                    </button>
+                                  </div>
+                                </div>
+
+                                {!isCollapsed ? (
+                                  <>
+                                    {rowOutput.watchlistCreated ? (
+                                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                                        <div className="gaip-sl-meta-row">
+                                          <span
+                                            className="gaip-sl-badge"
+                                            style={{
+                                              background: 'rgba(16, 185, 129, 0.12)',
+                                              color: '#047857',
+                                              borderColor: 'rgba(16, 185, 129, 0.35)',
+                                            }}
+                                          >
+                                            {`Watchlist: ${rowOutput.watchlistCreated.name}`}
+                                          </span>
+                                          <span style={{ fontSize: 11.5, opacity: 0.78 }}>
+                                            {`Đã quét ${formatNumber(rowOutput.watchlistCreated.fetchedCount)} bài · lưu mới ${formatNumber(rowOutput.watchlistCreated.insertedCount)} bài`}
+                                          </span>
+                                        </div>
+                                        <div className="gaip-sl-meta-row">
+                                          {rowOutput.watchlistCreated.keywords.map((kw, idx) => (
+                                            <span
+                                              key={`${kw}-${idx}`}
+                                              className="gaip-sl-badge"
+                                              style={{ borderColor: 'var(--sl-border)' }}
+                                            >
+                                              {kw}
+                                            </span>
+                                          ))}
+                                        </div>
+                                      </div>
+                                    ) : rowOutput.faqItems && rowOutput.faqItems.length > 0 ? (
+                                      <div className="gaip-sl-list" style={{ gap: 6 }}>
+                                        {rowOutput.faqItems.map((faq, idx) => (
+                                          <div
+                                            key={idx}
+                                            className="gaip-sl-item"
+                                            style={{ padding: '8px 10px', gap: 4 }}
+                                          >
+                                            <strong>{`Q${idx + 1}: ${faq.question}`}</strong>
+                                            <div style={{ fontSize: 12.5 }}>{faq.answer}</div>
+                                          </div>
+                                        ))}
+                                      </div>
+                                    ) : (
+                                      <>
+                                        {rowOutput.emailSubject ? (
+                                          <div style={{ fontSize: 12.5 }}>
+                                            <strong>Tiêu đề Email: </strong>
+                                            {rowOutput.emailSubject}
+                                          </div>
+                                        ) : null}
+                                        <pre className="gaip-sl-pre">
+                                          {rowOutput.copyText || rowOutput.contentMarkdown}
+                                        </pre>
+                                      </>
+                                    )}
+                                  </>
+                                ) : null}
+                              </div>
+                            ) : null}
+                          </div>
+                        )
+                      })}
                     </div>
                   )}
                 </div>

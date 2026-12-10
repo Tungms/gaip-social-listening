@@ -3,10 +3,12 @@ import type {
   BackupBundle,
   CrisisLevel,
   IncidentCase,
+  MentionRecord,
   MentionSource,
   PressDigestRecord,
   Sentiment,
   SocialCareTag,
+  SpreadRadarResult,
   WatchlistRecord,
 } from '../types.ts'
 
@@ -163,6 +165,9 @@ export interface CasesApiData {
   case?: IncidentCase
   deleted?: boolean
   id?: string
+  radar?: SpreadRadarResult
+  discoveredMentions?: MentionRecord[]
+  attachedCount?: number
 }
 
 export interface BackupImportResult {

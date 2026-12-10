@@ -193,6 +193,64 @@ interface OpportunityBriefOutput {
     cta: string;
   };
 }
+type ChecklistActionKind = 'create_watchlist' | 'exec_brief' | 'verify_email' | 'cskh_faq' | 'generic_task';
+interface ChecklistActionFaqItem {
+  question: string;
+  answer: string;
+}
+interface ChecklistActionWatchlistCreated {
+  id: string;
+  name: string;
+  keywords: string[];
+  fetchedCount: number;
+  insertedCount: number;
+}
+interface ChecklistActionOutput {
+  kind: ChecklistActionKind;
+  checklistItemId: string;
+  dept: string;
+  title: string;
+  summary: string;
+  contentMarkdown: string;
+  copyText: string;
+  emailSubject?: string;
+  faqItems?: ChecklistActionFaqItem[];
+  watchlistCreated?: ChecklistActionWatchlistCreated;
+  generatedAt: string;
+}
+type SpreadRadarTrend = 'calm' | 'rising' | 'surging';
+interface SpreadRadarMention {
+  id: string;
+  title: string;
+  url: string;
+  sourceName: string;
+  channel: ChannelType;
+  tier: PublisherTier;
+  sentiment: Sentiment | null;
+  publishedDate: string;
+  alreadyLinked: boolean;
+  snippet?: string;
+}
+interface SpreadRadarResult {
+  caseId: string;
+  scannedAt: string;
+  keywordsUsed: string[];
+  totalRelated: number;
+  alreadyLinkedCount: number;
+  newlyDiscoveredCount: number;
+  tierBreakdown: {
+    tier1: number;
+    tier2: number;
+    tier3: number;
+  };
+  channelBreakdown: {
+    press: number;
+    social: number;
+  };
+  trend: SpreadRadarTrend;
+  trendReason: string;
+  matchedMentions: SpreadRadarMention[];
+}
 type CaseDraft = {
   id: string;
   kind: 'crisis_pack';
@@ -214,6 +272,21 @@ type CaseDraft = {
   createdAt: string;
   model?: string;
   data: OpportunityBriefOutput;
+} | {
+  id: string;
+  kind: 'checklist_action';
+  checklistItemId?: string;
+  channel?: SocialCareChannel;
+  createdAt: string;
+  model?: string;
+  data: ChecklistActionOutput;
+} | {
+  id: string;
+  kind: 'spread_radar';
+  channel?: SocialCareChannel;
+  createdAt: string;
+  model?: string;
+  data: SpreadRadarResult;
 };
 interface IncidentCase {
   id: string;
@@ -296,7 +369,7 @@ interface OverviewResponse {
   storageStatus: StorageBackendStatus;
   generatedAt: string;
 }
-type AiActionKind = 'crisis_pack' | 'social_care_reply' | 'opportunity_brief' | 'triage_batch';
+type AiActionKind = 'crisis_pack' | 'social_care_reply' | 'opportunity_brief' | 'triage_batch' | 'checklist_action';
 interface TriageBatchItemResult {
   id: string;
   isRelevant: boolean;
@@ -321,6 +394,8 @@ interface AiActionRequest {
   saveToCase?: boolean;
   maxBatchSize?: number;
   customContext?: string;
+  checklistItemId?: string;
+  kind?: ChecklistActionKind;
 }
 interface AiActionResponse {
   action: AiActionKind;
@@ -330,6 +405,8 @@ interface AiActionResponse {
   socialCareReply?: SocialCareReplyOutput;
   opportunityBrief?: OpportunityBriefOutput;
   triageBatch?: TriageBatchOutput;
+  checklistOutput?: ChecklistActionOutput;
+  case?: IncidentCase;
   savedToCaseId?: string;
 }
 //#endregion
@@ -340,4 +417,4 @@ declare const inject: readonly ["tools"];
 declare const Config: Schema<PluginConfig>;
 declare function apply(ctx: Context, config: PluginConfig): Promise<void>;
 //#endregion
-export { type AiActionKind, type AiActionRequest, type AiActionResponse, type AlertHistoryRecord, type BackupBundle, type CaseChecklistItem, type CaseDraft, type CaseStatus, type ChannelType, Config, type CrisisLevel, type CrisisPackOutput, type IncidentCase, type LabelOverride, type MentionRecord, type MentionSource, type MentionWithOverride, type MetricSource, type OpportunityBriefOutput, type OverviewResponse, type PressDigestRecord, type PublisherTier, type RawMentionInput, type Sentiment, type SocialCareChannel, type SocialCareReplyOutput, type SocialCareTag, type StorageBackendStatus, type StorageMode, type WatchlistRecord, apply, inject, name };
+export { type AiActionKind, type AiActionRequest, type AiActionResponse, type AlertHistoryRecord, type BackupBundle, type CaseChecklistItem, type CaseDraft, type CaseStatus, type ChannelType, type ChecklistActionKind, type ChecklistActionOutput, Config, type CrisisLevel, type CrisisPackOutput, type IncidentCase, type LabelOverride, type MentionRecord, type MentionSource, type MentionWithOverride, type MetricSource, type OpportunityBriefOutput, type OverviewResponse, type PressDigestRecord, type PublisherTier, type RawMentionInput, type Sentiment, type SocialCareChannel, type SocialCareReplyOutput, type SocialCareTag, type SpreadRadarMention, type SpreadRadarResult, type SpreadRadarTrend, type StorageBackendStatus, type StorageMode, type WatchlistRecord, apply, inject, name };

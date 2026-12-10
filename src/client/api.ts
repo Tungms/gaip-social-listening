@@ -4,11 +4,16 @@ import type {
   AlertHistoryRecord,
   ApiResponse,
   BackupBundle,
+  ChannelType,
+  ChecklistActionKind,
   IncidentCase,
   LabelOverride,
+  MentionRecord,
   MentionSource,
   OverviewQuery,
   OverviewResponse,
+  PublisherTier,
+  SpreadRadarResult,
   WatchlistRecord,
 } from '../types.ts'
 import type {
@@ -205,6 +210,89 @@ export async function runAiAction(
   signal?: AbortSignal,
 ): Promise<AiActionResponse> {
   return requestJson<AiActionResponse>('ai-action', { method: 'POST', body: payload, signal })
+}
+
+export async function runChecklistAction(
+  payload: {
+    caseId: string
+    checklistItemId: string
+    kind: ChecklistActionKind
+  },
+  signal?: AbortSignal,
+): Promise<AiActionResponse> {
+  return requestJson<AiActionResponse>('ai-action', {
+    method: 'POST',
+    body: {
+      action: 'checklist_action',
+      caseId: payload.caseId,
+      checklistItemId: payload.checklistItemId,
+      kind: payload.kind,
+    },
+    signal,
+  })
+}
+
+export async function runSpreadRadar(
+  caseId: string,
+  signal?: AbortSignal,
+): Promise<{
+  radar: SpreadRadarResult
+  discoveredMentions: MentionRecord[]
+  case?: IncidentCase
+}> {
+  const data = await requestJson<CasesApiData>('cases', {
+    method: 'POST',
+    body: { action: 'spread_radar', caseId, id: caseId },
+    signal,
+  })
+  if (!data?.radar) {
+    throw new ClientApiError('Máy chủ không trả về kết quả Radar độ lan truyền.', 'INVALID_RESPONSE')
+  }
+  return {
+    radar: data.radar,
+    discoveredMentions: Array.isArray(data.discoveredMentions) ? data.discoveredMentions : [],
+    ...(data.case ? { case: data.case } : {}),
+  }
+}
+
+export interface AttachMentionPayload {
+  id?: string
+  url: string
+  title: string
+  source?: MentionSource
+  channelType?: ChannelType
+  channel?: ChannelType
+  publisher?: string
+  sourceName?: string
+  publisherTier?: PublisherTier
+  tier?: PublisherTier
+  content?: string
+  snippet?: string
+  publishedAt?: string
+  publishedDate?: string
+}
+
+export async function attachMentionsToCase(
+  caseId: string,
+  mentions: readonly AttachMentionPayload[],
+  mentionIds?: readonly string[],
+  signal?: AbortSignal,
+): Promise<{ case?: IncidentCase; attachedCount: number }> {
+  const data = await requestJson<CasesApiData>('cases', {
+    method: 'POST',
+    body: {
+      action: 'attach_mentions',
+      caseId,
+      id: caseId,
+      mentions,
+      ...(mentionIds && mentionIds.length > 0 ? { mentionIds } : {}),
+    },
+    signal,
+  })
+  return {
+    ...(data?.case ? { case: data.case } : {}),
+    attachedCount: typeof data?.attachedCount === 'number' ? data.attachedCount : 0,
+  }
 }
 
 export async function fetchReport(

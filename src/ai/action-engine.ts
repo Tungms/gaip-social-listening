@@ -1,11 +1,17 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { z } from 'zod'
+import { toVietnamIso } from '../pipeline/normalize.ts'
 import {
+  ChecklistActionOutputSchema,
   crisisPackOutputSchema,
   opportunityBriefOutputSchema,
   socialCareReplyOutputSchema,
   triageBatchItemResultSchema,
+  type CaseChecklistItem,
+  type ChecklistActionKind,
+  type ChecklistActionOutput,
   type CrisisPackOutput,
+  type IncidentCase,
   type LabelOverride,
   type MentionRecord,
   type MentionWithOverride,
@@ -115,6 +121,31 @@ export interface TriageBatchInput {
   maxBatchSize?: number
   signal?: AbortSignal
 }
+
+export interface GenerateChecklistActionInput {
+  incidentCase: IncidentCase
+  checklistItem: CaseChecklistItem
+  kind: ChecklistActionKind
+  linkedMentions: readonly (MentionRecord | MentionWithOverride)[]
+  holdingStatement?: string
+  signal?: AbortSignal
+}
+
+const llmChecklistActionPayloadSchema = z.object({
+  title: z.string().min(1),
+  summary: z.string().min(1),
+  contentMarkdown: z.string().min(1),
+  copyText: z.string().min(1),
+  emailSubject: z.string().optional(),
+  faqItems: z
+    .array(
+      z.object({
+        question: z.string().min(1),
+        answer: z.string().min(1),
+      }),
+    )
+    .optional(),
+})
 
 const triageBatchEnvelopeSchema = z.union([
   z.object({
@@ -686,6 +717,273 @@ export class ActionEngine {
       analyzed: items.length,
       skippedUserOverridden,
       items,
+    }
+  }
+
+  private buildChecklistFallback(
+    input: GenerateChecklistActionInput,
+    generatedAt: string,
+    reason?: string,
+  ): ChecklistActionOutput {
+    const { incidentCase, checklistItem, kind, linkedMentions, holdingStatement } = input
+    const severityLabel =
+      incidentCase.severity === 3
+        ? 'Cấp 3 — Khẩn cấp'
+        : incidentCase.severity === 2
+          ? 'Cấp 2 — Cảnh báo sớm'
+          : incidentCase.severity === 1
+            ? 'Cấp 1 — Lưu ý'
+            : 'Cấp 0 — Bình thường'
+    const doneTasks = incidentCase.checklist.filter((c) => c.done)
+    const doneSummary =
+      doneTasks.length > 0
+        ? doneTasks.map((c) => `${c.department}: ${c.action}`).join('; ')
+        : 'Đang triển khai các hạng mục xác minh ban đầu'
+    const sourceLines =
+      linkedMentions.length > 0
+        ? linkedMentions
+            .slice(0, 5)
+            .map((m, i) => `${i + 1}. [${m.publisher} · ${m.publishedDate}] ${m.title} (${m.url})`)
+            .join('\n')
+        : '- Chưa có bài nguồn đính kèm (căn cứ trên mô tả Hồ sơ sự vụ).'
+    const fallbackNote = reason
+      ? `\n\n> Lưu ý: Bản nháp chuẩn hóa được khởi tạo tự động do dịch vụ AI tạm gián đoạn (${reason}). Vui lòng rà soát trước khi sử dụng.`
+      : ''
+
+    if (kind === 'exec_brief') {
+      const copyText = [
+        `[TIN NHANH 30S · ${severityLabel.toUpperCase()}] ${incidentCase.title}`,
+        `• Vụ việc: ${incidentCase.summary || incidentCase.title}`,
+        `• Ảnh hưởng thương hiệu/điểm đến: Ghi nhận ${linkedMentions.length} bài nguồn liên quan; cần theo dõi sát phản ứng dư luận tại Phú Quốc & APEC.`,
+        `• Mức rủi ro: ${severityLabel} (Trạng thái hiện tại: ${incidentCase.status}).`,
+        `• Đã xử lý: ${doneSummary}.`,
+        `• Đề xuất xin duyệt: Phê duyệt hạng mục "${checklistItem.action}" (${checklistItem.window}) và thống nhất thông điệp phát ngôn.`,
+      ].join('\n')
+
+      return ChecklistActionOutputSchema.parse({
+        kind,
+        checklistItemId: checklistItem.id,
+        dept: checklistItem.department,
+        title: `Tin nhanh 30s trình Ban Lãnh đạo: ${incidentCase.title}`,
+        summary: 'Bản tóm tắt 5 gạch đầu dòng sẵn sàng gửi Zalo/Lark/Telegram cho Ban Lãnh đạo.',
+        contentMarkdown: `${copyText}${fallbackNote}`,
+        copyText,
+        generatedAt,
+      })
+    }
+
+    if (kind === 'verify_email') {
+      const emailSubject = `[KHẨN · ${checklistItem.window}] Đề nghị ${checklistItem.department} xác minh sự vụ: ${incidentCase.title}`
+      const copyText = [
+        `Kính gửi Anh/Chị phụ trách ${checklistItem.department},`,
+        '',
+        `Đội Truyền thông (Marcom) vừa ghi nhận sự vụ cần phối hợp xác minh gấp trong khung ${checklistItem.window}:`,
+        `- Sự vụ: ${incidentCase.title} (${severityLabel})`,
+        `- Tóm tắt: ${incidentCase.summary || incidentCase.title}`,
+        `- Hạng mục đề nghị phối hợp: ${checklistItem.action}`,
+        '',
+        'Nguồn bài viết ghi nhận:',
+        sourceLines,
+        '',
+        'Đề nghị Quý bộ phận xác minh và phản hồi các điểm sau:',
+        '1. Tính xác thực của thông tin nêu trong bài phản ánh so với hồ sơ/biên bản thực tế.',
+        '2. Nguyên nhân, mốc thời gian và các đơn vị liên quan đang xử lý.',
+        '3. Phương án khắc phục và thông tin được phép công bố ra bên ngoài.',
+        '',
+        `Rất mong nhận được phản hồi trong khung thời gian ${checklistItem.window} để kịp thời tổng hợp trình Ban Lãnh đạo.`,
+        'Trân trọng,\nĐội Marcom',
+      ].join('\n')
+
+      return ChecklistActionOutputSchema.parse({
+        kind,
+        checklistItemId: checklistItem.id,
+        dept: checklistItem.department,
+        title: `Email xác minh nội bộ gửi ${checklistItem.department}`,
+        summary: `Mẫu email phối hợp xác minh gửi ${checklistItem.department} (SLA ${checklistItem.window}).`,
+        emailSubject,
+        contentMarkdown: `**Tiêu đề Email:** ${emailSubject}\n\n${copyText}${fallbackNote}`,
+        copyText: `Tiêu đề: ${emailSubject}\n\n${copyText}`,
+        generatedAt,
+      })
+    }
+
+    if (kind === 'cskh_faq') {
+      const baseStatement =
+        holdingStatement?.trim() ||
+        'Chúng tôi đã tiếp nhận thông tin phản ánh và đang phối hợp chặt chẽ với các bộ phận liên quan để kiểm tra, xử lý minh bạch.'
+      const faqItems = [
+        {
+          question: 'Đơn vị đã nắm được thông tin về sự việc này chưa?',
+          answer: baseStatement,
+        },
+        {
+          question: 'Hiện tại dịch vụ / hoạt động tại điểm đến có bị ảnh hưởng không?',
+          answer:
+            'Các bộ phận vận hành đang kiểm tra thực tế và duy trì hỗ trợ du khách liên tục; mọi cập nhật chính thức sẽ được thông báo sớm nhất.',
+        },
+        {
+          question: 'Khách hàng cần hỗ trợ trực tiếp hoặc phản ánh thêm thì liên hệ qua đâu?',
+          answer:
+            'Quý khách vui lòng nhắn tin trực tiếp qua Fanpage chính thức hoặc gọi Tổng đài CSKH để nhân viên tiếp nhận và xử lý kịp thời.',
+        },
+        {
+          question: 'Khi nào đơn vị có thông tin phản hồi chính thức?',
+          answer: `Đội ngũ phụ trách đang khẩn trương xác minh trong khung ${checklistItem.window} và sẽ cập nhật ngay khi có kết quả chính xác.`,
+        },
+        {
+          question: 'Thông tin lan truyền trên mạng xã hội có chính xác hoàn toàn không?',
+          answer:
+            'Chúng tôi đang đối chiếu dữ kiện thực tế cùng các bên liên quan và kính mong Quý khách theo dõi thông báo từ kênh chính thức của đơn vị.',
+        },
+      ]
+      const copyText = faqItems
+        .map((f, idx) => `Q${idx + 1}: ${f.question}\nA${idx + 1}: ${f.answer}`)
+        .join('\n\n')
+
+      return ChecklistActionOutputSchema.parse({
+        kind,
+        checklistItemId: checklistItem.id,
+        dept: checklistItem.department,
+        title: `Bộ FAQ tổng đài & Social Care (${faqItems.length} câu hỏi)`,
+        summary: 'Bộ câu hỏi – trả lời nhanh cho đội CSKH / Fanpage, thống nhất với Holding Statement.',
+        contentMarkdown: `${copyText}${fallbackNote}`,
+        copyText,
+        faqItems,
+        generatedAt,
+      })
+    }
+
+    const copyText = [
+      `Hạng mục thực thi (${checklistItem.window} · ${checklistItem.department}): ${checklistItem.action}`,
+      `Sự vụ: ${incidentCase.title} (${severityLabel})`,
+      '',
+      'Các bước đề xuất thực hiện ngay:',
+      `1. Rà soát thông tin nguồn (${linkedMentions.length} bài liên kết) và đối chiếu thực tế thuộc phạm vi ${checklistItem.department}.`,
+      `2. Hoàn thành đầu việc "${checklistItem.action}" trong khung ${checklistItem.window}.`,
+      '3. Báo cáo kết quả lên Hồ sơ sự vụ trên GenAI Platform để đồng bộ với các bộ phận khác.',
+    ].join('\n')
+
+    return ChecklistActionOutputSchema.parse({
+      kind,
+      checklistItemId: checklistItem.id,
+      dept: checklistItem.department,
+      title: `Bản nháp thực thi: ${checklistItem.department}`,
+      summary: `Đề xuất triển khai cho hạng mục "${checklistItem.action}".`,
+      contentMarkdown: `${copyText}${fallbackNote}`,
+      copyText,
+      generatedAt,
+    })
+  }
+
+  /**
+   * Proactive Branch A Executable Checklist generator:
+   * produces role-matched drafts (`exec_brief`, `verify_email`, `cskh_faq`, `generic_task`)
+   * with graceful deterministic fallback if the LLM service is unavailable or times out.
+   */
+  async generateChecklistAction(
+    input: GenerateChecklistActionInput,
+  ): Promise<ChecklistActionOutput> {
+    const generatedAt = toVietnamIso(new Date()).iso
+
+    if (input.kind === 'create_watchlist') {
+      return this.buildChecklistFallback(input, generatedAt)
+    }
+
+    const modeInstructions: Record<Exclude<ChecklistActionKind, 'create_watchlist'>, string> = {
+      exec_brief: [
+        'Chế độ: TIN NHANH 30 GIÂY TRÌNH BAN LÃNH ĐẠO (exec_brief).',
+        '- Viết ĐÚNG 5 gạch đầu dòng súc tích, đọc trong 30 giây:',
+        '  1. Vụ việc gì',
+        '  2. Mức ảnh hưởng tới thương hiệu/điểm đến Phú Quốc & APEC',
+        '  3. Mức rủi ro hiện tại',
+        '  4. Đã xử lý gì',
+        '  5. Đề xuất xin duyệt gì',
+        '- Trường `copyText` trình bày sạch, ngắn gọn, sẵn sàng dán gửi Zalo/Lark/Telegram.',
+      ].join('\n'),
+      verify_email: [
+        `Chế độ: EMAIL XÁC MINH NỘI BỘ gửi phòng ban "${input.checklistItem.department}" (verify_email).`,
+        '- Trả về `emailSubject` rõ ràng, mang tính khẩn cấp phù hợp khung SLA.',
+        '- Nội dung email xưng hô chuyên nghiệp, trích dẫn các bài nguồn liên quan, nêu rõ 3–4 câu hỏi xác minh cụ thể cần phòng ban trả lời và mốc SLA.',
+        '- Trường `copyText` bao gồm cả tiêu đề và nội dung email sẵn sàng dán vào trình gửi thư (không tự động gửi).',
+      ].join('\n'),
+      cskh_faq: [
+        'Chế độ: BỘ FAQ TỔNG ĐÀI & SOCIAL CARE (cskh_faq).',
+        '- Trả về `faqItems` gồm 5 đến 7 cặp `{ "question": "...", "answer": "..." }` ngắn gọn, lịch sự, nhất quán hoàn toàn với Holding Statement (nếu có).',
+        '- Trường `copyText` trình bày toàn bộ Q1..Qn để nhân viên tổng đài / Fanpage sao chép nhanh.',
+      ].join('\n'),
+      generic_task: [
+        `Chế độ: BẢN NHÁP THỰC THI HẠNG MỤC cho phòng ban "${input.checklistItem.department}" (generic_task).`,
+        '- Tạo bản nháp hành động cụ thể, có cấu trúc rõ ràng, bám sát đầu việc checklist và dữ kiện nguồn.',
+        '- Trường `copyText` sẵn sàng sao chép gửi nội bộ.',
+      ].join('\n'),
+    }
+
+    const system = [
+      'Bạn là Trợ lý Điều phối Khủng hoảng Truyền thông (Marcom) trên GenAI Platform (chủ đề Phú Quốc & APEC).',
+      'Yêu cầu bắt buộc:',
+      '- Viết bằng tiếng Việt chuyên nghiệp, trung thực tuyệt đối với dữ kiện nguồn; KHÔNG bịa số liệu, tên cá nhân hay văn bản pháp lý.',
+      '- Chỉ trả về DUY NHẤT một đối tượng JSON hợp lệ.',
+      modeInstructions[input.kind],
+      'Cấu trúc JSON bắt buộc:',
+      '{',
+      '  "title": "Tiêu đề ngắn gọn của sản phẩm đầu ra",',
+      '  "summary": "Tóm tắt 1 câu về mục đích sử dụng",',
+      '  "contentMarkdown": "Nội dung trình bày Markdown rõ ràng",',
+      '  "copyText": "Văn bản thuần sẵn sàng sao chép gửi Zalo/Email/Tổng đài",',
+      '  "emailSubject": "(Bắt buộc nếu verify_email) Tiêu đề email xác minh",',
+      '  "faqItems": [ /* (Bắt buộc nếu cskh_faq) 5-7 cặp { "question": "...", "answer": "..." } */ ]',
+      '}',
+    ].join('\n')
+
+    const doneItems = input.incidentCase.checklist
+      .filter((c) => c.done)
+      .map((c) => `- [x] (${c.window} · ${c.department}) ${c.action}`)
+      .join('\n')
+
+    const prompt = [
+      `Hồ sơ sự vụ: ${input.incidentCase.title} (Cấp ${input.incidentCase.severity}, trạng thái: ${input.incidentCase.status})`,
+      `Tóm tắt sự vụ: ${input.incidentCase.summary || input.incidentCase.title}`,
+      `Hạng mục checklist đang thực thi: [${input.checklistItem.window} · ${input.checklistItem.department}] ${input.checklistItem.action}`,
+      doneItems ? `Các hạng mục đã hoàn thành:\n${doneItems}` : '',
+      input.holdingStatement?.trim()
+        ? `Holding Statement hiện có của Hồ sơ:\n${input.holdingStatement.trim()}`
+        : '',
+      `Các bài nguồn liên kết (${input.linkedMentions.length} bài):`,
+      formatMentionContext(input.linkedMentions, 8),
+      'Hãy tạo sản phẩm đầu ra đúng cấu trúc JSON yêu cầu.',
+    ]
+      .filter(Boolean)
+      .join('\n\n')
+
+    try {
+      const llmData = await this.invokeJsonLlm({
+        system,
+        prompt,
+        schema: llmChecklistActionPayloadSchema,
+        temperature: 0.25,
+        maxTokens: 2400,
+        signal: input.signal,
+      })
+
+      return ChecklistActionOutputSchema.parse({
+        kind: input.kind,
+        checklistItemId: input.checklistItem.id,
+        dept: input.checklistItem.department,
+        title: llmData.title.trim(),
+        summary: llmData.summary.trim(),
+        contentMarkdown: llmData.contentMarkdown.trim(),
+        copyText: llmData.copyText.trim(),
+        ...(llmData.emailSubject?.trim() ? { emailSubject: llmData.emailSubject.trim() } : {}),
+        ...(llmData.faqItems && llmData.faqItems.length > 0 ? { faqItems: llmData.faqItems } : {}),
+        generatedAt,
+      })
+    } catch (error) {
+      if (input.signal?.aborted) {
+        throw error
+      }
+      const msg = error instanceof Error ? error.message : String(error)
+      this.logger?.warn?.('generateChecklistAction fallback triggered:', msg)
+      return this.buildChecklistFallback(input, generatedAt, msg)
     }
   }
 }

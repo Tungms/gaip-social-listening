@@ -239,7 +239,82 @@ export interface OpportunityBriefOutput {
   }
 }
 
-export type CaseDraftKind = 'crisis_pack' | 'social_care_reply' | 'opportunity_brief'
+export type ChecklistActionKind =
+  | 'create_watchlist'
+  | 'exec_brief'
+  | 'verify_email'
+  | 'cskh_faq'
+  | 'generic_task'
+
+export interface ChecklistActionFaqItem {
+  question: string
+  answer: string
+}
+
+export interface ChecklistActionWatchlistCreated {
+  id: string
+  name: string
+  keywords: string[]
+  fetchedCount: number
+  insertedCount: number
+}
+
+export interface ChecklistActionOutput {
+  kind: ChecklistActionKind
+  checklistItemId: string
+  dept: string
+  title: string
+  summary: string
+  contentMarkdown: string
+  copyText: string
+  emailSubject?: string
+  faqItems?: ChecklistActionFaqItem[]
+  watchlistCreated?: ChecklistActionWatchlistCreated
+  generatedAt: string
+}
+
+export type SpreadRadarTrend = 'calm' | 'rising' | 'surging'
+
+export interface SpreadRadarMention {
+  id: string
+  title: string
+  url: string
+  sourceName: string
+  channel: ChannelType
+  tier: PublisherTier
+  sentiment: Sentiment | null
+  publishedDate: string
+  alreadyLinked: boolean
+  snippet?: string
+}
+
+export interface SpreadRadarResult {
+  caseId: string
+  scannedAt: string
+  keywordsUsed: string[]
+  totalRelated: number
+  alreadyLinkedCount: number
+  newlyDiscoveredCount: number
+  tierBreakdown: {
+    tier1: number
+    tier2: number
+    tier3: number
+  }
+  channelBreakdown: {
+    press: number
+    social: number
+  }
+  trend: SpreadRadarTrend
+  trendReason: string
+  matchedMentions: SpreadRadarMention[]
+}
+
+export type CaseDraftKind =
+  | 'crisis_pack'
+  | 'social_care_reply'
+  | 'opportunity_brief'
+  | 'checklist_action'
+  | 'spread_radar'
 
 export type CaseDraft =
   | {
@@ -265,6 +340,23 @@ export type CaseDraft =
       createdAt: string
       model?: string
       data: OpportunityBriefOutput
+    }
+  | {
+      id: string
+      kind: 'checklist_action'
+      checklistItemId?: string
+      channel?: SocialCareChannel
+      createdAt: string
+      model?: string
+      data: ChecklistActionOutput
+    }
+  | {
+      id: string
+      kind: 'spread_radar'
+      channel?: SocialCareChannel
+      createdAt: string
+      model?: string
+      data: SpreadRadarResult
     }
 
 export interface IncidentCase {
@@ -432,6 +524,7 @@ export type AiActionKind =
   | 'social_care_reply'
   | 'opportunity_brief'
   | 'triage_batch'
+  | 'checklist_action'
 
 export interface TriageBatchItemResult {
   id: string
@@ -459,6 +552,8 @@ export interface AiActionRequest {
   saveToCase?: boolean
   maxBatchSize?: number
   customContext?: string
+  checklistItemId?: string
+  kind?: ChecklistActionKind
 }
 
 export interface AiActionResponse {
@@ -469,6 +564,8 @@ export interface AiActionResponse {
   socialCareReply?: SocialCareReplyOutput
   opportunityBrief?: OpportunityBriefOutput
   triageBatch?: TriageBatchOutput
+  checklistOutput?: ChecklistActionOutput
+  case?: IncidentCase
   savedToCaseId?: string
 }
 
@@ -538,11 +635,85 @@ export const socialCareReplyStyleSchema = z.enum([
   'neutral_fact',
 ])
 
+export const ChecklistActionKindSchema = z.enum([
+  'create_watchlist',
+  'exec_brief',
+  'verify_email',
+  'cskh_faq',
+  'generic_task',
+])
+
+export const ChecklistActionOutputSchema: z.ZodType<ChecklistActionOutput> = z.object({
+  kind: ChecklistActionKindSchema,
+  checklistItemId: z.string().min(1),
+  dept: z.string(),
+  title: z.string().min(1),
+  summary: z.string(),
+  contentMarkdown: z.string(),
+  copyText: z.string(),
+  emailSubject: z.string().optional(),
+  faqItems: z
+    .array(
+      z.object({
+        question: z.string().min(1),
+        answer: z.string().min(1),
+      }),
+    )
+    .optional(),
+  watchlistCreated: z
+    .object({
+      id: z.string().min(1),
+      name: z.string().min(1),
+      keywords: z.array(z.string()),
+      fetchedCount: z.number().int().min(0),
+      insertedCount: z.number().int().min(0),
+    })
+    .optional(),
+  generatedAt: z.string().min(1),
+})
+
+export const SpreadRadarTrendSchema = z.enum(['calm', 'rising', 'surging'])
+
+export const SpreadRadarMentionSchema: z.ZodType<SpreadRadarMention> = z.object({
+  id: z.string().min(1),
+  title: z.string(),
+  url: z.string(),
+  sourceName: z.string(),
+  channel: channelTypeSchema,
+  tier: publisherTierSchema,
+  sentiment: sentimentSchema.nullable(),
+  publishedDate: z.string(),
+  alreadyLinked: z.boolean(),
+  snippet: z.string().optional(),
+})
+
+export const SpreadRadarResultSchema: z.ZodType<SpreadRadarResult> = z.object({
+  caseId: z.string().min(1),
+  scannedAt: z.string().min(1),
+  keywordsUsed: z.array(z.string()),
+  totalRelated: z.number().int().min(0),
+  alreadyLinkedCount: z.number().int().min(0),
+  newlyDiscoveredCount: z.number().int().min(0),
+  tierBreakdown: z.object({
+    tier1: z.number().int().min(0),
+    tier2: z.number().int().min(0),
+    tier3: z.number().int().min(0),
+  }),
+  channelBreakdown: z.object({
+    press: z.number().int().min(0),
+    social: z.number().int().min(0),
+  }),
+  trend: SpreadRadarTrendSchema,
+  trendReason: z.string(),
+  matchedMentions: z.array(SpreadRadarMentionSchema),
+})
+
 export const aiActionKindSchema = z.enum([
   'crisis_pack',
   'social_care_reply',
   'opportunity_brief',
   'triage_batch',
+  'checklist_action',
 ])
 
 export const mentionRecordSchema: z.ZodType<MentionRecord> = z.object({
@@ -712,6 +883,23 @@ export const caseDraftSchema: z.ZodType<CaseDraft> = z.discriminatedUnion('kind'
     model: z.string().optional(),
     data: opportunityBriefOutputSchema,
   }),
+  z.object({
+    id: z.string().min(1),
+    kind: z.literal('checklist_action'),
+    checklistItemId: z.string().min(1).optional(),
+    channel: socialCareChannelSchema.optional(),
+    createdAt: z.string().min(1),
+    model: z.string().optional(),
+    data: ChecklistActionOutputSchema,
+  }),
+  z.object({
+    id: z.string().min(1),
+    kind: z.literal('spread_radar'),
+    channel: socialCareChannelSchema.optional(),
+    createdAt: z.string().min(1),
+    model: z.string().optional(),
+    data: SpreadRadarResultSchema,
+  }),
 ])
 
 export const incidentCaseSchema: z.ZodType<IncidentCase> = z.object({
@@ -788,4 +976,6 @@ export const aiActionRequestSchema: z.ZodType<AiActionRequest> = z.object({
   saveToCase: z.boolean().optional(),
   maxBatchSize: z.number().int().min(1).max(15).optional(),
   customContext: z.string().optional(),
+  checklistItemId: z.string().min(1).optional(),
+  kind: ChecklistActionKindSchema.optional(),
 })

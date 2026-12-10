@@ -11,6 +11,11 @@ import {
 import { afterEach, describe, expect, it } from 'vitest'
 import type { AdapterFetchResult, MentionSourceAdapter } from '../src/adapters/types.ts'
 import { ActionEngine, ActionEngineError, extractJsonFromText } from '../src/ai/action-engine.ts'
+import {
+  extractCaseKeywords,
+  matchesCaseTokens,
+  runSpreadRadar,
+} from '../src/ai/spread-radar.ts'
 import type { ListeningRuntime } from '../src/runtime.ts'
 import { SqliteMentionRepository } from '../src/storage/sqlite-repo.ts'
 import { MemoryWatchlistStore } from '../src/storage/watchlist-domain.ts'
@@ -803,5 +808,244 @@ describe('listening_manage_case & listening_generate_action tools (schema + E2E)
       expect(text).not.toMatch(/deepseek|harness|\bdsh\b/i)
     }
     expect(briefSkill).toContain('metricSources')
+  })
+
+  it('extracts distinctive case keywords and matches non-contiguous incident tokens without polluting on generic Phú Quốc APEC articles', () => {
+    const incidentCase: IncidentCase = {
+      id: 'case-bd-1',
+      title: 'Khởi tố vụ người Bangladesh ở lại Phú Quốc trái phép',
+      mentionIds: ['rss_news:bd-1'],
+      status: 'verifying',
+      severity: 2,
+      summary: 'Cơ quan chức năng Kiên Giang khởi tố vụ tổ chức cho công dân Bangladesh lưu trú trái phép tại Phú Quốc.',
+      checklist: [],
+      drafts: [],
+      alertIds: [],
+      createdAt: '2026-12-10T08:00:00+07:00',
+      updatedAt: '2026-12-10T08:00:00+07:00',
+    }
+
+    const extracted = extractCaseKeywords(incidentCase, [
+      makeMention({
+        id: 'rss_news:bd-1',
+        title: 'Phú Quốc: Xử lý nhóm du khách Bangladesh ở lại trái phép',
+      }),
+    ])
+
+    expect(extracted.anchorTerms).toContain('Phú Quốc')
+    expect(extracted.distinctiveTerms.some((t) => t.toLowerCase().includes('bangladesh'))).toBe(true)
+    expect(extracted.displayKeywords.length).toBeGreaterThanOrEqual(2)
+    expect(extracted.displayKeywords.length).toBeLessThanOrEqual(6)
+    expect(extracted.searchQueries[0]).toContain('when:14d')
+
+    // Non-contiguous matching article -> MUST match
+    expect(
+      matchesCaseTokens(
+        'Tạm giữ nhóm công dân Bangladesh lưu trú trái phép trên đảo ngọc Phú Quốc',
+        extracted,
+      ),
+    ).toBe(true)
+
+    // Unrelated Phú Quốc APEC article -> MUST NOT match
+    expect(
+      matchesCaseTokens(
+        'Phú Quốc đẩy nhanh tiến độ hạ tầng giao thông phục vụ APEC 2027',
+        extracted,
+      ),
+    ).toBe(false)
+
+    // Unrelated non-Phú Quốc article with only 1 distinctive term -> MUST NOT match
+    expect(
+      matchesCaseTokens(
+        'Xét xử đường dây đưa người vượt biên trái phép tại biên giới phía Bắc',
+        extracted,
+      ),
+    ).toBe(false)
+  })
+
+  it('runs Spread Radar across stored repo + live RSS, deduplicates, computes exact tier/channel/trend, and falls back gracefully on network error', async () => {
+    const repo = new SqliteMentionRepository(':memory:')
+    const linked = makeMention({
+      id: 'rss_news:bd-linked',
+      publisher: 'VnExpress',
+      publisherTier: 1,
+      url: 'https://vnexpress.net/bangladesh-phu-quoc-1.html',
+      canonicalUrl: 'https://vnexpress.net/bangladesh-phu-quoc-1.html',
+      title: 'Khởi tố vụ người Bangladesh ở lại Phú Quốc trái phép',
+      content: 'Vụ việc công dân Bangladesh lưu trú trái phép tại Phú Quốc đang được điều tra.',
+      publishedAt: '2026-12-09T09:00:00+07:00',
+      publishedDate: '2026-12-09',
+    })
+    const repoRelated = makeMention({
+      id: 'apify:bd-social-1',
+      source: 'apify',
+      channelType: 'social',
+      publisher: 'Facebook Group Phú Quốc',
+      publisherTier: 3,
+      url: 'https://facebook.com/groups/pq/posts/999',
+      canonicalUrl: 'https://facebook.com/groups/pq/posts/999',
+      title: 'Xôn xao vụ nhóm khách Bangladesh ở lại trái phép tại Phú Quốc',
+      content: 'Cư dân mạng bàn tán vụ Bangladesh trái phép.',
+      publishedAt: '2026-12-10T07:00:00+07:00',
+      publishedDate: '2026-12-10',
+    })
+    const unrelated = makeMention({
+      id: 'rss_news:apec-unrelated',
+      publisher: 'Dân Trí',
+      publisherTier: 1,
+      url: 'https://dantri.com.vn/apec-2027-phu-quoc.html',
+      canonicalUrl: 'https://dantri.com.vn/apec-2027-phu-quoc.html',
+      title: 'Phú Quốc khánh thành tuyến đường mới đón APEC 2027',
+      content: 'Hạ tầng du lịch Phú Quốc sẵn sàng đón sự kiện quốc tế.',
+      publishedAt: '2026-12-10T08:00:00+07:00',
+      publishedDate: '2026-12-10',
+    })
+    repo.upsertMany([linked, repoRelated, unrelated])
+
+    const incidentCase: IncidentCase = {
+      id: 'case-bd-radar',
+      title: 'Khởi tố vụ người Bangladesh ở lại Phú Quốc trái phép',
+      mentionIds: [linked.id],
+      status: 'verifying',
+      severity: 2,
+      summary: 'Công dân Bangladesh lưu trú trái phép tại Phú Quốc.',
+      checklist: [],
+      drafts: [],
+      alertIds: [],
+      createdAt: '2026-12-09T10:00:00+07:00',
+      updatedAt: '2026-12-09T10:00:00+07:00',
+    }
+
+    const res = await runSpreadRadar({
+      incidentCase,
+      repo,
+      now: new Date('2026-12-10T10:00:00+07:00'),
+      liveFetcher: async () => [
+        // Duplicate of already-linked URL (with tracking param) -> must be deduplicated
+        {
+          source: 'rss_news',
+          channelType: 'press',
+          publisher: 'VnExpress',
+          publisherTier: 1,
+          url: 'https://vnexpress.net/bangladesh-phu-quoc-1.html?utm_source=google',
+          title: 'Khởi tố vụ người Bangladesh ở lại Phú Quốc trái phép',
+          content: 'Trùng URL với bài đã gắn.',
+          publishedAtRaw: '2026-12-09T09:00:00+07:00',
+        },
+        // New Tier 1 article -> must be discovered & push trend to surging (>= 2 Tier 1)
+        {
+          source: 'rss_news',
+          channelType: 'press',
+          publisher: 'Tuổi Trẻ',
+          publisherTier: 1,
+          url: 'https://tuoitre.vn/truc-xuat-nhom-bangladesh-phu-quoc.htm',
+          title: 'Làm rõ trách nhiệm vụ nhóm người Bangladesh lưu trú trái phép ở Phú Quốc',
+          content: 'Công an Kiên Giang mở rộng điều tra.',
+          publishedAtRaw: '2026-12-10T09:30:00+07:00',
+        },
+        // Unrelated live article -> must be filtered out
+        {
+          source: 'rss_news',
+          channelType: 'press',
+          publisher: 'Thanh Niên',
+          publisherTier: 1,
+          url: 'https://thanhnien.vn/phu-quoc-don-khach-le.htm',
+          title: 'Phú Quốc đón hàng trăm nghìn lượt khách du lịch dịp lễ',
+          content: 'Du lịch Phú Quốc tăng trưởng mạnh.',
+          publishedAtRaw: '2026-12-10T09:00:00+07:00',
+        },
+      ],
+    })
+
+    expect(res.radar.totalRelated).toBe(3)
+    expect(res.radar.alreadyLinkedCount).toBe(1)
+    expect(res.radar.newlyDiscoveredCount).toBe(2)
+    expect(res.radar.tierBreakdown).toEqual({ tier1: 2, tier2: 0, tier3: 1 })
+    expect(res.radar.channelBreakdown).toEqual({ press: 2, social: 1 })
+    expect(res.radar.trend).toBe('surging')
+    expect(res.discoveredMentions).toHaveLength(2)
+
+    // Network failure fallback -> returns stored repo matches cleanly without throwing
+    const fallbackRes = await runSpreadRadar({
+      incidentCase,
+      repo,
+      now: new Date('2026-12-10T10:00:00+07:00'),
+      liveFetcher: async () => {
+        throw new Error('ECONNRESET')
+      },
+    })
+    expect(fallbackRes.radar.totalRelated).toBe(2)
+    expect(fallbackRes.radar.trend).toBe('rising')
+
+    repo.close()
+  })
+
+  it('generates Executable Checklist outputs via LLM and falls back gracefully when LLM is unavailable', async () => {
+    const sampleCase: IncidentCase = {
+      id: 'case-chk-1',
+      title: 'Phản ánh xếp hàng dài tại Cáp treo Hòn Thơm',
+      mentionIds: ['rss_news:m1'],
+      status: 'verifying',
+      severity: 2,
+      summary: 'Khách phản ánh thời gian chờ lên cáp treo tăng cao vào khung giờ cao điểm.',
+      checklist: [
+        { id: 'chk-lead', window: '0–1 giờ', department: 'Ban Lãnh đạo', action: 'Báo cáo nhanh BGĐ', done: false },
+        { id: 'chk-ops', window: '0–1 giờ', department: 'Vận hành', action: 'Xác minh thời gian chờ tại nhà ga', done: false },
+        { id: 'chk-cs', window: '1–4 giờ', department: 'CSKH / Social Care', action: 'Chuẩn bị kịch bản trả lời tổng đài', done: false },
+      ],
+      drafts: [],
+      alertIds: [],
+      createdAt: '2026-12-10T08:00:00+07:00',
+      updatedAt: '2026-12-10T08:00:00+07:00',
+    }
+
+    const mockCtx = makeMockCtx({
+      streamImpl: async function* () {
+        yield {
+          type: 'text-delta',
+          text: JSON.stringify({
+            title: 'Email xác minh thời gian chờ nhà ga Cáp treo Hòn Thơm',
+            summary: 'Đề nghị khối Vận hành xác minh số liệu chờ thực tế trong 1 giờ.',
+            emailSubject: '[KHẨN 0-1H] Xác minh thời gian chờ tại nhà ga Cáp treo Hòn Thơm',
+            contentMarkdown: 'Kính gửi anh/chị Vận hành, đề nghị xác minh thời gian chờ thực tế.',
+            copyText: 'Tiêu đề: [KHẨN 0-1H] Xác minh thời gian chờ\n\nKính gửi anh/chị Vận hành...',
+          }),
+        }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      },
+    })
+
+    const engine = new ActionEngine({ ctx: mockCtx })
+    const emailOut = await engine.generateChecklistAction({
+      incidentCase: sampleCase,
+      checklistItem: sampleCase.checklist[1]!,
+      kind: 'verify_email',
+      linkedMentions: [makeMention()],
+    })
+    expect(emailOut.kind).toBe('verify_email')
+    expect(emailOut.checklistItemId).toBe('chk-ops')
+    expect(emailOut.emailSubject).toContain('Cáp treo Hòn Thơm')
+
+    // Graceful fallback when LLM service is absent
+    const offlineEngine = new ActionEngine({ ctx: makeMockCtx({ hasLlm: false }) })
+    const briefFallback = await offlineEngine.generateChecklistAction({
+      incidentCase: sampleCase,
+      checklistItem: sampleCase.checklist[0]!,
+      kind: 'exec_brief',
+      linkedMentions: [makeMention()],
+    })
+    expect(briefFallback.kind).toBe('exec_brief')
+    expect(briefFallback.copyText).toContain('TIN NHANH 30S')
+
+    const faqFallback = await offlineEngine.generateChecklistAction({
+      incidentCase: sampleCase,
+      checklistItem: sampleCase.checklist[2]!,
+      kind: 'cskh_faq',
+      linkedMentions: [makeMention()],
+      holdingStatement: 'Chúng tôi đang tăng cường điều phối tại nhà ga để rút ngắn thời gian chờ.',
+    })
+    expect(faqFallback.kind).toBe('cskh_faq')
+    expect(faqFallback.faqItems?.length).toBeGreaterThanOrEqual(5)
+    expect(faqFallback.faqItems?.[0]?.answer).toContain('rút ngắn thời gian chờ')
   })
 })

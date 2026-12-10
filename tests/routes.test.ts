@@ -676,4 +676,159 @@ describe('Host API Routes (/api/social-listening/*)', () => {
 
     await harness.storage.close()
   })
+
+  it('supports v0.3.0 checklist_action (create_watchlist & exec_brief) and spread_radar + attach_mentions', async () => {
+    const rssXml = `<?xml version="1.0" encoding="UTF-8"?>
+      <rss version="2.0"><channel>
+        <item>
+          <title>Làm rõ vụ nhóm người Bangladesh lưu trú trái phép tại Phú Quốc - Tuổi Trẻ</title>
+          <link>https://tuoitre.vn/bangladesh-phu-quoc-moi.htm</link>
+          <pubDate>Thu, 10 Dec 2026 09:00:00 +0700</pubDate>
+          <source>Tuổi Trẻ</source>
+          <description>Công an Kiên Giang mở rộng xác minh vụ Bangladesh lưu trú trái phép ở Phú Quốc.</description>
+        </item>
+        <item>
+          <title>Phú Quốc đẩy nhanh hạ tầng APEC 2027 - VnExpress</title>
+          <link>https://vnexpress.net/phu-quoc-apec-unrelated.html</link>
+          <pubDate>Thu, 10 Dec 2026 08:00:00 +0700</pubDate>
+          <source>VnExpress</source>
+          <description>Các dự án giao thông trọng điểm tại Phú Quốc đang tăng tốc.</description>
+        </item>
+      </channel></rss>`
+
+    const mockFetch = vi.fn(async () => new Response(rssXml, { status: 200 })) as unknown as typeof fetch
+    const execBriefJson = JSON.stringify({
+      title: 'Tin nhanh 30s gửi Ban Lãnh đạo',
+      summary: '5 gạch đầu dòng báo cáo nhanh cho BGĐ.',
+      contentMarkdown: '• Vụ việc: Người Bangladesh ở lại Phú Quốc trái phép',
+      copyText: '[TIN NHANH 30S] Người Bangladesh ở lại Phú Quốc trái phép',
+    })
+
+    const harness = await createTestHarness({
+      llmText: execBriefJson,
+      fetchMock: mockFetch,
+    })
+
+    // Seed initial linked mention
+    const linkedMention = normalizeMention({
+      source: 'rss_news',
+      channelType: 'press',
+      publisher: 'VnExpress',
+      publisherTier: 1,
+      url: 'https://vnexpress.net/bangladesh-phu-quoc-goc.html',
+      title: 'Khởi tố vụ người Bangladesh ở lại Phú Quốc trái phép',
+      content: 'Cơ quan chức năng khởi tố vụ công dân Bangladesh lưu trú trái phép tại Phú Quốc.',
+      publishedAtRaw: '2026-12-09T10:00:00+07:00',
+    })
+    await harness.storage.mentions.upsertMany([linkedMention])
+
+    // Create case with PR + Leadership checklist items
+    const createRes = await harness.callRoute('/api/social-listening/cases', {
+      method: 'POST',
+      body: {
+        action: 'create',
+        title: 'Khởi tố vụ người Bangladesh ở lại Phú Quốc trái phép',
+        mentionIds: [linkedMention.id],
+        severity: 2,
+        checklist: [
+          { id: 'chk-pr', window: '0–1 giờ', department: 'Truyền thông PR', action: 'Theo dõi từ khóa vụ việc', done: false },
+          { id: 'chk-bgd', window: '1–4 giờ', department: 'Ban Lãnh đạo', action: 'Báo cáo nhanh trình BGĐ', done: false },
+        ],
+      },
+    })
+    expect(createRes.status).toBe(201)
+    const createdCase = (createRes.json.data as { case: { id: string } }).case
+
+    // 1. checklist_action: create_watchlist
+    const wlActionRes = await harness.callRoute('/api/social-listening/ai-action', {
+      method: 'POST',
+      body: {
+        action: 'checklist_action',
+        caseId: createdCase.id,
+        checklistItemId: 'chk-pr',
+        kind: 'create_watchlist',
+      },
+    })
+    expect(wlActionRes.status).toBe(200)
+    const wlActionData = wlActionRes.json.data as {
+      checklistOutput: {
+        kind: string
+        watchlistCreated?: { id: string; name: string; keywords: string[]; fetchedCount: number }
+      }
+      case: { drafts: Array<{ kind: string; checklistItemId?: string }> }
+    }
+    expect(wlActionData.checklistOutput.kind).toBe('create_watchlist')
+    expect(wlActionData.checklistOutput.watchlistCreated?.id).toMatch(/^case-wl-/)
+    expect(wlActionData.checklistOutput.watchlistCreated?.keywords.length).toBeGreaterThan(0)
+    expect(wlActionData.case.drafts.some((d) => d.kind === 'checklist_action' && d.checklistItemId === 'chk-pr')).toBe(true)
+
+    const allWatchlists = await harness.storage.workflow.listWatchlists()
+    expect(allWatchlists.some((w) => w.id === wlActionData.checklistOutput.watchlistCreated?.id)).toBe(true)
+
+    // 2. checklist_action: exec_brief
+    const briefRes = await harness.callRoute('/api/social-listening/ai-action', {
+      method: 'POST',
+      body: {
+        action: 'checklist_action',
+        caseId: createdCase.id,
+        checklistItemId: 'chk-bgd',
+        kind: 'exec_brief',
+      },
+    })
+    expect(briefRes.status).toBe(200)
+    const briefData = briefRes.json.data as {
+      checklistOutput: { kind: string; copyText: string }
+      case: { drafts: Array<{ kind: string; checklistItemId?: string }> }
+    }
+    expect(briefData.checklistOutput.kind).toBe('exec_brief')
+    expect(briefData.checklistOutput.copyText).toContain('TIN NHANH 30S')
+    expect(briefData.case.drafts.some((d) => d.kind === 'checklist_action' && d.checklistItemId === 'chk-bgd')).toBe(true)
+
+    // 3. cases action=spread_radar
+    const radarRes = await harness.callRoute('/api/social-listening/cases', {
+      method: 'POST',
+      body: {
+        action: 'spread_radar',
+        caseId: createdCase.id,
+      },
+    })
+    expect(radarRes.status).toBe(200)
+    const radarData = radarRes.json.data as {
+      radar: {
+        totalRelated: number
+        alreadyLinkedCount: number
+        newlyDiscoveredCount: number
+        trend: string
+        matchedMentions: Array<{ id: string; url: string; title: string; alreadyLinked: boolean }>
+      }
+      discoveredMentions: Array<{ id: string; url: string; title: string }>
+    }
+    expect(radarData.radar.totalRelated).toBe(2)
+    expect(radarData.radar.alreadyLinkedCount).toBe(1)
+    expect(radarData.radar.newlyDiscoveredCount).toBe(1)
+    expect(radarData.radar.trend).toBe('surging')
+    expect(radarData.discoveredMentions).toHaveLength(1)
+    expect(radarData.discoveredMentions[0]!.url).toContain('tuoitre.vn')
+
+    // 4. cases action=attach_mentions
+    const attachRes = await harness.callRoute('/api/social-listening/cases', {
+      method: 'POST',
+      body: {
+        action: 'attach_mentions',
+        caseId: createdCase.id,
+        mentions: radarData.discoveredMentions,
+      },
+    })
+    expect(attachRes.status).toBe(200)
+    const attachData = attachRes.json.data as {
+      attachedCount: number
+      case: { mentionIds: string[]; drafts: Array<{ kind: string; data: { newlyDiscoveredCount?: number } }> }
+    }
+    expect(attachData.attachedCount).toBe(1)
+    expect(attachData.case.mentionIds).toHaveLength(2)
+    const savedRadarDraft = attachData.case.drafts.find((d) => d.kind === 'spread_radar')
+    expect(savedRadarDraft?.data.newlyDiscoveredCount).toBe(0)
+
+    await harness.storage.close()
+  })
 })

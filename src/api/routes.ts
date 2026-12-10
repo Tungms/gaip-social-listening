@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { credentialRef, resolveCredentialRef } from '@deepseek-ai/dsh-credentials'
 import { z } from 'zod'
 import { ActionEngineError } from '../ai/action-engine.ts'
+import { extractCaseKeywords, runSpreadRadar } from '../ai/spread-radar.ts'
 import { assertSafePublicUrl } from '../pipeline/media.ts'
 import { assignEventClusters, normalizeMention, toVietnamIso } from '../pipeline/normalize.ts'
 import type { ListeningRuntime } from '../runtime.ts'
@@ -17,8 +18,10 @@ import {
   channelTypeSchema,
   crisisLevelSchema,
   handledStatusSchema,
+  mentionRecordSchema,
   mentionSourceSchema,
   overviewQuerySchema,
+  publisherTierSchema,
   sentimentSchema,
   socialCareTagSchema,
   watchlistRecordSchema,
@@ -29,6 +32,7 @@ import {
   type CaseDraft,
   type CaseStatus,
   type ChannelType,
+  type ChecklistActionOutput,
   type CrisisLevel,
   type DailyTrendPoint,
   type IncidentCase,
@@ -44,6 +48,7 @@ import {
   type Sentiment,
   type SocialCareChannel,
   type StorageBackendStatus,
+  type WatchlistRecord,
 } from '../types.ts'
 
 export type ConnectionFetchMethod = 'GET' | 'HEAD' | 'POST'
@@ -125,6 +130,23 @@ const checklistInputSchema = z.object({
   updatedAt: z.string().optional(),
 })
 
+const attachMentionInputSchema = z.object({
+  id: z.string().min(1).optional(),
+  source: mentionSourceSchema.optional(),
+  channelType: channelTypeSchema.optional(),
+  channel: channelTypeSchema.optional(),
+  publisher: z.string().optional(),
+  sourceName: z.string().optional(),
+  publisherTier: publisherTierSchema.optional(),
+  tier: publisherTierSchema.optional(),
+  url: z.string().min(1),
+  title: z.string().min(1),
+  content: z.string().optional(),
+  snippet: z.string().optional(),
+  publishedAt: z.string().optional(),
+  publishedDate: z.string().optional(),
+})
+
 const casesPostSchema = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('create'),
@@ -161,6 +183,18 @@ const casesPostSchema = z.discriminatedUnion('action', [
     action: z.literal('delete'),
     id: z.string().min(1).optional(),
     caseId: z.string().min(1).optional(),
+  }),
+  z.object({
+    action: z.literal('spread_radar'),
+    id: z.string().min(1).optional(),
+    caseId: z.string().min(1).optional(),
+  }),
+  z.object({
+    action: z.literal('attach_mentions'),
+    id: z.string().min(1).optional(),
+    caseId: z.string().min(1).optional(),
+    mentions: z.array(attachMentionInputSchema).optional(),
+    mentionIds: z.array(z.string().min(1)).optional(),
   }),
 ])
 
@@ -1112,6 +1146,106 @@ export function createSocialListeningRoutes(runtime: ListeningRuntime): Connecti
         return jsonOk({ cases, case: saved })
       }
 
+      if (args.action === 'spread_radar') {
+        const { radar, discoveredMentions } = await runSpreadRadar({
+          incidentCase: existing,
+          repo: runtime.mentionsAsync ?? runtime.repo,
+          fetchImpl: runtime.fetchImpl,
+          signal: req.signal,
+        })
+        const abortedAfterRadar = checkAborted(req.signal)
+        if (abortedAfterRadar) return abortedAfterRadar
+
+        const radarDraft: CaseDraft = {
+          id: `draft-radar-${randomUUID().slice(0, 8)}`,
+          kind: 'spread_radar',
+          createdAt: nowIso,
+          data: radar,
+        }
+        const nextDrafts = [
+          ...existing.drafts.filter((d) => d.kind !== 'spread_radar'),
+          radarDraft,
+        ]
+        const saved = await workflow.upsertCase({
+          ...existing,
+          drafts: nextDrafts,
+          updatedAt: nowIso,
+        })
+        return jsonOk({ radar, discoveredMentions, case: saved })
+      }
+
+      if (args.action === 'attach_mentions') {
+        const now = new Date()
+        const recordsToUpsert: MentionRecord[] = []
+        const incomingIds: string[] = [...(args.mentionIds ?? [])]
+
+        for (const rawItem of args.mentions ?? []) {
+          const fullParsed = mentionRecordSchema.safeParse(rawItem)
+          if (fullParsed.success) {
+            recordsToUpsert.push(fullParsed.data)
+            incomingIds.push(fullParsed.data.id)
+          } else {
+            const normalized = normalizeMention(
+              {
+                source: rawItem.source ?? 'rss_news',
+                channelType: rawItem.channelType ?? rawItem.channel ?? 'press',
+                publisher: rawItem.publisher ?? rawItem.sourceName ?? 'Google News VN',
+                publisherTier: rawItem.publisherTier ?? rawItem.tier,
+                url: rawItem.url,
+                title: rawItem.title,
+                content: rawItem.content ?? rawItem.snippet ?? '',
+                publishedAtRaw: rawItem.publishedAt ?? rawItem.publishedDate ?? null,
+              },
+              now,
+            )
+            const record: MentionRecord = rawItem.id
+              ? { ...normalized, id: rawItem.id }
+              : normalized
+            recordsToUpsert.push(record)
+            incomingIds.push(record.id)
+          }
+        }
+
+        if (recordsToUpsert.length > 0) {
+          if (runtime.mentionsAsync) {
+            await runtime.mentionsAsync.upsertMany(recordsToUpsert)
+          } else {
+            runtime.repo.upsertMany(recordsToUpsert)
+          }
+        }
+
+        const existingIdSet = new Set(existing.mentionIds)
+        const nextMentionIds = dedupeStrings([...existing.mentionIds, ...incomingIds])
+        const attachedCount = Math.max(0, nextMentionIds.length - existingIdSet.size)
+        const nextIdSet = new Set(nextMentionIds)
+
+        const nextDrafts = existing.drafts.map((d) => {
+          if (d.kind !== 'spread_radar') return d
+          const updatedMentions = d.data.matchedMentions.map((m) =>
+            nextIdSet.has(m.id) ? { ...m, alreadyLinked: true } : m,
+          )
+          const alreadyLinkedCount = updatedMentions.filter((m) => m.alreadyLinked).length
+          const newlyDiscoveredCount = updatedMentions.length - alreadyLinkedCount
+          return {
+            ...d,
+            data: {
+              ...d.data,
+              alreadyLinkedCount,
+              newlyDiscoveredCount,
+              matchedMentions: updatedMentions,
+            },
+          }
+        })
+
+        const saved = await workflow.upsertCase({
+          ...existing,
+          mentionIds: nextMentionIds,
+          drafts: nextDrafts,
+          updatedAt: nowIso,
+        })
+        return jsonOk({ case: saved, attachedCount })
+      }
+
       // action === 'update'
       const updated: IncidentCase = {
         ...existing,
@@ -1148,11 +1282,11 @@ export function createSocialListeningRoutes(runtime: ListeningRuntime): Connecti
       return jsonError(400, 'INVALID_INPUT', 'Yêu cầu AI Action không hợp lệ.', formatZodIssues(parsed.error))
     }
 
-    if (!runtime.actionEngine) {
+    const args = parsed.data
+    if (!runtime.actionEngine && !(args.action === 'checklist_action' && args.kind === 'create_watchlist')) {
       return jsonError(503, 'AI_UNAVAILABLE', 'Động cơ AI Action Engine chưa được khởi tạo trên GenAI Platform.')
     }
 
-    const args = parsed.data
     try {
       const aborted = checkAborted(req.signal)
       if (aborted) return aborted
@@ -1194,8 +1328,172 @@ export function createSocialListeningRoutes(runtime: ListeningRuntime): Connecti
         return [...byId.values()]
       }
 
-      const modelLabel = runtime.actionEngine.getCurrentModelLabel()
+      const modelLabel = runtime.actionEngine?.getCurrentModelLabel()
       const nowIso = toVietnamIso(new Date()).iso
+
+      if (args.action === 'checklist_action') {
+        if (!args.caseId || !args.checklistItemId || !args.kind) {
+          return jsonError(
+            400,
+            'INVALID_INPUT',
+            'Yêu cầu checklist_action cần đủ caseId, checklistItemId và kind.',
+          )
+        }
+        if (!targetCase || !workflow) {
+          return jsonError(404, 'NOT_FOUND', `Không tìm thấy Hồ sơ sự vụ '${args.caseId}'.`)
+        }
+        const checklistItem = targetCase.checklist.find((item) => item.id === args.checklistItemId)
+        if (!checklistItem) {
+          return jsonError(
+            404,
+            'NOT_FOUND',
+            `Không tìm thấy hạng mục checklist '${args.checklistItemId}'.`,
+          )
+        }
+
+        const linkedMentions = await resolveMentions()
+        const draftId = `draft-chk-${randomUUID().slice(0, 8)}`
+        let checklistOutput: ChecklistActionOutput
+
+        if (args.kind === 'create_watchlist') {
+          const extracted = extractCaseKeywords(targetCase, linkedMentions)
+          const keywords =
+            extracted.displayKeywords.length > 0
+              ? extracted.displayKeywords
+              : [targetCase.title.trim().slice(0, 60)]
+          const shortId =
+            targetCase.id.replace(/^case-/, '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 12) ||
+            randomUUID().slice(0, 8)
+          const shortTitle =
+            targetCase.title.trim().length > 48
+              ? `${targetCase.title.trim().slice(0, 47)}…`
+              : targetCase.title.trim()
+          const wlRecord: WatchlistRecord = {
+            id: `case-wl-${shortId}`,
+            name: `Bám sát: ${shortTitle}`,
+            keywords,
+            excludeKeywords: [],
+            sources: ['rss_news'],
+            enabled: true,
+            crisisNegativeRatio: 0.35,
+            crisisSpikeMultiplier: 2.0,
+          }
+
+          await workflow.upsertWatchlist(wlRecord)
+
+          let fetchedCount = 0
+          let insertedCount = 0
+          const rssAdapter = runtime.adapters.rss_news
+          if (rssAdapter) {
+            try {
+              const fetchRes = await rssAdapter.fetch({
+                keywords: extracted.searchQueries.length > 0 ? extracted.searchQueries : keywords,
+                excludeKeywords: [],
+                sinceHours: 168,
+                limit: 30,
+                signal: req.signal,
+              })
+              const now = new Date()
+              const normalized = fetchRes.items.map((raw) => normalizeMention(raw, now))
+              fetchedCount = normalized.length
+              if (normalized.length > 0) {
+                const summary = runtime.mentionsAsync
+                  ? await runtime.mentionsAsync.upsertMany(normalized)
+                  : runtime.repo.upsertMany(normalized)
+                insertedCount = summary.inserted
+              }
+            } catch (err) {
+              if (isAbortError(err, req.signal)) {
+                return jsonError(499, 'ABORTED', 'Đã hủy thao tác tạo Watchlist bám sát sự vụ.')
+              }
+              // Graceful fallback if RSS network fetch fails
+            }
+          }
+
+          const copyText = [
+            `Watchlist bám sát sự vụ: ${wlRecord.name}`,
+            `Mã Watchlist: ${wlRecord.id}`,
+            `Từ khóa theo dõi: ${keywords.join(', ')}`,
+            `Kết quả quét tức thì: ${fetchedCount} bài quét được (${insertedCount} bài mới lưu kho).`,
+          ].join('\n')
+
+          checklistOutput = {
+            kind: 'create_watchlist',
+            checklistItemId: checklistItem.id,
+            dept: checklistItem.department,
+            title: `Đã kích hoạt Watchlist: ${wlRecord.name}`,
+            summary: `Đã tạo bộ từ khóa bám sát (${keywords.length} từ khóa) và quét nhanh ${fetchedCount} bài báo chí.`,
+            contentMarkdown: copyText,
+            copyText,
+            watchlistCreated: {
+              id: wlRecord.id,
+              name: wlRecord.name,
+              keywords,
+              fetchedCount,
+              insertedCount,
+            },
+            generatedAt: nowIso,
+          }
+        } else {
+          const latestCrisisDraft = [...targetCase.drafts]
+            .reverse()
+            .find((d) => d.kind === 'crisis_pack')
+          const holdingStatement =
+            latestCrisisDraft && latestCrisisDraft.kind === 'crisis_pack'
+              ? latestCrisisDraft.data.holdingStatement
+              : undefined
+
+          checklistOutput = await runtime.actionEngine!.generateChecklistAction({
+            incidentCase: targetCase,
+            checklistItem,
+            kind: args.kind,
+            linkedMentions,
+            holdingStatement,
+            signal: req.signal,
+          })
+          const abortedAfterGen = checkAborted(req.signal)
+          if (abortedAfterGen) return abortedAfterGen
+        }
+
+        const draft: CaseDraft = {
+          id: draftId,
+          kind: 'checklist_action',
+          checklistItemId: checklistItem.id,
+          createdAt: nowIso,
+          ...(args.kind !== 'create_watchlist' && modelLabel ? { model: modelLabel } : {}),
+          data: checklistOutput,
+        }
+
+        const nextDrafts = [
+          ...targetCase.drafts.filter(
+            (d) =>
+              !(
+                d.kind === 'checklist_action' &&
+                (d.checklistItemId === checklistItem.id || d.data.checklistItemId === checklistItem.id)
+              ),
+          ),
+          draft,
+        ]
+
+        const updatedCase = await workflow.upsertCase({
+          ...targetCase,
+          drafts: nextDrafts,
+          updatedAt: nowIso,
+        })
+
+        return jsonOk<AiActionResponse>({
+          action: 'checklist_action',
+          ...(args.kind !== 'create_watchlist' && modelLabel ? { model: modelLabel } : {}),
+          draft,
+          checklistOutput,
+          case: updatedCase,
+          savedToCaseId: updatedCase.id,
+        })
+      }
+
+      if (!runtime.actionEngine) {
+        return jsonError(503, 'AI_UNAVAILABLE', 'Động cơ AI Action Engine chưa được khởi tạo trên GenAI Platform.')
+      }
 
       if (args.action === 'triage_batch') {
         let candidates = await resolveMentions()
