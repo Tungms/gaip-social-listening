@@ -33,6 +33,7 @@ import {
 } from '../api.ts'
 import { formatIsoDatesDeep, formatIsoDatesInText } from '../../format-date.ts'
 import { RadarSweepSpinner, SpinnerIcon } from '../components/Motion.tsx'
+import { DetailSkeleton, DraftSkeleton, ListSkeleton } from '../components/Skeletons.tsx'
 import type { ActionBranchId, ActionNavigationTarget, ClientContext } from '../types.ts'
 import {
   CASE_STATUS_LABEL,
@@ -73,6 +74,13 @@ const CHECKLIST_DEBOUNCE_MS = 400
 const CHECKLIST_SAVED_BADGE_MS = 2000
 
 type ChecklistSyncState = 'idle' | 'saving' | 'saved' | 'error'
+
+type PendingOutputKind =
+  | 'crisis-pack'
+  | 'spread-radar'
+  | 'webhook-preview'
+  | 'social-reply'
+  | 'opportunity-brief'
 
 const RADAR_TREND_BADGE: Record<
   SpreadRadarTrend,
@@ -206,6 +214,14 @@ export function ActionsTab({
     initialCases === undefined && initialMentions === undefined && !initialError,
   )
   const [error, setError] = useState<string | null>(initialError ?? null)
+  const [loaded, setLoaded] = useState<boolean>(
+    initialCases !== undefined || initialMentions !== undefined,
+  )
+  // Output being generated, and the case or article it belongs to.
+  const [pendingOutput, setPendingOutput] = useState<{
+    kind: PendingOutputKind
+    targetId: string
+  } | null>(null)
   const [notice, setNotice] = useState<{ tone: 'ok' | 'error' | 'info'; text: string } | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
 
@@ -291,16 +307,18 @@ export function ActionsTab({
           }),
         )
         setMentions(overview.mentions)
+        setLoaded(true)
         const openHigh = caseList.filter((c) => c.status !== 'resolved' && c.severity >= 2).length
         onOpenCasesChange?.(openHigh)
         if (!selectedCaseId && caseList.length > 0) {
           setSelectedCaseId(caseList[0]!.id)
         }
       } catch (err) {
-        if (err instanceof Error && err.name === 'AbortError') return
+        if (signal?.aborted) return
         setError(err instanceof Error ? err.message : 'Không thể tải không gian xử lý sự vụ.')
       } finally {
-        setLoading(false)
+        // An aborted request was superseded; the newer one still owns the loading state.
+        if (!signal?.aborted) setLoading(false)
       }
     },
     [onOpenCasesChange, selectedCaseId],
@@ -670,6 +688,7 @@ export function ActionsTab({
   const handleRunSpreadRadar = async () => {
     if (!selectedCase) return
     setBusy('spread-radar')
+    setPendingOutput({ kind: 'spread-radar', targetId: selectedCase.id })
     setNotice(null)
     try {
       const res = await runSpreadRadar(selectedCase.id)
@@ -694,6 +713,7 @@ export function ActionsTab({
         text: err instanceof Error ? err.message : 'Quét độ lan truyền thất bại.',
       })
     } finally {
+      setPendingOutput(null)
       setBusy(null)
     }
   }
@@ -839,6 +859,7 @@ export function ActionsTab({
   const handleGenerateCrisisPack = async () => {
     if (!selectedCase) return
     setBusy('crisis-pack')
+    setPendingOutput({ kind: 'crisis-pack', targetId: selectedCase.id })
     setNotice(null)
     try {
       const res = await runAiAction({
@@ -852,6 +873,7 @@ export function ActionsTab({
       if (res.crisisPack) {
         setCrisisPack(res.crisisPack)
       }
+      setPendingOutput(null)
       setNotice({
         tone: 'ok',
         text: 'Đã sinh Bộ Holding Statement & Q&A 5 phần và lưu vào Hồ sơ sự vụ.',
@@ -863,6 +885,7 @@ export function ActionsTab({
         text: err instanceof Error ? err.message : 'Không thể sinh bộ phản ứng khủng hoảng.',
       })
     } finally {
+      setPendingOutput(null)
       setBusy(null)
     }
   }
@@ -870,6 +893,7 @@ export function ActionsTab({
   const handleWebhookAlert = async (dryRun: boolean) => {
     if (!selectedCase) return
     setBusy(dryRun ? 'webhook-preview' : 'webhook-send')
+    if (dryRun) setPendingOutput({ kind: 'webhook-preview', targetId: selectedCase.id })
     setNotice(null)
     try {
       const res = await postAlertAction({
@@ -900,6 +924,7 @@ export function ActionsTab({
         text: err instanceof Error ? err.message : 'Thao tác cảnh báo Webhook thất bại.',
       })
     } finally {
+      setPendingOutput(null)
       setBusy(null)
     }
   }
@@ -907,6 +932,7 @@ export function ActionsTab({
   const handleGenerateSocialReply = async () => {
     if (!selectedScMention) return
     setBusy('social-reply')
+    setPendingOutput({ kind: 'social-reply', targetId: selectedScMention.id })
     setNotice(null)
     try {
       const res = await runAiAction({
@@ -924,6 +950,7 @@ export function ActionsTab({
         text: err instanceof Error ? err.message : 'Không thể sinh câu trả lời Social Care.',
       })
     } finally {
+      setPendingOutput(null)
       setBusy(null)
     }
   }
@@ -951,6 +978,7 @@ export function ActionsTab({
   const handleGenerateOpportunity = async () => {
     if (!selectedOppMention) return
     setBusy('opportunity-brief')
+    setPendingOutput({ kind: 'opportunity-brief', targetId: selectedOppMention.id })
     setNotice(null)
     try {
       const res = await runAiAction({
@@ -968,9 +996,16 @@ export function ActionsTab({
         text: err instanceof Error ? err.message : 'Không thể sinh gói cơ hội truyền thông.',
       })
     } finally {
+      setPendingOutput(null)
       setBusy(null)
     }
   }
+
+  // True until data arrives: empty-state messages must not show in this window.
+  const awaiting = loading || (!loaded && !error)
+  const branchCount = (count: number) => (!loaded && awaiting ? '…' : formatNumber(count))
+  const isPending = (kind: PendingOutputKind, targetId: string | undefined) =>
+    pendingOutput?.kind === kind && pendingOutput.targetId === targetId
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
@@ -983,7 +1018,7 @@ export function ActionsTab({
             data-active={branch === 'crisis'}
             onClick={() => setBranch('crisis')}
           >
-            {`Nhánh A · Hồ sơ Khủng hoảng (${formatNumber(cases.length)})`}
+            {`Nhánh A · Hồ sơ Khủng hoảng (${branchCount(cases.length)})`}
           </button>
           <button
             type="button"
@@ -992,7 +1027,7 @@ export function ActionsTab({
             data-active={branch === 'social_care'}
             onClick={() => setBranch('social_care')}
           >
-            {`Nhánh B · Social Care MXH (${formatNumber(socialCareMentions.length)})`}
+            {`Nhánh B · Social Care MXH (${branchCount(socialCareMentions.length)})`}
           </button>
           <button
             type="button"
@@ -1001,7 +1036,7 @@ export function ActionsTab({
             data-active={branch === 'opportunity'}
             onClick={() => setBranch('opportunity')}
           >
-            {`Nhánh C · Cơ hội PR & Video (${formatNumber(opportunityMentions.length)})`}
+            {`Nhánh C · Cơ hội PR & Video (${branchCount(opportunityMentions.length)})`}
           </button>
         </div>
 
@@ -1090,7 +1125,9 @@ export function ActionsTab({
               />
             </div>
 
-            {cases.length === 0 ? (
+            {cases.length === 0 && awaiting ? (
+              <ListSkeleton label="Đang tải danh sách Hồ sơ sự vụ" />
+            ) : cases.length === 0 ? (
               <div className="gaip-sl-empty">Chưa có Hồ sơ sự vụ nào.</div>
             ) : (
               <div className="gaip-sl-list">
@@ -1132,7 +1169,9 @@ export function ActionsTab({
           </div>
 
           <div className="gaip-sl-card">
-            {!selectedCase ? (
+            {!selectedCase && awaiting ? (
+              <DetailSkeleton label="Đang tải chi tiết Hồ sơ sự vụ" />
+            ) : !selectedCase ? (
               <div className="gaip-sl-empty">
                 Chọn một Hồ sơ sự vụ bên trái hoặc tạo mới từ tab Tổng quan để bắt đầu xử lý.
               </div>
@@ -1281,7 +1320,7 @@ export function ActionsTab({
                   </button>
                 </div>
 
-                {busy === 'spread-radar' ? (
+                {isPending('spread-radar', selectedCase.id) ? (
                   <div className="gaip-sl-draft-box gaip-drawer gaip-ai-bar" data-spread-radar-loading="true">
                     <RadarSweepSpinner label="Đang quét độ lan truyền vụ việc..." />
                   </div>
@@ -1439,7 +1478,9 @@ export function ActionsTab({
                   </div>
                 ) : null}
 
-                {webhookPreview ? (
+                {isPending('webhook-preview', selectedCase.id) ? (
+                  <DraftSkeleton label="Đang tạo bản xem trước Webhook..." />
+                ) : webhookPreview ? (
                   <div className="gaip-sl-draft-box gaip-drawer">
                     <strong>Xem trước nội dung cảnh báo Webhook (Chạy thử)</strong>
                     <pre className="gaip-sl-pre">{formatIsoDatesInText(webhookPreview)}</pre>
@@ -1543,7 +1584,11 @@ export function ActionsTab({
                               </button>
                             </div>
 
-                            {rowOutput ? (
+                            {isRowBusy ? (
+                              <div style={{ marginLeft: 22 }}>
+                                <DraftSkeleton label="AI đang thực hiện hạng mục này..." />
+                              </div>
+                            ) : rowOutput ? (
                               <div
                                 className="gaip-sl-draft-box gaip-drawer"
                                 data-checklist-output={item.id}
@@ -1666,7 +1711,9 @@ export function ActionsTab({
                   )}
                 </div>
 
-                {crisisPack ? (
+                {isPending('crisis-pack', selectedCase.id) ? (
+                  <DraftSkeleton label="AI đang soạn Bộ Tài liệu Ứng phó Khủng hoảng (5 phần)..." />
+                ) : crisisPack ? (
                   <div className="gaip-sl-draft-box gaip-drawer">
                     <div className="gaip-sl-topbar">
                       <strong>Bộ Tài liệu Ứng phó Khủng hoảng (5 phần)</strong>
@@ -1782,7 +1829,9 @@ export function ActionsTab({
               </select>
             </div>
 
-            {socialCareMentions.length === 0 ? (
+            {socialCareMentions.length === 0 && awaiting ? (
+              <ListSkeleton label="Đang tải bài phản ánh MXH" />
+            ) : socialCareMentions.length === 0 ? (
               <div className="gaip-sl-empty">Chưa có bài phản ánh MXH hoặc tiêu cực nào khớp bộ lọc.</div>
             ) : (
               <div className="gaip-sl-list">
@@ -1823,7 +1872,9 @@ export function ActionsTab({
           </div>
 
           <div className="gaip-sl-card">
-            {!selectedScMention ? (
+            {!selectedScMention && awaiting ? (
+              <DetailSkeleton label="Đang tải chi tiết bài phản ánh" />
+            ) : !selectedScMention ? (
               <div className="gaip-sl-empty">Chọn một bài viết bên trái để phân loại nguồn và soạn 3 phương án phản hồi MXH.</div>
             ) : (
               <>
@@ -1917,7 +1968,9 @@ export function ActionsTab({
                   </button>
                 </div>
 
-                {scOutput ? (
+                {isPending('social-reply', selectedScMention.id) ? (
+                  <DraftSkeleton label="AI đang phân loại nguồn và soạn 3 phương án phản hồi..." />
+                ) : scOutput ? (
                   <div className="gaip-sl-draft-box gaip-drawer">
                     <div className="gaip-sl-meta-row">
                       <strong>Đánh giá nguồn tin:</strong>
@@ -1969,7 +2022,9 @@ export function ActionsTab({
         <div className="gaip-sl-two-col">
           <div className="gaip-sl-card">
             <strong>Tin tích cực nổi bật (Phú Quốc &amp; APEC)</strong>
-            {opportunityMentions.length === 0 ? (
+            {opportunityMentions.length === 0 && awaiting ? (
+              <ListSkeleton label="Đang tải tin tích cực" />
+            ) : opportunityMentions.length === 0 ? (
               <div className="gaip-sl-empty">Chưa có bài viết tích cực nào trong kỳ hiện tại.</div>
             ) : (
               <div className="gaip-sl-list">
@@ -2006,7 +2061,9 @@ export function ActionsTab({
           </div>
 
           <div className="gaip-sl-card">
-            {!selectedOppMention ? (
+            {!selectedOppMention && awaiting ? (
+              <DetailSkeleton label="Đang tải chi tiết tin tích cực" />
+            ) : !selectedOppMention ? (
               <div className="gaip-sl-empty">Chọn một bài tích cực bên trái để sinh gói Cơ hội PR &amp; Brief Video ngắn.</div>
             ) : (
               <>
@@ -2050,7 +2107,9 @@ export function ActionsTab({
                   </button>
                 </div>
 
-                {oppOutput ? (
+                {isPending('opportunity-brief', selectedOppMention.id) ? (
+                  <DraftSkeleton label="AI đang sinh gói Cơ hội PR & Brief Video..." />
+                ) : oppOutput ? (
                   <div className="gaip-sl-draft-box gaip-drawer">
                     <div className="gaip-sl-topbar">
                       <strong>Gói Cơ hội Truyền thông &amp; Brief Video</strong>
