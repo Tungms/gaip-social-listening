@@ -27,7 +27,16 @@ export { ActionsTab, resolveChecklistAction } from './tabs/ActionsTab.tsx'
 export { OverviewTab } from './tabs/OverviewTab.tsx'
 export { ReportTab } from './tabs/ReportTab.tsx'
 export { SourcesTab } from './tabs/SourcesTab.tsx'
-export { openInChat, safeHttpUrl, safeText, unwrapRemoteResult } from './utils.ts'
+export {
+  formatVnDateTime,
+  MENTION_SORT_LABELS,
+  openInChat,
+  safeHttpUrl,
+  safeText,
+  sortMentions,
+  unwrapRemoteResult,
+} from './utils.ts'
+export type { MentionSortMode } from './utils.ts'
 
 export function RadarNavIcon({
   size = 18,

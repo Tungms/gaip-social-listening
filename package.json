@@ -1,6 +1,6 @@
 {
   "name": "@sungroup/gaip-social-listening",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Plugin Lắng nghe Mạng xã hội & Báo chí cho GenAI Platform — phát hiện sớm khủng hoảng truyền thông và tổng hợp báo cáo báo chí lãnh đạo theo ngày.",
   "type": "module",
   "main": "lib/index.js",

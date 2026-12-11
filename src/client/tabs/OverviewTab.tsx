@@ -23,12 +23,16 @@ import type { ActionNavigationTarget, ClientContext } from '../types.ts'
 import {
   CRISIS_BADGE,
   formatNumber,
+  formatVnDateTime,
   HANDLED_STATUS_LABEL,
+  MENTION_SORT_LABELS,
   openInChat,
   safeHttpUrl,
   safeText,
   SENTIMENT_BADGE,
   SOCIAL_CARE_BADGE,
+  sortMentions,
+  type MentionSortMode,
 } from '../utils.ts'
 
 export interface OverviewTabProps {
@@ -127,6 +131,7 @@ export function OverviewTab({
   const [excludeOldRecycled, setExcludeOldRecycled] = useState<boolean>(true)
   const [onlyRelevant, setOnlyRelevant] = useState<boolean>(false)
   const [search, setSearch] = useState<string>('')
+  const [sortBy, setSortBy] = useState<MentionSortMode>('newest')
 
   const [editingMentionId, setEditingMentionId] = useState<string | null>(null)
   const [overrideDraft, setOverrideDraft] = useState<OverrideDraft | null>(null)
@@ -330,6 +335,39 @@ export function OverviewTab({
   const mentions = data?.mentions ?? []
   const clusters = data?.clusters ?? []
   const highCrisisMentions = mentions.filter((m) => m.crisisLevel >= 2).length
+  const sortedMentions = useMemo(() => sortMentions(mentions, sortBy), [mentions, sortBy])
+  const riskSpotlight = useMemo(
+    () =>
+      sortMentions(
+        mentions.filter((m) => m.crisisLevel >= 1 || m.sentiment === 'negative'),
+        'crisis',
+      ),
+    [mentions],
+  )
+  const latestPublishedAtByClusterId = useMemo(() => {
+    const map = new Map<string, string>()
+    const mentionById = new Map<string, MentionWithOverride>()
+    for (const m of mentions) {
+      mentionById.set(m.id, m)
+    }
+    for (const cl of clusters) {
+      let latestMs = Number.NEGATIVE_INFINITY
+      let latestIso: string | undefined
+      for (const mid of cl.mentionIds) {
+        const m = mentionById.get(mid)
+        if (!m?.publishedAt) continue
+        const ms = Date.parse(m.publishedAt)
+        if (Number.isFinite(ms) && ms > latestMs) {
+          latestMs = ms
+          latestIso = m.publishedAt
+        }
+      }
+      if (latestIso) {
+        map.set(cl.clusterId, latestIso)
+      }
+    }
+    return map
+  }, [clusters, mentions])
   const caseIdByMentionId = useMemo(() => {
     const map = new Map<string, string>()
     for (const cl of clusters) {
@@ -340,6 +378,17 @@ export function OverviewTab({
     }
     return map
   }, [clusters])
+
+  const handleFilterAllRisks = () => {
+    const hasCrisisLevel = riskSpotlight.some((m) => m.crisisLevel >= 1)
+    if (hasCrisisLevel) {
+      setMinCrisisLevel(1)
+      setSentimentFilter('all')
+    } else {
+      setMinCrisisLevel(0)
+      setSentimentFilter('negative')
+    }
+  }
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
@@ -542,6 +591,19 @@ export function OverviewTab({
           Ẩn bài lan man
         </label>
 
+        <select
+          aria-label="Sắp xếp luồng tin"
+          className="gaip-sl-select"
+          value={sortBy}
+          onChange={(e) => setSortBy(e.target.value as MentionSortMode)}
+        >
+          {(Object.keys(MENTION_SORT_LABELS) as MentionSortMode[]).map((mode) => (
+            <option key={mode} value={mode}>
+              {MENTION_SORT_LABELS[mode]}
+            </option>
+          ))}
+        </select>
+
         <input
           type="search"
           aria-label="Tìm kiếm từ khóa tiếng Việt"
@@ -555,6 +617,110 @@ export function OverviewTab({
 
       {loading && !data ? (
         <div className="gaip-sl-empty">Đang tải dữ liệu Lắng nghe MXH &amp; Báo chí...</div>
+      ) : null}
+
+      {riskSpotlight.length > 0 ? (
+        <div
+          className="gaip-sl-card"
+          style={{
+            borderColor: riskSpotlight.some((m) => m.crisisLevel >= 2)
+              ? 'rgba(220, 38, 38, 0.38)'
+              : 'rgba(245, 158, 11, 0.42)',
+            background: riskSpotlight.some((m) => m.crisisLevel >= 2)
+              ? 'rgba(239, 68, 68, 0.06)'
+              : 'rgba(245, 158, 11, 0.07)',
+          }}
+        >
+          <div className="gaip-sl-meta-row" style={{ justifyContent: 'space-between' }}>
+            <strong style={{ color: riskSpotlight.some((m) => m.crisisLevel >= 2) ? '#b91c1c' : '#b45309' }}>
+              {`Tin cần chú ý / Rủi ro (${formatNumber(riskSpotlight.length)})`}
+            </strong>
+            <button
+              type="button"
+              className="gaip-sl-btn gaip-sl-btn-sm"
+              onClick={handleFilterAllRisks}
+            >
+              Lọc toàn bộ tin rủi ro
+            </button>
+          </div>
+          <div className="gaip-sl-list" style={{ gap: '8px' }}>
+            {riskSpotlight.slice(0, 3).map((m) => {
+              const cBadge = CRISIS_BADGE[m.crisisLevel] ?? CRISIS_BADGE[0]
+              const sBadge = SENTIMENT_BADGE[m.sentiment ?? 'pending']
+              const safeUrl = safeHttpUrl(m.url)
+              const linkedCaseId = caseIdByMentionId.get(m.id)
+              return (
+                <div
+                  key={`risk-${m.id}`}
+                  className="gaip-sl-item"
+                  style={{
+                    padding: '9px 12px',
+                    gap: '6px',
+                    background: 'var(--sl-bg)',
+                  }}
+                >
+                  <div className="gaip-sl-meta-row" style={{ justifyContent: 'space-between' }}>
+                    <div className="gaip-sl-meta-row">
+                      <span
+                        className="gaip-sl-badge"
+                        style={{ background: cBadge.bg, color: cBadge.fg, borderColor: cBadge.border }}
+                      >
+                        {cBadge.label}
+                      </span>
+                      <span
+                        className="gaip-sl-badge"
+                        style={{ background: sBadge.bg, color: sBadge.fg, borderColor: sBadge.border }}
+                      >
+                        {sBadge.label}
+                      </span>
+                      <span style={{ opacity: 0.78 }}>
+                        {`${formatVnDateTime(m.publishedAt, m.publishedDate)} · ${safeText(m.publisher)}`}
+                      </span>
+                    </div>
+                    {linkedCaseId ? (
+                      <button
+                        type="button"
+                        className="gaip-sl-btn gaip-sl-btn-sm"
+                        onClick={() =>
+                          onNavigateAction?.({
+                            branch: 'crisis',
+                            caseId: linkedCaseId,
+                            mentionId: m.id,
+                          })
+                        }
+                      >
+                        Xem Hồ sơ
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="gaip-sl-btn gaip-sl-btn-danger gaip-sl-btn-sm"
+                        disabled={busyAction !== null}
+                        onClick={() => {
+                          void handleCreateCaseFromMention(m)
+                        }}
+                      >
+                        Tạo Hồ sơ Khủng hoảng
+                      </button>
+                    )}
+                  </div>
+                  {safeUrl ? (
+                    <a
+                      href={safeUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="gaip-sl-link"
+                    >
+                      {safeText(m.title, '(Không có tiêu đề)')}
+                    </a>
+                  ) : (
+                    <strong>{safeText(m.title, '(Không có tiêu đề)')}</strong>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        </div>
       ) : null}
 
       {clusters.length > 0 ? (
@@ -584,7 +750,7 @@ export function OverviewTab({
                       {sBadge.label}
                     </span>
                     <span style={{ opacity: 0.75 }}>
-                      {`${safeText(cluster.publishedDate)} · ${formatNumber(cluster.articleCount)} bài · ${safeText(cluster.topPublisher)}`}
+                      {`${formatVnDateTime(latestPublishedAtByClusterId.get(cluster.clusterId), cluster.publishedDate)} · ${formatNumber(cluster.articleCount)} bài · ${safeText(cluster.topPublisher)}`}
                     </span>
                   </div>
 
@@ -690,17 +856,29 @@ export function OverviewTab({
 
       <div className="gaip-sl-card">
         <div className="gaip-sl-meta-row" style={{ justifyContent: 'space-between' }}>
-          <strong>{`Luồng tin bài chi tiết (${formatNumber(mentions.length)})`}</strong>
+          <div className="gaip-sl-meta-row">
+            <strong>{`Luồng tin bài chi tiết (${formatNumber(sortedMentions.length)})`}</strong>
+            <span
+              className="gaip-sl-badge"
+              style={{
+                background: 'var(--sl-accent-soft)',
+                color: 'var(--sl-accent)',
+                borderColor: 'rgba(37, 99, 235, 0.28)',
+              }}
+            >
+              {`Đang xếp: ${MENTION_SORT_LABELS[sortBy]}`}
+            </span>
+          </div>
           <span style={{ opacity: 0.72 }}>Chỉnh nhãn AI trực tiếp tại chỗ (Human-in-the-loop)</span>
         </div>
 
-        {mentions.length === 0 ? (
+        {sortedMentions.length === 0 ? (
           <div className="gaip-sl-empty">
             Chưa có bài viết nào khớp điều kiện lọc hiện tại. Hãy bấm &ldquo;Quét tin ngay&rdquo; hoặc nới lỏng bộ lọc.
           </div>
         ) : (
           <div className="gaip-sl-list">
-            {mentions.map((m) => {
+            {sortedMentions.map((m) => {
               const cBadge = CRISIS_BADGE[m.crisisLevel] ?? CRISIS_BADGE[0]
               const sBadge = SENTIMENT_BADGE[m.sentiment ?? 'pending']
               const scBadge = m.socialCareTag ? SOCIAL_CARE_BADGE[m.socialCareTag] : null
@@ -755,7 +933,7 @@ export function OverviewTab({
                       </span>
                     ) : null}
                     <span style={{ opacity: 0.72 }}>
-                      {`${safeText(m.publishedDate)} · ${safeText(m.publisher)} · ${m.channelType === 'press' ? 'Báo chí' : 'MXH'}`}
+                      {`${formatVnDateTime(m.publishedAt, m.publishedDate)} · ${safeText(m.publisher)} · ${m.channelType === 'press' ? 'Báo chí' : 'MXH'}`}
                     </span>
                   </div>
 

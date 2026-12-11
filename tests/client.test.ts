@@ -8,11 +8,14 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   ActionsTab,
   CrisisAlertToast,
+  MENTION_SORT_LABELS,
   OverviewTab,
   ReportTab,
   SourcesTab,
+  formatVnDateTime,
   openInChat,
   resolveChecklistAction,
+  sortMentions,
 } from '../src/client/index.tsx'
 import type {
   AlertHistoryRecord,
@@ -1098,5 +1101,105 @@ describe('lib/client.js bundle & slot registration tests', () => {
     expect(html).toContain('https://tuoitre.vn/bai-moi-an-toan.htm')
     // Must never render javascript: hrefs
     expect(html).not.toContain('javascript:alert(1)')
+  })
+
+  it('formats Vietnam date+time deterministically under TZ=UTC and sorts mentions cleanly across all 4 modes', () => {
+    // formatVnDateTime deterministic +07:00 formatting
+    expect(formatVnDateTime('2026-12-11T01:45:00.000Z')).toBe('11/12/2026 · 08:45')
+    expect(formatVnDateTime('2026-12-10T17:00:00.000Z')).toBe('11/12/2026 · 00:00')
+    expect(formatVnDateTime('2026-12-09T09:05:00+07:00')).toBe('09/12/2026 · 09:05')
+    expect(formatVnDateTime(undefined, '2026-12-08')).toBe('08/12/2026')
+    expect(formatVnDateTime('invalid-date', '2026-12-07')).toBe('07/12/2026')
+    expect(formatVnDateTime(undefined, undefined)).toBe('—')
+
+    // sortMentions across all 4 modes
+    const olderCrisis: MentionWithOverride = {
+      ...SAMPLE_MENTION,
+      id: 'm-older-crisis',
+      title: 'Sự vụ cũ Cấp 1 ngày 08/12',
+      publishedAt: '2026-12-08T03:00:00.000Z', // 08/12/2026 · 10:00 VN
+      publishedDate: '2026-12-08',
+      crisisLevel: 1,
+      sentiment: 'negative',
+      publisherTier: 2,
+      engagementTotal: 120,
+    }
+    const newerNormal: MentionWithOverride = {
+      ...SAMPLE_MENTION,
+      id: 'm-newer-normal',
+      title: 'Tin mới Cấp 0 ngày 11/12',
+      publishedAt: '2026-12-11T01:45:00.000Z', // 11/12/2026 · 08:45 VN
+      publishedDate: '2026-12-11',
+      crisisLevel: 0,
+      sentiment: 'positive',
+      publisherTier: 3,
+      engagementTotal: 50,
+    }
+    const tier1HighEng: MentionWithOverride = {
+      ...SAMPLE_MENTION,
+      id: 'm-tier1-eng',
+      title: 'Báo lớn Tier 1 tương tác cao',
+      publishedAt: '2026-12-10T02:00:00.000Z', // 10/12/2026 · 09:00 VN
+      publishedDate: '2026-12-10',
+      crisisLevel: 0,
+      sentiment: 'neutral',
+      publisherTier: 1,
+      engagementTotal: 9500,
+    }
+
+    const input = [olderCrisis, tier1HighEng, newerNormal]
+    const newest = sortMentions(input, 'newest')
+    expect(newest.map((m) => m.id)).toEqual(['m-newer-normal', 'm-tier1-eng', 'm-older-crisis'])
+    // Pure: input order preserved
+    expect(input.map((m) => m.id)).toEqual(['m-older-crisis', 'm-tier1-eng', 'm-newer-normal'])
+
+    expect(sortMentions(input, 'crisis').map((m) => m.id)).toEqual([
+      'm-older-crisis',
+      'm-newer-normal',
+      'm-tier1-eng',
+    ])
+    expect(sortMentions(input, 'tier').map((m) => m.id)).toEqual([
+      'm-tier1-eng',
+      'm-older-crisis',
+      'm-newer-normal',
+    ])
+    expect(sortMentions(input, 'engagement').map((m) => m.id)).toEqual([
+      'm-tier1-eng',
+      'm-older-crisis',
+      'm-newer-normal',
+    ])
+
+    expect(MENTION_SORT_LABELS.newest).toBe('Mới nhất trước')
+    expect(MENTION_SORT_LABELS.crisis).toBe('Ưu tiên Rủi ro (Cấp 3 → 0)')
+    expect(MENTION_SORT_LABELS.tier).toBe('Báo lớn trước (Tier 1 → 3)')
+    expect(MENTION_SORT_LABELS.engagement).toBe('Tương tác cao nhất')
+
+    // OverviewTab UI verification
+    const h = React.createElement
+    const html = renderToStaticMarkup(
+      h(OverviewTab, {
+        initialData: {
+          ...SAMPLE_OVERVIEW,
+          clusters: [],
+          mentions: [olderCrisis, newerNormal],
+        },
+      }),
+    )
+
+    expect(html).toContain('aria-label="Sắp xếp luồng tin"')
+    expect(html).toContain('<option value="newest" selected="">Mới nhất trước</option>')
+    expect(html).toContain('Đang xếp: Mới nhất trước')
+    expect(html).toContain('Tin cần chú ý / Rủi ro (1)')
+    expect(html).toContain('Lọc toàn bộ tin rủi ro')
+    expect(html).toContain('11/12/2026 · 08:45')
+    expect(html).toContain('08/12/2026 · 10:00')
+
+    // Inside "Luồng tin bài chi tiết", the newer Cấp 0 article appears strictly before the older Cấp 1 article
+    const feedSection = html.slice(html.indexOf('Luồng tin bài chi tiết'))
+    expect(feedSection.indexOf('Tin mới Cấp 0 ngày 11/12')).toBeGreaterThan(-1)
+    expect(feedSection.indexOf('Sự vụ cũ Cấp 1 ngày 08/12')).toBeGreaterThan(-1)
+    expect(feedSection.indexOf('Tin mới Cấp 0 ngày 11/12')).toBeLessThan(
+      feedSection.indexOf('Sự vụ cũ Cấp 1 ngày 08/12'),
+    )
   })
 })

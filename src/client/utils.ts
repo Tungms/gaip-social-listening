@@ -3,6 +3,7 @@ import type {
   CrisisLevel,
   HandledStatus,
   MentionSource,
+  MentionWithOverride,
   Sentiment,
   SocialCareChannel,
   SocialCareTag,
@@ -350,4 +351,115 @@ export function quarterStartIso(isoDate: string): string {
   if (!y || !m) return isoDate
   const qMonth = Math.floor((m - 1) / 3) * 3 + 1
   return `${y}-${String(qMonth).padStart(2, '0')}-01`
+}
+
+const VN_DATE_TIME_FORMATTER = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Ho_Chi_Minh',
+  day: '2-digit',
+  month: '2-digit',
+  year: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+})
+
+function formatIsoDateFallback(raw?: string): string | null {
+  if (!raw) return null
+  const trimmed = raw.trim()
+  if (!trimmed || trimmed === 'null' || trimmed === 'undefined') return null
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(trimmed)
+  if (match) {
+    return `${match[3]}/${match[2]}/${match[1]}`
+  }
+  return trimmed
+}
+
+export function formatVnDateTime(publishedAt?: string, fallbackDate?: string): string {
+  if (publishedAt) {
+    const trimmed = publishedAt.trim()
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+      const formattedDateOnly = formatIsoDateFallback(trimmed)
+      if (formattedDateOnly) return formattedDateOnly
+    }
+    if (trimmed && trimmed !== 'null' && trimmed !== 'undefined') {
+      const ms = Date.parse(trimmed)
+      if (Number.isFinite(ms)) {
+        const parts = VN_DATE_TIME_FORMATTER.formatToParts(new Date(ms))
+        let day = ''
+        let month = ''
+        let year = ''
+        let hour = ''
+        let minute = ''
+        for (const p of parts) {
+          if (p.type === 'day') day = p.value
+          else if (p.type === 'month') month = p.value
+          else if (p.type === 'year') year = p.value
+          else if (p.type === 'hour') hour = p.value === '24' ? '00' : p.value
+          else if (p.type === 'minute') minute = p.value
+        }
+        if (day && month && year && hour && minute) {
+          return `${day}/${month}/${year} · ${hour}:${minute}`
+        }
+      }
+    }
+  }
+  return formatIsoDateFallback(fallbackDate) ?? '—'
+}
+
+export type MentionSortMode = 'newest' | 'crisis' | 'tier' | 'engagement'
+
+export const MENTION_SORT_LABELS: Record<MentionSortMode, string> = {
+  newest: 'Mới nhất trước',
+  crisis: 'Ưu tiên Rủi ro (Cấp 3 → 0)',
+  tier: 'Báo lớn trước (Tier 1 → 3)',
+  engagement: 'Tương tác cao nhất',
+}
+
+type SortableMention = Pick<
+  MentionWithOverride,
+  'publishedAt' | 'publishedDate' | 'crisisLevel' | 'publisherTier' | 'engagementTotal'
+>
+
+function parseMentionTimestampMs(m: SortableMention): number {
+  if (m.publishedAt) {
+    const ms = Date.parse(m.publishedAt)
+    if (Number.isFinite(ms)) return ms
+  }
+  if (m.publishedDate) {
+    const ms = Date.parse(`${m.publishedDate}T00:00:00+07:00`)
+    if (Number.isFinite(ms)) return ms
+  }
+  return Number.NEGATIVE_INFINITY
+}
+
+function compareNewestDesc(a: SortableMention, b: SortableMention): number {
+  const aMs = parseMentionTimestampMs(a)
+  const bMs = parseMentionTimestampMs(b)
+  if (aMs !== bMs) return bMs - aMs
+  const dateCmp = (b.publishedDate ?? '').localeCompare(a.publishedDate ?? '')
+  if (dateCmp !== 0) return dateCmp
+  return (b.crisisLevel ?? 0) - (a.crisisLevel ?? 0)
+}
+
+export function sortMentions<T extends SortableMention>(
+  mentions: readonly T[],
+  mode: MentionSortMode = 'newest',
+): T[] {
+  return [...mentions].sort((a, b) => {
+    if (mode === 'crisis') {
+      if (b.crisisLevel !== a.crisisLevel) return b.crisisLevel - a.crisisLevel
+      return compareNewestDesc(a, b)
+    }
+    if (mode === 'tier') {
+      if (a.publisherTier !== b.publisherTier) return a.publisherTier - b.publisherTier
+      return compareNewestDesc(a, b)
+    }
+    if (mode === 'engagement') {
+      const aEng = Number.isFinite(a.engagementTotal) ? a.engagementTotal : 0
+      const bEng = Number.isFinite(b.engagementTotal) ? b.engagementTotal : 0
+      if (bEng !== aEng) return bEng - aEng
+      return compareNewestDesc(a, b)
+    }
+    return compareNewestDesc(a, b)
+  })
 }
