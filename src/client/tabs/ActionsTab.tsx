@@ -2,6 +2,7 @@ import type React from 'react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   CaseChecklistItem,
+  CaseDraft,
   CaseStatus,
   ChecklistActionKind,
   ChecklistActionOutput,
@@ -85,12 +86,20 @@ const CHECKLIST_SAVED_BADGE_MS = 2000
 
 type ChecklistSyncState = 'idle' | 'saving' | 'saved' | 'error'
 
-type PendingOutputKind =
+/** Social care and opportunity output being generated; case actions are tracked per case. */
+type PendingOutputKind = 'social-reply' | 'opportunity-brief'
+
+type Notice = { tone: 'ok' | 'error' | 'info'; text: string }
+
+type CaseActionKey =
   | 'crisis-pack'
   | 'spread-radar'
   | 'webhook-preview'
-  | 'social-reply'
-  | 'opportunity-brief'
+  | 'webhook-send'
+  | 'attach-mentions'
+  | 'update-case'
+  | 'delete-case'
+  | `checklist:${string}`
 
 const RADAR_TREND_BADGE: Record<
   SpreadRadarTrend,
@@ -232,13 +241,28 @@ export function ActionsTab({
   const [loaded, setLoaded] = useState<boolean>(
     initialCases !== undefined || initialMentions !== undefined,
   )
-  // Output being generated, and the case or article it belongs to.
+  // Output being generated, and the article it belongs to.
   const [pendingOutput, setPendingOutput] = useState<{
     kind: PendingOutputKind
     targetId: string
   } | null>(null)
-  const [notice, setNotice] = useState<{ tone: 'ok' | 'error' | 'info'; text: string } | null>(null)
+  const [notice, setNotice] = useState<Notice | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
+
+  // A case request can finish after another case is selected, so its state is keyed by case id.
+  const [caseNotices, setCaseNotices] = useState<Record<string, Notice | null>>({})
+  const [caseBusy, setCaseBusy] = useState<Record<string, CaseActionKey[]>>({})
+  const setCaseNotice = useCallback((caseId: string, next: Notice | null) => {
+    setCaseNotices((prev) => ({ ...prev, [caseId]: next }))
+  }, [])
+  const startCaseAction = (caseId: string, key: CaseActionKey) => {
+    setCaseBusy((prev) => ({ ...prev, [caseId]: [...(prev[caseId] ?? []), key] }))
+    setCaseNotice(caseId, null)
+    setNotice(null)
+  }
+  const endCaseAction = (caseId: string, key: CaseActionKey) => {
+    setCaseBusy((prev) => ({ ...prev, [caseId]: (prev[caseId] ?? []).filter((k) => k !== key) }))
+  }
 
   // Branch A state
   const [selectedCaseId, setSelectedCaseId] = useState<string | null>(
@@ -247,17 +271,18 @@ export function ActionsTab({
   const [newCaseTitle, setNewCaseTitle] = useState('')
   const [newCaseSeverity, setNewCaseSeverity] = useState<CrisisLevel>(2)
   const [newCaseSummary, setNewCaseSummary] = useState('')
-  const [assigneeDraft, setAssigneeDraft] = useState('')
-  const [storedCrisisPack, setCrisisPack] = useState<CrisisPackOutput | null>(null)
+  const [ownerEdit, setOwnerEdit] = useState<{ caseId: string; value: string } | null>(null)
   const [spreadRadarByCase, setSpreadRadarByCase] = useState<Record<string, SpreadRadarResult>>({})
   const [discoveredByCase, setDiscoveredByCase] = useState<Record<string, MentionRecord[]>>({})
   const [checklistOutputsByCase, setChecklistOutputsByCase] = useState<
     Record<string, Record<string, ChecklistActionOutput>>
   >({})
   const [collapsedOutputs, setCollapsedOutputs] = useState<Record<string, boolean>>({})
-  const [busyChecklistItemId, setBusyChecklistItemId] = useState<string | null>(null)
-  const [copiedChecklistItemId, setCopiedChecklistItemId] = useState<string | null>(null)
-  const [webhookPreview, setWebhookPreview] = useState<string | null>(null)
+  const [copiedChecklistKey, setCopiedChecklistKey] = useState<string | null>(null)
+  // `request` is the alert the preview was built from; a preview of any other alert is not shown.
+  const [webhookPreviews, setWebhookPreviews] = useState<
+    Record<string, { request: string; text: string } | null>
+  >({})
   const [confirmDeleteCaseId, setConfirmDeleteCaseId] = useState<string | null>(null)
   const [checklistSyncStatus, setChecklistSyncStatus] = useState<Record<string, ChecklistSyncState>>({})
 
@@ -283,9 +308,6 @@ export function ActionsTab({
     navigationTarget?.mentionId ?? null,
   )
   const [oppOutputs, setOppOutputs] = useState<Record<string, OpportunityBriefOutput>>({})
-
-  // Drafts saved before v0.4.3 contain ISO dates; render, copy and chat use these views.
-  const crisisPack = useMemo(() => formatIsoDatesDeep(storedCrisisPack), [storedCrisisPack])
 
   useEffect(() => {
     if (!navigationTarget) return
@@ -376,22 +398,34 @@ export function ActionsTab({
     return formatIsoDatesDeep(local ? { ...hydrated, ...local } : hydrated)
   }, [selectedCase, checklistOutputsByCase])
 
+  // Drafts saved before v0.4.3 contain ISO dates; render, copy, chat and alerts use this view.
+  const crisisPack = useMemo<CrisisPackOutput | null>(() => {
+    const latest = [...(selectedCase?.drafts ?? [])].reverse().find((d) => d.kind === 'crisis_pack')
+    return latest?.kind === 'crisis_pack' ? formatIsoDatesDeep(latest.data) : null
+  }, [selectedCase?.drafts])
+
+  const alertContent = selectedCase
+    ? {
+        caseId: selectedCase.id,
+        clusterId: selectedCase.clusterId ?? selectedCase.id,
+        level: selectedCase.severity,
+        title: selectedCase.title,
+        summary: crisisPack?.incidentSummary ?? selectedCase.summary,
+      }
+    : null
+  const alertRequest = JSON.stringify(alertContent)
+  const storedPreview = selectedCase ? webhookPreviews[selectedCase.id] : null
+  const webhookPreview = storedPreview?.request === alertRequest ? storedPreview.text : null
+
+  const assigneeDraft =
+    ownerEdit && ownerEdit.caseId === selectedCase?.id
+      ? ownerEdit.value
+      : (selectedCase?.assignee ?? '')
+
   useEffect(() => {
     setConfirmDeleteCaseId(null)
-    if (!selectedCase) {
-      setCrisisPack(null)
-      return
-    }
-    setAssigneeDraft(selectedCase.assignee ?? '')
-    const latestCrisisDraft = [...selectedCase.drafts]
-      .reverse()
-      .find((d) => d.kind === 'crisis_pack')
-    if (latestCrisisDraft && latestCrisisDraft.kind === 'crisis_pack') {
-      setCrisisPack(latestCrisisDraft.data)
-    } else {
-      setCrisisPack(null)
-    }
-  }, [selectedCase?.id, selectedCase?.assignee, selectedCase?.drafts])
+    setOwnerEdit(null)
+  }, [selectedCase?.id])
 
   // Flush any pending debounced checklist saves on unmount so switching tabs never drops ticks
   useEffect(() => {
@@ -502,8 +536,7 @@ export function ActionsTab({
   }
 
   const handleDeleteCase = async (caseToDelete: IncidentCase) => {
-    setBusy('delete-case')
-    setNotice(null)
+    startCaseAction(caseToDelete.id, 'delete-case')
     // Cancel any pending debounced checklist save for this case
     const pendingTimer = debounceTimersRef.current.get(caseToDelete.id)
     if (pendingTimer !== undefined) {
@@ -524,30 +557,31 @@ export function ActionsTab({
         ? res.cases
         : cases.filter((c) => c.id !== caseToDelete.id)
       setCases(remaining)
-      setConfirmDeleteCaseId(null)
-      setWebhookPreview(null)
-      setSelectedCaseId(remaining[0]?.id ?? null)
+      setConfirmDeleteCaseId((prev) => (prev === caseToDelete.id ? null : prev))
+      setSelectedCaseId((prev) =>
+        prev === null || prev === caseToDelete.id ? (remaining[0]?.id ?? null) : prev,
+      )
       const openHigh = remaining.filter((c) => c.status !== 'resolved' && c.severity >= 2).length
       onOpenCasesChange?.(openHigh)
       notifyOpenCasesCount(openHigh)
       onChanged?.()
       setNotice({ tone: 'ok', text: `Đã xóa hồ sơ "${caseToDelete.title}".` })
     } catch (err) {
-      setNotice({
+      setCaseNotice(caseToDelete.id, {
         tone: 'error',
         text: err instanceof Error ? err.message : 'Xóa Hồ sơ sự vụ thất bại.',
       })
     } finally {
-      setBusy(null)
+      endCaseAction(caseToDelete.id, 'delete-case')
     }
   }
 
   const handleUpdateCaseField = async (patch: Partial<IncidentCase>) => {
     if (!selectedCase) return
-    setBusy('update-case')
-    setNotice(null)
+    const caseId = selectedCase.id
+    startCaseAction(caseId, 'update-case')
     try {
-      const res = await updateCase(selectedCase.id, patch)
+      const res = await updateCase(caseId, patch)
       if (res.case) {
         const savedCase = res.case
         setCases((prev) => {
@@ -563,14 +597,20 @@ export function ActionsTab({
       if (patch.status !== undefined || patch.severity !== undefined) {
         onChanged?.()
       }
-      setNotice({ tone: 'ok', text: 'Đã cập nhật Hồ sơ sự vụ.' })
+      if ('assignee' in patch) {
+        // Keep text typed after this save was sent.
+        setOwnerEdit((prev) =>
+          prev?.caseId === caseId && prev.value.trim() === (patch.assignee ?? '') ? null : prev,
+        )
+      }
+      setCaseNotice(caseId, { tone: 'ok', text: 'Đã cập nhật Hồ sơ sự vụ.' })
     } catch (err) {
-      setNotice({
+      setCaseNotice(caseId, {
         tone: 'error',
         text: err instanceof Error ? err.message : 'Cập nhật Hồ sơ sự vụ thất bại.',
       })
     } finally {
-      setBusy(null)
+      endCaseAction(caseId, 'update-case')
     }
   }
 
@@ -644,12 +684,12 @@ export function ActionsTab({
         )
       }
       setChecklistSyncStatus((prev) => ({ ...prev, [caseId]: 'error' }))
-      setNotice({
+      setCaseNotice(caseId, {
         tone: 'error',
         text: err instanceof Error ? err.message : 'Lưu checklist thất bại. Đã hoàn tác thay đổi.',
       })
     }
-  }, [])
+  }, [setCaseNotice])
 
   const handleToggleChecklist = (item: CaseChecklistItem) => {
     if (!selectedCase) return
@@ -705,34 +745,32 @@ export function ActionsTab({
 
   const handleRunSpreadRadar = async () => {
     if (!selectedCase) return
-    setBusy('spread-radar')
-    setPendingOutput({ kind: 'spread-radar', targetId: selectedCase.id })
-    setNotice(null)
+    const caseId = selectedCase.id
+    startCaseAction(caseId, 'spread-radar')
     try {
-      const res = await runSpreadRadar(selectedCase.id)
+      const res = await runSpreadRadar(caseId)
       setSpreadRadarByCase((prev) => ({
         ...prev,
-        [selectedCase.id]: res.radar,
+        [caseId]: res.radar,
       }))
       setDiscoveredByCase((prev) => ({
         ...prev,
-        [selectedCase.id]: res.discoveredMentions,
+        [caseId]: res.discoveredMentions,
       }))
       if (res.case) {
         mergeServerCasePreservingPendingChecklist(res.case)
       }
-      setNotice({
+      setCaseNotice(caseId, {
         tone: 'ok',
         text: `Đã quét độ lan truyền: phát hiện ${formatNumber(res.radar.totalRelated)} bài liên quan (${formatNumber(res.radar.newlyDiscoveredCount)} bài mới).`,
       })
     } catch (err) {
-      setNotice({
+      setCaseNotice(caseId, {
         tone: 'error',
         text: err instanceof Error ? err.message : 'Quét độ lan truyền thất bại.',
       })
     } finally {
-      setPendingOutput(null)
-      setBusy(null)
+      endCaseAction(caseId, 'spread-radar')
     }
   }
 
@@ -740,11 +778,11 @@ export function ActionsTab({
     if (!selectedCase || !spreadRadar) return
     const newlyDiscovered = spreadRadar.matchedMentions.filter((m) => !m.alreadyLinked)
     if (newlyDiscovered.length === 0) return
+    const caseId = selectedCase.id
 
-    setBusy('attach-mentions')
-    setNotice(null)
+    startCaseAction(caseId, 'attach-mentions')
     try {
-      const cachedFull = discoveredByCase[selectedCase.id] ?? []
+      const cachedFull = discoveredByCase[caseId] ?? []
       const cachedMap = new Map(cachedFull.map((m) => [m.id, m]))
       const payloadMentions: AttachMentionPayload[] = newlyDiscovered.map((m) => {
         const full = cachedMap.get(m.id)
@@ -774,7 +812,7 @@ export function ActionsTab({
         }
       })
 
-      const res = await attachMentionsToCase(selectedCase.id, payloadMentions)
+      const res = await attachMentionsToCase(caseId, payloadMentions)
       if (res.case) {
         mergeServerCasePreservingPendingChecklist(res.case)
         const latestRadar = [...res.case.drafts]
@@ -783,16 +821,16 @@ export function ActionsTab({
         if (latestRadar && latestRadar.kind === 'spread_radar') {
           setSpreadRadarByCase((prev) => ({
             ...prev,
-            [selectedCase.id]: latestRadar.data,
+            [caseId]: latestRadar.data,
           }))
         }
       } else {
         setSpreadRadarByCase((prev) => {
-          const current = prev[selectedCase.id] ?? spreadRadar
+          const current = prev[caseId] ?? spreadRadar
           if (!current) return prev
           return {
             ...prev,
-            [selectedCase.id]: {
+            [caseId]: {
               ...current,
               alreadyLinkedCount: current.totalRelated,
               newlyDiscoveredCount: 0,
@@ -801,29 +839,29 @@ export function ActionsTab({
           }
         })
       }
-      setNotice({
+      setCaseNotice(caseId, {
         tone: 'ok',
         text: `Đã gắn thêm ${formatNumber(res.attachedCount || newlyDiscovered.length)} bài mới vào Hồ sơ sự vụ.`,
       })
       onChanged?.()
     } catch (err) {
-      setNotice({
+      setCaseNotice(caseId, {
         tone: 'error',
         text: err instanceof Error ? err.message : 'Gắn bài mới vào Hồ sơ thất bại.',
       })
     } finally {
-      setBusy(null)
+      endCaseAction(caseId, 'attach-mentions')
     }
   }
 
   const handleRunChecklistAction = async (item: CaseChecklistItem) => {
     if (!selectedCase) return
+    const caseId = selectedCase.id
     const actionSpec = resolveChecklistAction(item)
-    setBusyChecklistItemId(item.id)
-    setNotice(null)
+    startCaseAction(caseId, `checklist:${item.id}`)
     try {
       const res = await runChecklistAction({
-        caseId: selectedCase.id,
+        caseId: caseId,
         checklistItemId: item.id,
         kind: actionSpec.kind,
       })
@@ -831,17 +869,17 @@ export function ActionsTab({
         const output = res.checklistOutput
         setChecklistOutputsByCase((prev) => ({
           ...prev,
-          [selectedCase.id]: {
-            ...(prev[selectedCase.id] ?? {}),
+          [caseId]: {
+            ...(prev[caseId] ?? {}),
             [item.id]: output,
           },
         }))
-        setCollapsedOutputs((prev) => ({ ...prev, [item.id]: false }))
+        setCollapsedOutputs((prev) => ({ ...prev, [`${caseId}/${item.id}`]: false }))
       }
       if (res.case) {
         mergeServerCasePreservingPendingChecklist(res.case)
       }
-      setNotice({
+      setCaseNotice(caseId, {
         tone: 'ok',
         text:
           actionSpec.kind === 'create_watchlist'
@@ -849,22 +887,22 @@ export function ActionsTab({
             : `Đã hoàn tất "${actionSpec.label}" cho bộ phận ${item.department}.`,
       })
     } catch (err) {
-      setNotice({
+      setCaseNotice(caseId, {
         tone: 'error',
         text: err instanceof Error ? err.message : 'Không thể thực thi trợ lý AI cho hạng mục checklist.',
       })
     } finally {
-      setBusyChecklistItemId(null)
+      endCaseAction(caseId, `checklist:${item.id}`)
     }
   }
 
-  const handleCopyChecklistOutput = async (itemId: string, text: string, label: string) => {
+  const handleCopyChecklistOutput = async (key: string, text: string, label: string) => {
     const ok = await copyToClipboard(text)
     if (ok) {
-      setCopiedChecklistItemId(itemId)
+      setCopiedChecklistKey(key)
       setTimeout(() => {
         if (mountedRef.current) {
-          setCopiedChecklistItemId((prev) => (prev === itemId ? null : prev))
+          setCopiedChecklistKey((prev) => (prev === key ? null : prev))
         }
       }, 2000)
     }
@@ -876,74 +914,75 @@ export function ActionsTab({
 
   const handleGenerateCrisisPack = async () => {
     if (!selectedCase) return
-    setBusy('crisis-pack')
-    setPendingOutput({ kind: 'crisis-pack', targetId: selectedCase.id })
-    setNotice(null)
+    const caseId = selectedCase.id
+    startCaseAction(caseId, 'crisis-pack')
     try {
       const res = await runAiAction({
         action: 'crisis_pack',
-        caseId: selectedCase.id,
+        caseId: caseId,
         clusterId: selectedCase.clusterId,
         mentionIds: selectedCase.mentionIds.length > 0 ? selectedCase.mentionIds : undefined,
         saveToCase: true,
         customContext: `${selectedCase.title}\n${selectedCase.summary}`,
       })
-      if (res.crisisPack) {
-        setCrisisPack(res.crisisPack)
+      const pack = res.crisisPack
+      if (pack) {
+        const draft: CaseDraft = res.draft ?? {
+          id: `draft-local-${Date.now()}`,
+          kind: 'crisis_pack',
+          createdAt: new Date().toISOString(),
+          data: pack,
+        }
+        setCases((prev) =>
+          prev.map((c) => (c.id === caseId ? { ...c, drafts: [...c.drafts, draft] } : c)),
+        )
       }
-      setPendingOutput(null)
-      setNotice({
+      endCaseAction(caseId, 'crisis-pack')
+      setCaseNotice(caseId, {
         tone: 'ok',
         text: 'Đã sinh Bộ Holding Statement & Q&A 5 phần và lưu vào Hồ sơ sự vụ.',
       })
       await loadAll()
     } catch (err) {
-      setNotice({
+      setCaseNotice(caseId, {
         tone: 'error',
         text: err instanceof Error ? err.message : 'Không thể sinh bộ phản ứng khủng hoảng.',
       })
     } finally {
-      setPendingOutput(null)
-      setBusy(null)
+      endCaseAction(caseId, 'crisis-pack')
     }
   }
 
   const handleWebhookAlert = async (dryRun: boolean) => {
-    if (!selectedCase) return
-    setBusy(dryRun ? 'webhook-preview' : 'webhook-send')
-    if (dryRun) setPendingOutput({ kind: 'webhook-preview', targetId: selectedCase.id })
-    setNotice(null)
+    if (!selectedCase || !alertContent) return
+    const caseId = selectedCase.id
+    const key = dryRun ? 'webhook-preview' : 'webhook-send'
+    startCaseAction(caseId, key)
     try {
-      const res = await postAlertAction({
-        action: 'send_webhook',
-        caseId: selectedCase.id,
-        clusterId: selectedCase.clusterId ?? selectedCase.id,
-        level: selectedCase.severity,
-        title: selectedCase.title,
-        summary: crisisPack?.incidentSummary ?? selectedCase.summary,
-        dryRun,
-      })
+      const res = await postAlertAction({ action: 'send_webhook', ...alertContent, dryRun })
       if (dryRun) {
-        setWebhookPreview(
+        const text =
           res.preview ??
-            `[${CRISIS_BADGE[selectedCase.severity].label}] ${selectedCase.title}\n${selectedCase.summary}`,
-        )
-        setNotice({ tone: 'info', text: 'Đã tạo bản xem trước cảnh báo Webhook (chưa gửi thật).' })
+          `[${CRISIS_BADGE[selectedCase.severity].label}] ${selectedCase.title}\n${selectedCase.summary}`
+        setWebhookPreviews((prev) => ({ ...prev, [caseId]: { request: alertRequest, text } }))
+        setCaseNotice(caseId, {
+          tone: 'info',
+          text: 'Đã tạo bản xem trước cảnh báo Webhook (chưa gửi thật).',
+        })
       } else {
-        setWebhookPreview(null)
-        setNotice({
+        setWebhookPreviews((prev) => ({ ...prev, [caseId]: null }))
+        setCaseNotice(caseId, {
           tone: 'ok',
           text: res.message ?? 'Đã gửi cảnh báo khủng hoảng ra Webhook thành công.',
         })
       }
     } catch (err) {
-      setNotice({
+      setCaseNotice(caseId, {
         tone: 'error',
         text: err instanceof Error ? err.message : 'Thao tác cảnh báo Webhook thất bại.',
       })
     } finally {
-      setPendingOutput(null)
-      setBusy(null)
+      endCaseAction(caseId, key)
     }
   }
 
@@ -1029,6 +1068,22 @@ export function ActionsTab({
   const isPending = (kind: PendingOutputKind, targetId: string | undefined) =>
     pendingOutput?.kind === kind && pendingOutput.targetId === targetId
 
+  const caseActions = (selectedCase && caseBusy[selectedCase.id]) || []
+  const caseRunning = (key: CaseActionKey) => caseActions.includes(key)
+  // Checklist actions only block each other; every other action blocks the case's buttons.
+  const checklistRunning = caseActions.some((key) => key.startsWith('checklist:'))
+  const caseLocked = caseActions.some((key) => !key.startsWith('checklist:'))
+  const caseNotice =
+    branch === 'crisis' && selectedCase ? (caseNotices[selectedCase.id] ?? null) : null
+  const renderNotice = (shown: Notice, dismiss: () => void) => (
+    <div key={shown.text} className="gaip-sl-notice" data-tone={shown.tone}>
+      <span>{shown.text}</span>
+      <button type="button" className="gaip-sl-btn gaip-sl-btn-sm" onClick={dismiss}>
+        Đóng
+      </button>
+    </div>
+  )
+
   return (
     <div className="gaip-view" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
       <div className="gaip-sl-topbar">
@@ -1077,18 +1132,14 @@ export function ActionsTab({
       </div>
 
       <Reveal open={notice !== null}>
-        {notice ? (
-          <div key={notice.text} className="gaip-sl-notice" data-tone={notice.tone}>
-            <span>{notice.text}</span>
-            <button
-              type="button"
-              className="gaip-sl-btn gaip-sl-btn-sm"
-              onClick={() => setNotice(null)}
-            >
-              Đóng
-            </button>
-          </div>
-        ) : null}
+        {notice ? renderNotice(notice, () => setNotice(null)) : null}
+      </Reveal>
+
+      {/* Keyed by case so a closing notice is never carried over to the next case. */}
+      <Reveal key={selectedCase?.id} open={caseNotice !== null}>
+        {caseNotice && selectedCase
+          ? renderNotice(caseNotice, () => setCaseNotice(selectedCase.id, null))
+          : null}
       </Reveal>
 
       {error ? (
@@ -1231,7 +1282,7 @@ export function ActionsTab({
                     <button
                       type="button"
                       className="gaip-sl-btn gaip-sl-btn-danger gaip-sl-btn-sm"
-                      disabled={busy !== null}
+                      disabled={caseLocked}
                       onClick={() =>
                         setConfirmDeleteCaseId((prev) =>
                           prev === selectedCase.id ? null : selectedCase.id,
@@ -1253,17 +1304,17 @@ export function ActionsTab({
                       <button
                         type="button"
                         className="gaip-sl-btn gaip-sl-btn-danger gaip-sl-btn-sm"
-                        disabled={busy !== null}
+                        disabled={caseLocked}
                         onClick={() => {
                           void handleDeleteCase(selectedCase)
                         }}
                       >
-                        {busy === 'delete-case' ? 'Đang xóa...' : 'Xác nhận xóa'}
+                        {caseRunning('delete-case') ? 'Đang xóa...' : 'Xác nhận xóa'}
                       </button>
                       <button
                         type="button"
                         className="gaip-sl-btn gaip-sl-btn-sm"
-                        disabled={busy !== null}
+                        disabled={caseLocked}
                         onClick={() => setConfirmDeleteCaseId(null)}
                       >
                         Hủy
@@ -1294,13 +1345,15 @@ export function ActionsTab({
                     className="gaip-sl-input"
                     placeholder="Người phụ trách (VD: Marcom Phú Quốc)"
                     value={assigneeDraft}
-                    onChange={(e) => setAssigneeDraft(e.target.value)}
+                    onChange={(e) =>
+                      setOwnerEdit({ caseId: selectedCase.id, value: e.target.value })
+                    }
                     style={{ minWidth: 200 }}
                   />
                   <button
                     type="button"
                     className="gaip-sl-btn"
-                    disabled={busy !== null}
+                    disabled={caseLocked}
                     onClick={() => {
                       void handleUpdateCaseField({ assignee: assigneeDraft.trim() || undefined })
                     }}
@@ -1313,31 +1366,31 @@ export function ActionsTab({
                   <button
                     type="button"
                     className="gaip-sl-btn gaip-sl-btn-primary"
-                    disabled={busy !== null}
+                    disabled={caseLocked}
                     onClick={() => {
                       void handleGenerateCrisisPack()
                     }}
                   >
-                    {busy === 'crisis-pack' ? <SpinnerIcon /> : null}
-                    {busy === 'crisis-pack'
+                    {caseRunning('crisis-pack') ? <SpinnerIcon /> : null}
+                    {caseRunning('crisis-pack')
                       ? 'Đang soạn Holding Statement & Q&A...'
                       : 'Soạn Holding Statement & Q&A'}
                   </button>
                   <button
                     type="button"
                     className="gaip-sl-btn"
-                    disabled={busy !== null}
+                    disabled={caseLocked}
                     onClick={() => {
                       void handleRunSpreadRadar()
                     }}
                   >
-                    {busy === 'spread-radar' ? <SpinnerIcon /> : null}
-                    {busy === 'spread-radar' ? 'Đang quét độ lan truyền...' : 'Quét độ lan truyền'}
+                    {caseRunning('spread-radar') ? <SpinnerIcon /> : null}
+                    {caseRunning('spread-radar') ? 'Đang quét độ lan truyền...' : 'Quét độ lan truyền'}
                   </button>
                   <button
                     type="button"
                     className="gaip-sl-btn"
-                    disabled={busy !== null}
+                    disabled={caseLocked}
                     onClick={() => {
                       void handleWebhookAlert(true)
                     }}
@@ -1347,7 +1400,7 @@ export function ActionsTab({
                   <button
                     type="button"
                     className="gaip-sl-btn gaip-sl-btn-danger"
-                    disabled={busy !== null}
+                    disabled={caseLocked}
                     onClick={() => {
                       void handleWebhookAlert(false)
                     }}
@@ -1356,7 +1409,7 @@ export function ActionsTab({
                   </button>
                 </div>
 
-                {isPending('spread-radar', selectedCase.id) ? (
+                {caseRunning('spread-radar') ? (
                   <div className="gaip-sl-draft-box gaip-drawer gaip-ai-bar" data-spread-radar-loading="true">
                     <RadarSweepSpinner label="Đang quét độ lan truyền vụ việc..." />
                   </div>
@@ -1386,13 +1439,13 @@ export function ActionsTab({
                         <button
                           type="button"
                           className="gaip-sl-btn gaip-sl-btn-primary gaip-sl-btn-sm"
-                          disabled={busy !== null}
+                          disabled={caseLocked}
                           onClick={() => {
                             void handleAttachDiscoveredMentions()
                           }}
                         >
-                          {busy === 'attach-mentions' ? <SpinnerIcon /> : null}
-                          {busy === 'attach-mentions'
+                          {caseRunning('attach-mentions') ? <SpinnerIcon /> : null}
+                          {caseRunning('attach-mentions')
                             ? 'Đang gắn bài...'
                             : `+ Gắn ${formatNumber(spreadRadar.newlyDiscoveredCount)} bài mới vào Hồ sơ này`}
                         </button>
@@ -1517,10 +1570,10 @@ export function ActionsTab({
                   </div>
                 ) : null}
 
-                {isPending('webhook-preview', selectedCase.id) ? (
+                {caseRunning('webhook-preview') ? (
                   <DraftSkeleton label="Đang tạo bản xem trước Webhook..." />
                 ) : null}
-                <Reveal open={Boolean(webhookPreview) && !isPending('webhook-preview', selectedCase.id)}>
+                <Reveal open={Boolean(webhookPreview) && !caseRunning('webhook-preview')}>
                 {webhookPreview ? (
                   <div className="gaip-sl-draft-box">
                     <strong>Xem trước nội dung cảnh báo Webhook (Chạy thử)</strong>
@@ -1573,9 +1626,10 @@ export function ActionsTab({
                       {selectedCase.checklist.map((item) => {
                         const actionSpec = resolveChecklistAction(item)
                         const rowOutput = checklistOutputs[item.id]
-                        const isCollapsed = collapsedOutputs[item.id] === true
-                        const isRowBusy = busyChecklistItemId === item.id
-                        const isRowCopied = copiedChecklistItemId === item.id
+                        const rowKey = `${selectedCase.id}/${item.id}`
+                        const isCollapsed = collapsedOutputs[rowKey] === true
+                        const isRowBusy = caseRunning(`checklist:${item.id}`)
+                        const isRowCopied = copiedChecklistKey === rowKey
                         return (
                           <div
                             key={item.id}
@@ -1624,7 +1678,7 @@ export function ActionsTab({
                                 type="button"
                                 className="gaip-sl-btn gaip-sl-btn-sm"
                                 data-checklist-action={actionSpec.kind}
-                                disabled={busyChecklistItemId !== null}
+                                disabled={checklistRunning}
                                 onClick={() => {
                                   void handleRunChecklistAction(item)
                                 }}
@@ -1659,7 +1713,7 @@ export function ActionsTab({
                                       className={`gaip-sl-btn gaip-sl-btn-sm${isRowCopied ? ' gaip-pop-in' : ''}`}
                                       onClick={() => {
                                         void handleCopyChecklistOutput(
-                                          item.id,
+                                          rowKey,
                                           rowOutput.copyText || rowOutput.contentMarkdown,
                                           rowOutput.title,
                                         )
@@ -1684,7 +1738,7 @@ export function ActionsTab({
                                       onClick={() => {
                                         setCollapsedOutputs((prev) => ({
                                           ...prev,
-                                          [item.id]: !isCollapsed,
+                                          [rowKey]: !isCollapsed,
                                         }))
                                       }}
                                     >
@@ -1763,7 +1817,7 @@ export function ActionsTab({
                   )}
                 </div>
 
-                {isPending('crisis-pack', selectedCase.id) ? (
+                {caseRunning('crisis-pack') ? (
                   <DraftSkeleton label="AI đang soạn Bộ Tài liệu Ứng phó Khủng hoảng (5 phần)..." />
                 ) : crisisPack ? (
                   <div className="gaip-sl-draft-box gaip-drawer">
