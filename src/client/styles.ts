@@ -1,34 +1,144 @@
 export const STYLE_ELEMENT_ID = 'gaip-social-listening-styles'
 
 export const DASHBOARD_CSS = `
-:root {
-  --gaip-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
-  --gaip-ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
-}
-
+:root,
 .gaip-sl-root {
   --gaip-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --gaip-ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
-  --sl-bg: var(--dsw-bg-primary, var(--dsw-surface-base, transparent));
-  --sl-surface: var(--dsw-bg-secondary, var(--dsw-surface-raised, rgba(128, 128, 128, 0.06)));
-  --sl-surface-hover: var(--dsw-bg-tertiary, rgba(128, 128, 128, 0.1));
-  --sl-border: var(--dsw-border-subtle, var(--dsw-border-default, rgba(128, 128, 128, 0.22)));
-  --sl-border-strong: var(--dsw-border-strong, rgba(128, 128, 128, 0.36));
-  --sl-fg: var(--dsw-text-primary, inherit);
-  --sl-fg-muted: var(--dsw-text-secondary, rgba(128, 128, 128, 0.85));
-  --sl-accent: var(--dsw-accent-primary, #2563eb);
-  --sl-accent-soft: rgba(37, 99, 235, 0.12);
-  --sl-danger: #dc2626;
-  --sl-warn: #d97706;
-  --sl-ok: #059669;
+  --sl-ease-out: var(--gaip-ease-out);
+
+  /* Light-mode defaults (WCAG AA >= 4.5:1) */
+  --sl-bg: transparent;
+  --sl-surface: rgba(15, 23, 42, 0.025);
+  --sl-surface-hover: rgba(15, 23, 42, 0.045);
+  --sl-control-bg: #ffffff;
+  --sl-control-hover-bg: #f8fafc;
+  --sl-option-bg: #ffffff;
+  --sl-border: rgba(15, 23, 42, 0.12);
+  --sl-border-strong: rgba(15, 23, 42, 0.2);
+  --sl-border-hover: rgba(15, 23, 42, 0.34);
+  --sl-text: inherit;
+  --sl-fg: var(--sl-text);
+  --sl-muted: rgba(15, 23, 42, 0.64);
+  --sl-fg-muted: var(--sl-muted);
+  --sl-accent: #2563eb;
+  --sl-accent-solid: #2563eb;
+  --sl-accent-bg: rgba(37, 99, 235, 0.1);
+  --sl-accent-soft: var(--sl-accent-bg);
+  --sl-accent-border: rgba(37, 99, 235, 0.28);
+  --sl-focus-ring: rgba(37, 99, 235, 0.22);
+
+  /* Semantic badge & status tokens — Light */
+  --sl-ok: #047857;
+  --sl-ok-bg: rgba(16, 185, 129, 0.12);
+  --sl-ok-border: rgba(16, 185, 129, 0.3);
+
+  --sl-warn: #b45309;
+  --sl-warn-bg: rgba(245, 158, 11, 0.14);
+  --sl-warn-border: rgba(245, 158, 11, 0.32);
+
+  --sl-orange: #c2410c;
+  --sl-orange-bg: rgba(249, 115, 22, 0.14);
+  --sl-orange-border: rgba(249, 115, 22, 0.32);
+
+  --sl-danger: #b91c1c;
+  --sl-danger-bg: rgba(239, 68, 68, 0.12);
+  --sl-danger-border: rgba(239, 68, 68, 0.32);
+
+  --sl-info: #1d4ed8;
+  --sl-info-bg: rgba(59, 130, 246, 0.12);
+  --sl-info-border: rgba(59, 130, 246, 0.3);
+
+  --sl-sky: #0369a1;
+  --sl-sky-bg: rgba(14, 165, 233, 0.12);
+  --sl-sky-border: rgba(14, 165, 233, 0.3);
+
+  --sl-purple: #7e22ce;
+  --sl-purple-bg: rgba(168, 85, 247, 0.14);
+  --sl-purple-border: rgba(168, 85, 247, 0.34);
+
+  --sl-neutral: #475569;
+  --sl-neutral-bg: rgba(100, 116, 139, 0.12);
+  --sl-neutral-border: rgba(100, 116, 139, 0.28);
+
+  --sl-toast-bg: #ffffff;
+  --sl-toast-shadow: 0 12px 28px rgba(15, 23, 42, 0.16);
+  --sl-select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 16 16' fill='none'%3E%3Cpath d='M4 6l4 4 4-4' stroke='%2352525b' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+
   --sl-radius: 12px;
   --sl-radius-sm: 8px;
+}
 
+body[data-ds-dark-theme],
+html[data-sg-style-dark],
+.dark,
+body[data-ds-dark-theme] .gaip-sl-root,
+html[data-sg-style-dark] .gaip-sl-root,
+.dark .gaip-sl-root {
+  --sl-bg: transparent;
+  --sl-surface: rgba(255, 255, 255, 0.035);
+  --sl-surface-hover: rgba(255, 255, 255, 0.06);
+  --sl-control-bg: #24221f;
+  --sl-control-hover-bg: #2c2925;
+  --sl-option-bg: #24221f;
+  --sl-border: rgba(255, 255, 255, 0.13);
+  --sl-border-strong: rgba(255, 255, 255, 0.22);
+  --sl-border-hover: rgba(255, 255, 255, 0.36);
+  --sl-text: inherit;
+  --sl-fg: var(--sl-text);
+  --sl-muted: rgba(255, 252, 245, 0.68);
+  --sl-fg-muted: var(--sl-muted);
+  --sl-accent: #60a5fa;
+  --sl-accent-solid: #2563eb;
+  --sl-accent-bg: rgba(96, 165, 250, 0.16);
+  --sl-accent-soft: var(--sl-accent-bg);
+  --sl-accent-border: rgba(96, 165, 250, 0.36);
+  --sl-focus-ring: rgba(96, 165, 250, 0.32);
+
+  /* Semantic badge & status tokens — Dark (WCAG AA >= 4.5:1 on #191714) */
+  --sl-ok: #34d399;
+  --sl-ok-bg: rgba(16, 185, 129, 0.16);
+  --sl-ok-border: rgba(52, 211, 153, 0.35);
+
+  --sl-warn: #fbbf24;
+  --sl-warn-bg: rgba(245, 158, 11, 0.18);
+  --sl-warn-border: rgba(251, 191, 36, 0.38);
+
+  --sl-orange: #fb923c;
+  --sl-orange-bg: rgba(249, 115, 22, 0.18);
+  --sl-orange-border: rgba(251, 146, 60, 0.38);
+
+  --sl-danger: #f87171;
+  --sl-danger-bg: rgba(239, 68, 68, 0.18);
+  --sl-danger-border: rgba(248, 113, 113, 0.4);
+
+  --sl-info: #93c5fd;
+  --sl-info-bg: rgba(59, 130, 246, 0.18);
+  --sl-info-border: rgba(147, 197, 253, 0.36);
+
+  --sl-sky: #38bdf8;
+  --sl-sky-bg: rgba(14, 165, 233, 0.18);
+  --sl-sky-border: rgba(56, 189, 248, 0.36);
+
+  --sl-purple: #c084fc;
+  --sl-purple-bg: rgba(168, 85, 247, 0.2);
+  --sl-purple-border: rgba(192, 132, 252, 0.4);
+
+  --sl-neutral: #cbd5e1;
+  --sl-neutral-bg: rgba(148, 163, 184, 0.18);
+  --sl-neutral-border: rgba(148, 163, 184, 0.34);
+
+  --sl-toast-bg: #24221f;
+  --sl-toast-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
+  --sl-select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 16 16' fill='none'%3E%3Cpath d='M4 6l4 4 4-4' stroke='%23d4d4d8' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+
+.gaip-sl-root {
   box-sizing: border-box;
   width: 100%;
   height: 100%;
   overflow-y: auto;
-  color: var(--sl-fg);
+  color: var(--sl-text);
   background: var(--sl-bg);
   font-size: 13px;
   line-height: 1.5;
@@ -41,18 +151,39 @@ export const DASHBOARD_CSS = `
   box-sizing: border-box;
 }
 
+.gaip-sl-root input[type='checkbox']:not(.gaip-check-input) {
+  accent-color: var(--sl-accent-solid);
+  width: 15px;
+  height: 15px;
+  cursor: pointer;
+  margin: 0;
+  flex-shrink: 0;
+}
+
+.gaip-sl-checkbox-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  cursor: pointer;
+  user-select: none;
+  min-height: 28px;
+}
+
 .gaip-sl-container {
   max-width: 1360px;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
   gap: 16px;
+  container-type: inline-size;
+  container-name: sl-panel;
 }
 
 .gaip-sl-topbar {
   display: flex;
   justify-content: space-between;
-  align-items: flex-start;
+  align-items: center;
   gap: 12px;
   flex-wrap: wrap;
 }
@@ -72,7 +203,11 @@ export const DASHBOARD_CSS = `
 
 .gaip-sl-subtitle {
   font-size: 12.5px;
-  opacity: 0.78;
+  color: var(--sl-muted);
+}
+
+.gaip-sl-muted {
+  color: var(--sl-muted);
 }
 
 .gaip-sl-actions-row {
@@ -85,10 +220,16 @@ export const DASHBOARD_CSS = `
 .gaip-sl-tabs {
   position: relative;
   display: flex;
-  gap: 4px;
+  gap: 2px;
   border-bottom: 1px solid var(--sl-border);
   padding-bottom: 0;
   overflow-x: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.gaip-sl-tabs::-webkit-scrollbar {
+  display: none;
 }
 
 .gaip-tab-indicator {
@@ -100,9 +241,9 @@ export const DASHBOARD_CSS = `
   background: var(--sl-accent);
   pointer-events: none;
   transition:
-    transform 240ms var(--gaip-ease-out),
-    width 240ms var(--gaip-ease-out),
-    opacity 180ms ease;
+    transform 220ms var(--gaip-ease-out),
+    width 220ms var(--gaip-ease-out),
+    opacity 160ms ease;
 }
 
 .gaip-sl-tab {
@@ -110,9 +251,8 @@ export const DASHBOARD_CSS = `
   border: none;
   border-bottom: 2px solid transparent;
   background: transparent;
-  color: var(--sl-fg);
-  opacity: 0.72;
-  padding: 10px 14px;
+  color: var(--sl-muted);
+  padding: 10px 10px;
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
@@ -120,15 +260,20 @@ export const DASHBOARD_CSS = `
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  transition: opacity 150ms ease, border-color 150ms ease, color 150ms ease;
+  flex-shrink: 0;
+  transition: border-color 150ms ease, color 150ms ease;
 }
 
 .gaip-sl-tab:hover {
-  opacity: 0.96;
+  color: var(--sl-text);
+}
+
+.gaip-sl-tab:focus-visible {
+  outline: none;
+  color: var(--sl-accent);
 }
 
 .gaip-sl-tab[data-active='true'] {
-  opacity: 1;
   border-bottom-color: var(--sl-accent);
   color: var(--sl-accent);
 }
@@ -151,22 +296,21 @@ export const DASHBOARD_CSS = `
   appearance: none;
   border: none;
   background: transparent;
-  color: var(--sl-fg);
+  color: var(--sl-muted);
   padding: 6px 12px;
   border-radius: 7px;
   font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
-  opacity: 0.76;
   transition:
-    background 180ms var(--gaip-ease-out),
-    color 180ms ease,
-    opacity 150ms ease,
+    background 160ms var(--gaip-ease-out),
+    color 160ms ease,
     transform 120ms var(--gaip-ease-out);
 }
 
 .gaip-sl-subtab:hover {
-  opacity: 0.96;
+  color: var(--sl-text);
+  background: var(--sl-surface-hover);
 }
 
 .gaip-sl-subtab:active {
@@ -174,15 +318,39 @@ export const DASHBOARD_CSS = `
 }
 
 .gaip-sl-subtab[data-active='true'] {
-  opacity: 1;
-  background: var(--sl-accent);
+  background: var(--sl-accent-solid);
   color: #ffffff;
 }
 
 .gaip-sl-kpi-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@container sl-panel (max-width: 680px) {
+  .gaip-sl-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container sl-panel (max-width: 400px) {
+  .gaip-sl-kpi-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@supports not (container-type: inline-size) {
+  @media (max-width: 960px) {
+    .gaip-sl-kpi-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  @media (max-width: 520px) {
+    .gaip-sl-kpi-grid {
+      grid-template-columns: 1fr;
+    }
+  }
 }
 
 .gaip-sl-card,
@@ -200,6 +368,11 @@ export const DASHBOARD_CSS = `
     box-shadow 160ms ease;
 }
 
+.gaip-sl-kpi-grid .gaip-sl-card {
+  padding: 13px 14px;
+  gap: 6px;
+}
+
 .gaip-sl-kpi-grid .gaip-sl-card:hover,
 .gaip-card:hover {
   transform: translateY(-1px);
@@ -209,26 +382,33 @@ export const DASHBOARD_CSS = `
 
 .gaip-sl-kpi-label {
   font-size: 12px;
-  opacity: 0.75;
+  color: var(--sl-muted);
   font-weight: 500;
 }
 
 .gaip-sl-kpi-value {
-  font-size: 26px;
+  font-size: 24px;
   font-weight: 700;
   line-height: 1.15;
   letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
 }
 
 .gaip-sl-kpi-hint {
   font-size: 11.5px;
-  opacity: 0.72;
+  color: var(--sl-muted);
 }
 
 .gaip-sl-charts-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr);
   gap: 12px;
+}
+
+@container sl-panel (max-width: 720px) {
+  .gaip-sl-charts-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 @media (max-width: 900px) {
@@ -239,9 +419,15 @@ export const DASHBOARD_CSS = `
 
 .gaip-sl-two-col {
   display: grid;
-  grid-template-columns: minmax(280px, 360px) minmax(0, 1fr);
+  grid-template-columns: minmax(260px, 340px) minmax(0, 1fr);
   gap: 14px;
   align-items: start;
+}
+
+@container sl-panel (max-width: 740px) {
+  .gaip-sl-two-col {
+    grid-template-columns: 1fr;
+  }
 }
 
 @media (max-width: 960px) {
@@ -261,49 +447,182 @@ export const DASHBOARD_CSS = `
   background: var(--sl-surface);
 }
 
-.gaip-sl-input,
-.gaip-sl-select,
-.gaip-sl-textarea {
+.gaip-sl-report-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--sl-radius);
+  border: 1px solid var(--sl-border);
+  background: var(--sl-surface);
+}
+
+.gaip-sl-report-toolbar-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.gaip-sl-input {
+  height: 34px;
+  box-sizing: border-box;
   border: 1px solid var(--sl-border-strong);
   border-radius: var(--sl-radius-sm);
-  background: transparent;
-  color: inherit;
-  padding: 6px 10px;
-  font-size: 12.5px;
+  background-color: var(--sl-control-bg);
+  color: var(--sl-text);
+  color-scheme: inherit;
+  padding: 0 11px;
+  font-size: 13px;
+  line-height: 1.25;
   font-family: inherit;
+  transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
+}
+
+.gaip-sl-input::placeholder {
+  color: var(--sl-muted);
+  opacity: 0.9;
+}
+
+.gaip-sl-input:hover:not(:disabled) {
+  border-color: var(--sl-border-hover);
+}
+
+.gaip-sl-input:focus-visible {
+  outline: none;
+  border-color: var(--sl-accent);
+  box-shadow: 0 0 0 2px var(--sl-focus-ring);
+}
+
+.gaip-sl-input:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.gaip-sl-input-sm {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.gaip-sl-select {
+  appearance: none;
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  height: 34px;
+  box-sizing: border-box;
+  border: 1px solid var(--sl-border-strong);
+  border-radius: var(--sl-radius-sm);
+  background-color: var(--sl-control-bg);
+  background-image: var(--sl-select-chevron);
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 14px 14px;
+  color: var(--sl-text);
+  padding: 0 32px 0 11px;
+  font-size: 13px;
+  line-height: 1.25;
+  font-family: inherit;
+  cursor: pointer;
+  transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
+}
+
+.gaip-sl-select:hover:not(:disabled) {
+  border-color: var(--sl-border-hover);
+  background-color: var(--sl-control-hover-bg);
+}
+
+.gaip-sl-select:focus-visible {
+  outline: none;
+  border-color: var(--sl-accent);
+  box-shadow: 0 0 0 2px var(--sl-focus-ring);
+}
+
+.gaip-sl-select:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.gaip-sl-select option {
+  background-color: var(--sl-option-bg);
+  color: var(--sl-text);
+}
+
+.gaip-sl-select-sm {
+  height: 28px;
+  font-size: 12px;
+  padding: 0 28px 0 9px;
+  background-position: right 8px center;
+  background-size: 13px 13px;
 }
 
 .gaip-sl-textarea {
   width: 100%;
   min-height: 72px;
   resize: vertical;
+  box-sizing: border-box;
+  border: 1px solid var(--sl-border-strong);
+  border-radius: var(--sl-radius-sm);
+  background-color: var(--sl-control-bg);
+  color: var(--sl-text);
+  padding: 8px 11px;
+  font-size: 13px;
+  line-height: 1.45;
+  font-family: inherit;
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.gaip-sl-textarea:hover:not(:disabled) {
+  border-color: var(--sl-border-hover);
+}
+
+.gaip-sl-textarea:focus-visible {
+  outline: none;
+  border-color: var(--sl-accent);
+  box-shadow: 0 0 0 2px var(--sl-focus-ring);
 }
 
 .gaip-sl-btn,
 .gaip-btn {
   appearance: none;
+  height: 34px;
+  box-sizing: border-box;
   border: 1px solid var(--sl-border-strong);
   border-radius: var(--sl-radius-sm);
-  background: transparent;
-  color: inherit;
-  padding: 6px 12px;
-  font-size: 12.5px;
+  background-color: var(--sl-control-bg);
+  color: var(--sl-text);
+  padding: 0 12px;
+  font-size: 13px;
   font-weight: 600;
+  font-family: inherit;
+  line-height: 1.2;
+  text-decoration: none;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
   white-space: nowrap;
   transition:
     transform 120ms var(--gaip-ease-out),
-    background 150ms ease,
+    background-color 150ms ease,
     border-color 150ms ease,
+    color 150ms ease,
+    box-shadow 150ms ease,
     filter 150ms ease;
 }
 
 .gaip-sl-btn:hover:not(:disabled),
 .gaip-btn:hover:not(:disabled) {
-  background: var(--sl-surface-hover);
+  border-color: var(--sl-border-hover);
+  background-color: var(--sl-control-hover-bg);
+}
+
+.gaip-sl-btn:focus-visible,
+.gaip-btn:focus-visible {
+  outline: none;
+  border-color: var(--sl-accent);
+  box-shadow: 0 0 0 2px var(--sl-focus-ring);
 }
 
 .gaip-sl-btn:active:not(:disabled),
@@ -317,25 +636,44 @@ export const DASHBOARD_CSS = `
 }
 
 .gaip-sl-btn-primary {
-  background: var(--sl-accent);
-  border-color: var(--sl-accent);
+  background-color: var(--sl-accent-solid);
+  border-color: var(--sl-accent-solid);
   color: #ffffff;
 }
 
 .gaip-sl-btn-primary:hover:not(:disabled) {
-  filter: brightness(1.06);
-  background: var(--sl-accent);
+  filter: brightness(1.07);
+  background-color: var(--sl-accent-solid);
+  border-color: var(--sl-accent-solid);
 }
 
 .gaip-sl-btn-danger {
-  border-color: rgba(220, 38, 38, 0.45);
-  color: #dc2626;
-  background: rgba(220, 38, 38, 0.08);
+  border-color: var(--sl-danger-border);
+  color: var(--sl-danger);
+  background-color: var(--sl-danger-bg);
+}
+
+.gaip-sl-btn-danger:hover:not(:disabled) {
+  filter: brightness(1.05);
+  border-color: var(--sl-danger);
+  background-color: var(--sl-danger-bg);
+}
+
+.gaip-sl-btn-active {
+  border-color: var(--sl-accent-border);
+  background-color: var(--sl-accent-bg);
+  color: var(--sl-accent);
+}
+
+.gaip-sl-btn-active:hover:not(:disabled) {
+  border-color: var(--sl-accent);
+  background-color: var(--sl-accent-bg);
 }
 
 .gaip-sl-btn-sm {
-  padding: 4px 9px;
-  font-size: 11.5px;
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12px;
 }
 
 .gaip-sl-badge {
@@ -346,6 +684,7 @@ export const DASHBOARD_CSS = `
   border-radius: 999px;
   font-size: 11px;
   font-weight: 600;
+  line-height: 1.35;
   border: 1px solid transparent;
   white-space: nowrap;
 }
@@ -371,24 +710,25 @@ export const DASHBOARD_CSS = `
   justify-content: space-between;
   align-items: center;
   gap: 10px;
-  animation: gaip-toast-in 240ms var(--gaip-ease-spring) both;
+  animation: gaip-toast-in 200ms var(--gaip-ease-out) both;
 }
 
 .gaip-sl-notice[data-tone='error'] {
-  border-color: rgba(220, 38, 38, 0.45);
-  background: rgba(239, 68, 68, 0.1);
-  color: #b91c1c;
+  border-color: var(--sl-danger-border);
+  background: var(--sl-danger-bg);
+  color: var(--sl-danger);
 }
 
 .gaip-sl-notice[data-tone='ok'] {
-  border-color: rgba(5, 150, 105, 0.4);
-  background: rgba(16, 185, 129, 0.1);
-  color: #047857;
+  border-color: var(--sl-ok-border);
+  background: var(--sl-ok-bg);
+  color: var(--sl-ok);
 }
 
 .gaip-sl-notice[data-tone='info'] {
-  border-color: rgba(37, 99, 235, 0.35);
-  background: rgba(37, 99, 235, 0.08);
+  border-color: var(--sl-info-border);
+  background: var(--sl-info-bg);
+  color: var(--sl-info);
 }
 
 .gaip-sl-list {
@@ -405,11 +745,12 @@ export const DASHBOARD_CSS = `
   flex-direction: column;
   gap: 8px;
   background: transparent;
+  overflow-wrap: anywhere;
   transition:
-    transform 160ms var(--gaip-ease-out),
-    border-color 160ms ease,
-    background 160ms ease,
-    box-shadow 160ms ease;
+    transform 150ms var(--gaip-ease-out),
+    border-color 150ms ease,
+    background-color 150ms ease,
+    box-shadow 150ms ease;
 }
 
 .gaip-sl-item:hover {
@@ -419,7 +760,7 @@ export const DASHBOARD_CSS = `
 
 .gaip-sl-item[data-selected='true'] {
   border-color: var(--sl-accent);
-  background: var(--sl-accent-soft);
+  background-color: var(--sl-accent-bg);
 }
 
 .gaip-sl-meta-row {
@@ -428,6 +769,77 @@ export const DASHBOARD_CSS = `
   align-items: center;
   flex-wrap: wrap;
   font-size: 11.5px;
+}
+
+.gaip-sl-wl-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.gaip-sl-wl-form-row1 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.gaip-sl-wl-form-row2 {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.gaip-sl-wl-form-row2 .gaip-sl-input {
+  flex: 1;
+  min-width: 0;
+}
+
+@container sl-panel (max-width: 560px) {
+  .gaip-sl-wl-form-row1 {
+    grid-template-columns: 1fr;
+  }
+  .gaip-sl-wl-form-row2 {
+    flex-wrap: wrap;
+  }
+}
+
+.gaip-sl-wl-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 14px;
+}
+
+.gaip-sl-wl-info {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.gaip-sl-wl-actions {
+  flex-shrink: 0;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.gaip-sl-sentiment-bar {
+  width: 100%;
+  height: 10px;
+  border-radius: 999px;
+  overflow: hidden;
+  display: flex;
+  background: var(--sl-surface-hover);
+  gap: 2px;
+}
+
+.gaip-sentiment-seg {
+  height: 100%;
+  min-width: 3px;
+  transition: width 420ms var(--sl-ease-out);
 }
 
 .gaip-sl-accordion-header-row {
@@ -456,7 +868,7 @@ export const DASHBOARD_CSS = `
   font: inherit;
   font-size: 13px;
   user-select: none;
-  transition: background 0.15s ease;
+  transition: background 150ms ease;
 }
 
 .gaip-sl-accordion-trigger:hover {
@@ -475,9 +887,9 @@ export const DASHBOARD_CSS = `
   text-align: center;
   font-size: 11px;
   line-height: 1;
-  opacity: 0.72;
+  color: var(--sl-muted);
   flex-shrink: 0;
-  transition: transform 220ms var(--gaip-ease-out), opacity 180ms ease;
+  transition: transform 200ms var(--gaip-ease-out), color 160ms ease;
 }
 
 .gaip-accordion-chevron[data-open='true'] {
@@ -486,7 +898,6 @@ export const DASHBOARD_CSS = `
 
 .gaip-sl-accordion-chevron[data-collapsed='true'] {
   transform: translateX(1px);
-  opacity: 0.88;
 }
 
 .gaip-collapsible {
@@ -494,8 +905,8 @@ export const DASHBOARD_CSS = `
   grid-template-rows: 1fr;
   opacity: 1;
   transition:
-    grid-template-rows 260ms var(--gaip-ease-out),
-    opacity 220ms ease;
+    grid-template-rows 220ms var(--gaip-ease-out),
+    opacity 180ms ease;
 }
 
 .gaip-collapsible[data-open='false'] {
@@ -513,30 +924,52 @@ export const DASHBOARD_CSS = `
   font-weight: 600;
   text-decoration: underline;
   text-underline-offset: 2px;
+  overflow-wrap: anywhere;
+}
+
+.gaip-sl-link:hover {
+  color: var(--sl-accent);
 }
 
 .gaip-sl-table-wrap {
   width: 100%;
   overflow-x: auto;
+  border: 1px solid var(--sl-border);
+  border-radius: 10px;
 }
 
 .gaip-sl-table {
   width: 100%;
   border-collapse: collapse;
   font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
 }
 
 .gaip-sl-table th,
 .gaip-sl-table td {
-  padding: 8px 10px;
+  padding: 9px 12px;
   text-align: left;
   border-bottom: 1px solid var(--sl-border);
 }
 
+.gaip-sl-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
 .gaip-sl-table th {
   font-weight: 600;
-  opacity: 0.82;
+  color: var(--sl-muted);
+  background: var(--sl-surface);
   white-space: nowrap;
+}
+
+.gaip-sl-table tbody tr:hover {
+  background: var(--sl-surface-hover);
+}
+
+.gaip-sl-table .gaip-sl-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 
 .gaip-sl-empty {
@@ -544,7 +977,7 @@ export const DASHBOARD_CSS = `
   border-radius: var(--sl-radius);
   padding: 24px 16px;
   text-align: center;
-  opacity: 0.78;
+  color: var(--sl-muted);
   font-size: 13px;
 }
 
@@ -578,10 +1011,10 @@ export const DASHBOARD_CSS = `
 .gaip-sl-toast-box {
   pointer-events: auto;
   border-radius: 12px;
-  border: 1px solid rgba(220, 38, 38, 0.45);
-  background: var(--dsw-bg-elevated, var(--dsw-bg-primary, #1f2937));
-  color: var(--dsw-text-primary, #f9fafb);
-  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.28);
+  border: 1px solid var(--sl-danger-border);
+  background: var(--sl-toast-bg);
+  color: var(--sl-text);
+  box-shadow: var(--sl-toast-shadow);
   padding: 12px 14px;
   display: flex;
   flex-direction: column;
@@ -602,13 +1035,14 @@ export const DASHBOARD_CSS = `
 .gaip-sl-pre {
   white-space: pre-wrap;
   word-break: break-word;
+  overflow-wrap: anywhere;
   margin: 0;
   font-family: inherit;
   font-size: 12.5px;
   line-height: 1.55;
 }
 
-/* === v0.4.0 Motion Design System === */
+/* === Motion Design System === */
 
 @keyframes gaip-pulse-ring {
   0% {
@@ -656,7 +1090,7 @@ export const DASHBOARD_CSS = `
 @keyframes gaip-tab-enter {
   from {
     opacity: 0;
-    transform: translateY(6px);
+    transform: translateY(4px);
   }
   to {
     opacity: 1;
@@ -665,13 +1099,13 @@ export const DASHBOARD_CSS = `
 }
 
 .gaip-tab-panel {
-  animation: gaip-tab-enter 220ms var(--gaip-ease-out) both;
+  animation: gaip-tab-enter 180ms var(--gaip-ease-out) both;
 }
 
 @keyframes gaip-stagger-in {
   from {
     opacity: 0;
-    transform: translateY(6px);
+    transform: translateY(4px);
   }
   to {
     opacity: 1;
@@ -680,8 +1114,8 @@ export const DASHBOARD_CSS = `
 }
 
 .gaip-stagger-item {
-  animation: gaip-stagger-in 240ms var(--gaip-ease-out) both;
-  animation-delay: calc(min(var(--gaip-i, 0), 10) * 32ms);
+  animation: gaip-stagger-in 200ms var(--gaip-ease-out) both;
+  animation-delay: calc(min(var(--gaip-i, 0), 6) * 24ms);
 }
 
 @keyframes gaip-shimmer {
@@ -797,8 +1231,8 @@ export const DASHBOARD_CSS = `
 .gaip-chart-bar {
   transform-box: fill-box;
   transform-origin: bottom;
-  animation: gaip-bar-grow 420ms var(--gaip-ease-out) both;
-  animation-delay: calc(min(var(--gaip-i, 0), 14) * 26ms);
+  animation: gaip-bar-grow 360ms var(--gaip-ease-out) both;
+  animation-delay: calc(min(var(--gaip-i, 0), 8) * 20ms);
 }
 
 @keyframes gaip-line-draw {
@@ -813,7 +1247,7 @@ export const DASHBOARD_CSS = `
 .gaip-chart-line {
   stroke-dasharray: 1;
   stroke-dashoffset: 0;
-  animation: gaip-line-draw 680ms var(--gaip-ease-out) both;
+  animation: gaip-line-draw 560ms var(--gaip-ease-out) both;
 }
 
 @keyframes gaip-spike-pulse {
@@ -831,16 +1265,10 @@ export const DASHBOARD_CSS = `
   animation: gaip-spike-pulse 1.8s var(--gaip-ease-out) infinite;
 }
 
-.gaip-sentiment-seg {
-  transition:
-    width 450ms var(--gaip-ease-out),
-    x 450ms var(--gaip-ease-out);
-}
-
 @keyframes gaip-pop-in {
   from {
     opacity: 0;
-    transform: scale(0.95);
+    transform: scale(0.96);
   }
   to {
     opacity: 1;
@@ -849,7 +1277,7 @@ export const DASHBOARD_CSS = `
 }
 
 .gaip-pop-in {
-  animation: gaip-pop-in 240ms var(--gaip-ease-spring) both;
+  animation: gaip-pop-in 200ms var(--gaip-ease-out) both;
 }
 
 @keyframes gaip-flash-up {
@@ -922,7 +1350,7 @@ export const DASHBOARD_CSS = `
   margin-top: 2px;
   border-radius: 4px;
   border: 1.5px solid var(--sl-border-strong);
-  background: transparent;
+  background: var(--sl-control-bg);
   flex-shrink: 0;
   transition:
     background 160ms var(--gaip-ease-out),
@@ -936,15 +1364,15 @@ export const DASHBOARD_CSS = `
 }
 
 .gaip-check-box[data-checked='true'] {
-  background: var(--sl-ok, #059669);
-  border-color: var(--sl-ok, #059669);
+  background: var(--sl-ok);
+  border-color: var(--sl-ok);
   transform: scale(1.04);
 }
 
 .gaip-check-tick {
   stroke-dasharray: 20;
   stroke-dashoffset: 20;
-  transition: stroke-dashoffset 220ms var(--gaip-ease-out);
+  transition: stroke-dashoffset 200ms var(--gaip-ease-out);
 }
 
 .gaip-check-box[data-checked='true'] .gaip-check-tick {
@@ -957,19 +1385,19 @@ export const DASHBOARD_CSS = `
   background-position: 0 55%;
   background-size: 0% 1.25px;
   transition:
-    background-size 220ms var(--gaip-ease-out),
-    opacity 180ms ease;
+    background-size 200ms var(--gaip-ease-out),
+    color 160ms ease;
 }
 
 .gaip-check-text[data-done='true'] {
   background-size: 100% 1.25px;
-  opacity: 0.68;
+  color: var(--sl-muted);
 }
 
 @keyframes gaip-drawer-in {
   from {
     opacity: 0;
-    transform: translateY(-4px);
+    transform: translateY(-3px);
   }
   to {
     opacity: 1;
@@ -978,13 +1406,13 @@ export const DASHBOARD_CSS = `
 }
 
 .gaip-drawer {
-  animation: gaip-drawer-in 210ms var(--gaip-ease-out) both;
+  animation: gaip-drawer-in 180ms var(--gaip-ease-out) both;
 }
 
 @keyframes gaip-toast-in {
   from {
     opacity: 0;
-    transform: translateY(10px) scale(0.97);
+    transform: translateY(8px) scale(0.98);
   }
   to {
     opacity: 1;
@@ -993,7 +1421,7 @@ export const DASHBOARD_CSS = `
 }
 
 .gaip-toast-card {
-  animation: gaip-toast-in 280ms var(--gaip-ease-spring) both;
+  animation: gaip-toast-in 220ms var(--gaip-ease-out) both;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1026,6 +1454,9 @@ export const DASHBOARD_CSS = `
   .gaip-sl-item,
   .gaip-sl-btn,
   .gaip-btn,
+  .gaip-sl-input,
+  .gaip-sl-select,
+  .gaip-sl-textarea,
   .gaip-sl-accordion-chevron,
   .gaip-accordion-chevron,
   .gaip-collapsible,

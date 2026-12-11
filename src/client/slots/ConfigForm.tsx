@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react'
+import { mountDashboardStyles, STYLE_ELEMENT_ID } from '../styles.ts'
 import type { ClientContext, CredentialDescriptor } from '../types.ts'
 import { unwrapRemoteResult } from '../utils.ts'
 
@@ -83,6 +84,9 @@ export function ConfigEditorView({ ctx, compact = false }: ConfigEditorProps): R
   }, [credentialsApi])
 
   useEffect(() => {
+    if (typeof document !== 'undefined' && document.head && !document.getElementById(STYLE_ELEMENT_ID)) {
+      mountDashboardStyles()
+    }
     void refresh()
     if (ctx?.remote && typeof ctx.remote.$on === 'function') {
       return ctx.remote.$on('credentials/reference-updated', () => {
@@ -167,7 +171,7 @@ export function ConfigEditorView({ ctx, compact = false }: ConfigEditorProps): R
     >
       <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
         <strong style={{ fontSize: '14px' }}>Kết nối nguồn dữ liệu &amp; Kênh cảnh báo</strong>
-        <span style={{ opacity: 0.78 }}>
+        <span className="gaip-sl-muted" style={{ color: 'var(--sl-muted)' }}>
           Nguồn RSS báo chí Việt Nam và Google News hoạt động ngay không cần khóa. Nhập thêm các khóa
           dưới đây để mở rộng mạng xã hội và gửi cảnh báo tự động trên GenAI Platform.
         </span>
@@ -175,13 +179,8 @@ export function ConfigEditorView({ ctx, compact = false }: ConfigEditorProps): R
 
       {notice ? (
         <div
-          style={{
-            padding: '8px 10px',
-            borderRadius: '6px',
-            border: notice.type === 'error' ? '1px solid #fecaca' : '1px solid #a7f3d0',
-            background: notice.type === 'error' ? '#fef2f2' : '#ecfdf5',
-            color: notice.type === 'error' ? '#991b1b' : '#065f46',
-          }}
+          className="gaip-sl-notice"
+          data-tone={notice.type === 'error' ? 'error' : 'ok'}
         >
           {notice.text}
         </div>
@@ -197,8 +196,9 @@ export function ConfigEditorView({ ctx, compact = false }: ConfigEditorProps): R
           <div
             key={field.ref}
             style={{
-              border: '1px solid rgba(128,128,128,0.22)',
-              borderRadius: '8px',
+              border: '1px solid var(--sl-border, rgba(128,128,128,0.22))',
+              borderRadius: 'var(--sl-radius-sm, 8px)',
+              background: 'var(--sl-surface, transparent)',
               padding: '10px 12px',
               display: 'flex',
               flexDirection: 'column',
@@ -216,24 +216,33 @@ export function ConfigEditorView({ ctx, compact = false }: ConfigEditorProps): R
             >
               <strong>{field.label}</strong>
               <span
-                style={{
-                  fontSize: '11px',
-                  padding: '2px 8px',
-                  borderRadius: '999px',
-                  background: configured ? '#ecfdf5' : '#f3f4f6',
-                  color: configured ? '#047857' : '#4b5563',
-                  border: configured ? '1px solid #a7f3d0' : '1px solid #e5e7eb',
-                }}
+                className="gaip-sl-badge"
+                style={
+                  configured
+                    ? {
+                        background: 'var(--sl-ok-bg)',
+                        color: 'var(--sl-ok)',
+                        borderColor: 'var(--sl-ok-border)',
+                      }
+                    : {
+                        background: 'var(--sl-neutral-bg)',
+                        color: 'var(--sl-neutral)',
+                        borderColor: 'var(--sl-neutral-border)',
+                      }
+                }
               >
                 {configured ? `Đã cấu hình${info.source ? ` · ${info.source}` : ''}` : 'Chưa cấu hình'}
               </span>
             </div>
 
-            <div style={{ opacity: 0.72, fontSize: '12px' }}>{field.hint}</div>
+            <div className="gaip-sl-muted" style={{ fontSize: '12px', color: 'var(--sl-muted)' }}>
+              {field.hint}
+            </div>
 
-            <div style={{ display: 'flex', gap: '8px', alignItems: 'center', marginTop: '2px' }}>
+            <div style={{ display: 'flex', gap: '8px', alignItems: 'center', marginTop: '2px', flexWrap: 'wrap' }}>
               <input
                 type="password"
+                className="gaip-sl-input"
                 value={drafts[field.ref] ?? ''}
                 placeholder={configured && info.masked ? `Hiện tại: ${info.masked}` : field.placeholder}
                 disabled={!writable || isBusy}
@@ -244,27 +253,14 @@ export function ConfigEditorView({ ctx, compact = false }: ConfigEditorProps): R
                 style={{
                   flex: 1,
                   minWidth: '180px',
-                  padding: '6px 10px',
-                  borderRadius: '6px',
-                  border: '1px solid rgba(128,128,128,0.32)',
-                  background: 'transparent',
-                  color: 'inherit',
-                  fontSize: '12px',
                 }}
               />
               <button
                 type="button"
+                className="gaip-sl-btn"
                 disabled={!writable || isBusy}
                 onClick={() => {
                   void handleSave(field.ref)
-                }}
-                style={{
-                  padding: '6px 12px',
-                  borderRadius: '6px',
-                  border: '1px solid rgba(128,128,128,0.35)',
-                  cursor: isBusy ? 'wait' : 'pointer',
-                  fontSize: '12px',
-                  fontWeight: 500,
                 }}
               >
                 {isBusy ? 'Đang lưu...' : 'Lưu'}
@@ -272,18 +268,10 @@ export function ConfigEditorView({ ctx, compact = false }: ConfigEditorProps): R
               {configured && writable ? (
                 <button
                   type="button"
+                  className="gaip-sl-btn gaip-sl-btn-danger"
                   disabled={isBusy}
                   onClick={() => {
                     void handleUnset(field.ref)
-                  }}
-                  style={{
-                    padding: '6px 10px',
-                    borderRadius: '6px',
-                    border: '1px solid #fecaca',
-                    background: '#fef2f2',
-                    color: '#b91c1c',
-                    cursor: isBusy ? 'wait' : 'pointer',
-                    fontSize: '12px',
                   }}
                 >
                   Xóa

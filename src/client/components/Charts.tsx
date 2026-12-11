@@ -16,7 +16,7 @@ export function DailyTrendChart({
       <div className="gaip-sl-card">
         <div className="gaip-sl-meta-row" style={{ justifyContent: 'space-between' }}>
           <strong>Xu hướng theo ngày đăng gốc (+07:00)</strong>
-          <span style={{ opacity: 0.72 }}>Báo chí vs Mạng xã hội</span>
+          <span className="gaip-sl-muted">Báo chí vs Mạng xã hội</span>
         </div>
         <div className="gaip-sl-empty">Chưa có dữ liệu chuỗi ngày để vẽ biểu đồ.</div>
       </div>
@@ -30,10 +30,10 @@ export function DailyTrendChart({
   const spikeThreshold = Math.max(3, avgVal * spikeMultiplier)
 
   const width = 560
-  const height = 188
+  const height = 196
   const padLeft = 34
   const padRight = 14
-  const padTop = 18
+  const padTop = 26
   const padBottom = 34
   const plotW = width - padLeft - padRight
   const plotH = height - padTop - padBottom
@@ -86,8 +86,7 @@ export function DailyTrendChart({
                 x2={width - padRight}
                 y1={y}
                 y2={y}
-                stroke="currentColor"
-                strokeOpacity={0.14}
+                stroke="var(--sl-border, rgba(128,128,128,0.2))"
                 strokeDasharray={ratio === 0 ? undefined : '3 3'}
               />
               <text
@@ -95,8 +94,7 @@ export function DailyTrendChart({
                 y={y + 4}
                 textAnchor="end"
                 fontSize={10}
-                fill="currentColor"
-                opacity={0.65}
+                fill="var(--sl-muted, currentColor)"
               >
                 {tickVal}
               </text>
@@ -148,7 +146,7 @@ export function DailyTrendChart({
                 <g>
                   <circle
                     cx={x + barW / 2}
-                    cy={Math.max(8, ySocial - 6)}
+                    cy={Math.max(12, ySocial - 7)}
                     r={4}
                     fill="none"
                     stroke="#ef4444"
@@ -157,7 +155,7 @@ export function DailyTrendChart({
                   />
                   <circle
                     cx={x + barW / 2}
-                    cy={Math.max(8, ySocial - 6)}
+                    cy={Math.max(12, ySocial - 7)}
                     r={4}
                     fill="#ef4444"
                   >
@@ -170,8 +168,7 @@ export function DailyTrendChart({
                 y={height - 10}
                 textAnchor="middle"
                 fontSize={10}
-                fill="currentColor"
-                opacity={0.72}
+                fill="var(--sl-muted, currentColor)"
               >
                 {shortDate}
               </text>
@@ -223,47 +220,36 @@ export function SentimentBreakdownBar({
     { key: 'pending', label: 'Chờ phân tích', count: safePen, color: '#3b82f6' },
   ]
 
-  let accX = 0
-  const barWidth = 300
-
   return (
     <div className="gaip-sl-card">
       <div className="gaip-sl-meta-row" style={{ justifyContent: 'space-between' }}>
-        <strong>Phân bổ sắc thái & Khủng hoảng</strong>
-        <span style={{ opacity: 0.72 }}>Tổng {formatNumber(total)} bài</span>
+        <strong>Phân bổ sắc thái &amp; Khủng hoảng</strong>
+        <span className="gaip-sl-muted">Tổng {formatNumber(total)} bài</span>
       </div>
 
-      <svg
-        viewBox={`0 0 ${barWidth} 22`}
-        width="100%"
-        height={22}
+      <div
+        className="gaip-sl-sentiment-bar"
         role="img"
         aria-label="Thanh tỷ lệ sắc thái bài viết"
-        style={{ display: 'block', borderRadius: 999, overflow: 'hidden' }}
       >
-        <rect x={0} y={0} width={barWidth} height={22} fill="currentColor" fillOpacity={0.1} />
         {total > 0
           ? segments.map((seg) => {
-              const segW = (seg.count / total) * barWidth
-              const x = accX
-              accX += segW
-              if (segW <= 0) return null
+              if (seg.count <= 0) return null
+              const widthPct = (seg.count / total) * 100
               return (
-                <rect
+                <div
                   key={seg.key}
-                  x={x}
-                  y={0}
-                  width={segW}
-                  height={22}
-                  fill={seg.color}
                   className="gaip-sentiment-seg"
-                >
-                  <title>{`${seg.label}: ${seg.count} bài (${pct(seg.count)}%)`}</title>
-                </rect>
+                  style={{
+                    width: `${widthPct}%`,
+                    backgroundColor: seg.color,
+                  }}
+                  title={`${seg.label}: ${seg.count} bài (${pct(seg.count)}%)`}
+                />
               )
             })
           : null}
-      </svg>
+      </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
         {segments.map((seg) => (
@@ -275,7 +261,7 @@ export function SentimentBreakdownBar({
               alignItems: 'center',
               padding: '6px 8px',
               borderRadius: 8,
-              border: '1px solid var(--sl-border, rgba(128,128,128,0.2))',
+              border: '1px solid var(--sl-border)',
               fontSize: 12,
             }}
           >
@@ -291,7 +277,7 @@ export function SentimentBreakdownBar({
               />
               {seg.label}
             </span>
-            <strong>
+            <strong style={{ fontVariantNumeric: 'tabular-nums' }}>
               {formatNumber(seg.count)} ({pct(seg.count)}%)
             </strong>
           </div>
@@ -304,12 +290,17 @@ export function SentimentBreakdownBar({
           justifyContent: 'space-between',
           alignItems: 'center',
           paddingTop: 6,
-          borderTop: '1px solid var(--sl-border, rgba(128,128,128,0.2))',
+          borderTop: '1px solid var(--sl-border)',
           fontSize: 12,
         }}
       >
         <span>Bài/Sự vụ mức Cảnh báo sớm – Khẩn cấp (Cấp 2–3)</span>
-        <strong style={{ color: crisisCount > 0 ? '#dc2626' : '#059669' }}>
+        <strong
+          style={{
+            color: crisisCount > 0 ? 'var(--sl-danger)' : 'var(--sl-ok)',
+            fontVariantNumeric: 'tabular-nums',
+          }}
+        >
           {formatNumber(crisisCount)}
         </strong>
       </div>

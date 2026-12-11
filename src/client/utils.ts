@@ -43,30 +43,30 @@ export const CRISIS_BADGE: Record<CrisisLevel, BadgeTone> = {
   0: {
     label: 'Cấp 0 · Bình thường',
     className: 'gaip-sl-badge-c0',
-    bg: 'rgba(16, 185, 129, 0.12)',
-    fg: '#047857',
-    border: 'rgba(16, 185, 129, 0.35)',
+    bg: 'var(--sl-ok-bg)',
+    fg: 'var(--sl-ok)',
+    border: 'var(--sl-ok-border)',
   },
   1: {
     label: 'Cấp 1 · Lưu ý',
     className: 'gaip-sl-badge-c1',
-    bg: 'rgba(245, 158, 11, 0.14)',
-    fg: '#b45309',
-    border: 'rgba(245, 158, 11, 0.4)',
+    bg: 'var(--sl-warn-bg)',
+    fg: 'var(--sl-warn)',
+    border: 'var(--sl-warn-border)',
   },
   2: {
     label: 'Cấp 2 · Cảnh báo sớm',
     className: 'gaip-sl-badge-c2',
-    bg: 'rgba(249, 115, 22, 0.15)',
-    fg: '#c2410c',
-    border: 'rgba(249, 115, 22, 0.42)',
+    bg: 'var(--sl-orange-bg)',
+    fg: 'var(--sl-orange)',
+    border: 'var(--sl-orange-border)',
   },
   3: {
     label: 'Cấp 3 · Khẩn cấp',
     className: 'gaip-sl-badge-c3',
-    bg: 'rgba(239, 68, 68, 0.16)',
-    fg: '#b91c1c',
-    border: 'rgba(239, 68, 68, 0.45)',
+    bg: 'var(--sl-danger-bg)',
+    fg: 'var(--sl-danger)',
+    border: 'var(--sl-danger-border)',
   },
 }
 
@@ -74,30 +74,30 @@ export const SENTIMENT_BADGE: Record<Sentiment | 'pending', BadgeTone> = {
   positive: {
     label: 'Tích cực',
     className: 'gaip-sl-badge-pos',
-    bg: 'rgba(16, 185, 129, 0.12)',
-    fg: '#047857',
-    border: 'rgba(16, 185, 129, 0.3)',
+    bg: 'var(--sl-ok-bg)',
+    fg: 'var(--sl-ok)',
+    border: 'var(--sl-ok-border)',
   },
   neutral: {
     label: 'Trung tính',
     className: 'gaip-sl-badge-neu',
-    bg: 'rgba(100, 116, 139, 0.14)',
-    fg: '#475569',
-    border: 'rgba(100, 116, 139, 0.3)',
+    bg: 'var(--sl-neutral-bg)',
+    fg: 'var(--sl-neutral)',
+    border: 'var(--sl-neutral-border)',
   },
   negative: {
     label: 'Tiêu cực',
     className: 'gaip-sl-badge-neg',
-    bg: 'rgba(239, 68, 68, 0.14)',
-    fg: '#b91c1c',
-    border: 'rgba(239, 68, 68, 0.32)',
+    bg: 'var(--sl-danger-bg)',
+    fg: 'var(--sl-danger)',
+    border: 'var(--sl-danger-border)',
   },
   pending: {
     label: 'Chờ phân tích',
     className: 'gaip-sl-badge-pen',
-    bg: 'rgba(59, 130, 246, 0.14)',
-    fg: '#1d4ed8',
-    border: 'rgba(59, 130, 246, 0.3)',
+    bg: 'var(--sl-info-bg)',
+    fg: 'var(--sl-info)',
+    border: 'var(--sl-info-border)',
   },
 }
 
@@ -105,30 +105,30 @@ export const SOCIAL_CARE_BADGE: Record<SocialCareTag, BadgeTone> = {
   normal: {
     label: 'Thông thường',
     className: 'gaip-sl-badge-neu',
-    bg: 'rgba(100, 116, 139, 0.12)',
-    fg: '#475569',
-    border: 'rgba(100, 116, 139, 0.28)',
+    bg: 'var(--sl-neutral-bg)',
+    fg: 'var(--sl-neutral)',
+    border: 'var(--sl-neutral-border)',
   },
   real_customer: {
     label: 'Khách thật',
     className: 'gaip-sl-badge-customer',
-    bg: 'rgba(14, 165, 233, 0.14)',
-    fg: '#0369a1',
-    border: 'rgba(14, 165, 233, 0.35)',
+    bg: 'var(--sl-sky-bg)',
+    fg: 'var(--sl-sky)',
+    border: 'var(--sl-sky-border)',
   },
   seeding_suspect: {
     label: 'Nghi Seeding',
     className: 'gaip-sl-badge-seeding',
-    bg: 'rgba(168, 85, 247, 0.15)',
-    fg: '#7e22ce',
-    border: 'rgba(168, 85, 247, 0.38)',
+    bg: 'var(--sl-purple-bg)',
+    fg: 'var(--sl-purple)',
+    border: 'var(--sl-purple-border)',
   },
   rumor: {
     label: 'Tin đồn / Chưa kiểm chứng',
     className: 'gaip-sl-badge-c2',
-    bg: 'rgba(249, 115, 22, 0.15)',
-    fg: '#c2410c',
-    border: 'rgba(249, 115, 22, 0.4)',
+    bg: 'var(--sl-orange-bg)',
+    fg: 'var(--sl-orange)',
+    border: 'var(--sl-orange-border)',
   },
 }
 
@@ -372,6 +372,11 @@ function formatIsoDateFallback(raw?: string): string | null {
     return `${match[3]}/${match[2]}/${match[1]}`
   }
   return trimmed
+}
+
+export function formatVnDate(raw?: unknown): string {
+  if (typeof raw !== 'string') return '—'
+  return formatIsoDateFallback(raw) ?? '—'
 }
 
 export function formatVnDateTime(publishedAt?: string, fallbackDate?: string): string {

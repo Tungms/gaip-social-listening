@@ -7,6 +7,7 @@ import {
   copyToClipboard,
   downloadTextFile,
   formatNumber,
+  formatVnDate,
   METRIC_SOURCE_LABEL,
   openInChat,
   quarterStartIso,
@@ -78,6 +79,7 @@ export function ReportTab({
   const [channelType, setChannelType] = useState<'press' | 'all'>(
     initialReport?.channelType === 'all' ? 'all' : 'press',
   )
+  const [activePreset, setActivePreset] = useState<'24h' | '3d' | '7d' | '30d' | 'quarter' | 'custom'>('7d')
   const [report, setReport] = useState<ReportApiData | null>(initialReport ?? null)
   const [loading, setLoading] = useState<boolean>(initialReport === undefined && !initialError)
   const [error, setError] = useState<string | null>(initialError ?? null)
@@ -121,6 +123,7 @@ export function ReportTab({
             : preset === '30d'
               ? shiftDaysIso(end, -29)
               : quarterStartIso(end)
+    setActivePreset(preset)
     setDateFrom(start)
     setDateTo(end)
   }
@@ -187,62 +190,74 @@ export function ReportTab({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-      <div className="gaip-sl-filter-bar">
-        <div className="gaip-sl-actions-row">
-          <button type="button" className="gaip-sl-btn gaip-sl-btn-sm" onClick={() => applyPreset('24h')}>
-            24h
-          </button>
-          <button type="button" className="gaip-sl-btn gaip-sl-btn-sm" onClick={() => applyPreset('3d')}>
-            3 ngày
-          </button>
-          <button type="button" className="gaip-sl-btn gaip-sl-btn-sm" onClick={() => applyPreset('7d')}>
-            7 ngày
-          </button>
-          <button type="button" className="gaip-sl-btn gaip-sl-btn-sm" onClick={() => applyPreset('30d')}>
-            30 ngày
-          </button>
-          <button type="button" className="gaip-sl-btn gaip-sl-btn-sm" onClick={() => applyPreset('quarter')}>
-            Quý này
-          </button>
+      <div className="gaip-sl-report-toolbar">
+        <div className="gaip-sl-report-toolbar-row">
+          {(
+            [
+              ['24h', '24h'],
+              ['3d', '3 ngày'],
+              ['7d', '7 ngày'],
+              ['30d', '30 ngày'],
+              ['quarter', 'Quý này'],
+            ] as const
+          ).map(([presetKey, label]) => (
+            <button
+              key={presetKey}
+              type="button"
+              className={`gaip-sl-btn gaip-sl-btn-sm${activePreset === presetKey ? ' gaip-sl-btn-active' : ''}`}
+              aria-pressed={activePreset === presetKey}
+              onClick={() => applyPreset(presetKey)}
+            >
+              {label}
+            </button>
+          ))}
         </div>
 
-        <input
-          type="date"
-          aria-label="Từ ngày"
-          className="gaip-sl-input"
-          value={dateFrom}
-          onChange={(e) => setDateFrom(e.target.value)}
-        />
-        <span>→</span>
-        <input
-          type="date"
-          aria-label="Đến ngày"
-          className="gaip-sl-input"
-          value={dateTo}
-          onChange={(e) => setDateTo(e.target.value)}
-        />
+        <div className="gaip-sl-report-toolbar-row">
+          <input
+            type="date"
+            aria-label="Từ ngày"
+            className="gaip-sl-input"
+            value={dateFrom}
+            onChange={(e) => {
+              setActivePreset('custom')
+              setDateFrom(e.target.value)
+            }}
+          />
+          <span className="gaip-sl-muted">→</span>
+          <input
+            type="date"
+            aria-label="Đến ngày"
+            className="gaip-sl-input"
+            value={dateTo}
+            onChange={(e) => {
+              setActivePreset('custom')
+              setDateTo(e.target.value)
+            }}
+          />
 
-        <select
-          aria-label="Kênh báo cáo"
-          className="gaip-sl-select"
-          value={channelType}
-          onChange={(e) => setChannelType(e.target.value as 'press' | 'all')}
-        >
-          <option value="press">Chỉ Báo chí</option>
-          <option value="all">Tất cả kênh (Báo chí + MXH)</option>
-        </select>
+          <select
+            aria-label="Kênh báo cáo"
+            className="gaip-sl-select"
+            value={channelType}
+            onChange={(e) => setChannelType(e.target.value as 'press' | 'all')}
+          >
+            <option value="press">Chỉ Báo chí</option>
+            <option value="all">Tất cả kênh (Báo chí + MXH)</option>
+          </select>
 
-        <button
-          type="button"
-          className="gaip-sl-btn gaip-sl-btn-primary gaip-sl-btn-sm"
-          disabled={saving || loading}
-          onClick={() => {
-            void handleSaveDigest()
-          }}
-        >
-          {saving ? <SpinnerIcon /> : null}
-          {saving ? 'Đang lưu...' : 'Tổng hợp & Lưu báo cáo'}
-        </button>
+          <button
+            type="button"
+            className="gaip-sl-btn gaip-sl-btn-primary"
+            disabled={saving || loading}
+            onClick={() => {
+              void handleSaveDigest()
+            }}
+          >
+            {saving ? <SpinnerIcon /> : null}
+            {saving ? 'Đang lưu...' : 'Tổng hợp & Lưu báo cáo'}
+          </button>
+        </div>
       </div>
 
       {notice ? (
@@ -277,11 +292,11 @@ export function ReportTab({
         <div className="gaip-sl-card gaip-tab-panel">
           <div className="gaip-sl-topbar">
             <div>
-              <strong>{`Báo cáo Lãnh đạo theo Ngày đăng gốc (${safeText(report.dateFrom)} → ${safeText(report.dateTo)})`}</strong>
-              <div style={{ fontSize: 12, opacity: 0.8, marginTop: 2 }}>
+              <strong>{`Báo cáo Lãnh đạo theo Ngày đăng gốc (${formatVnDate(report.dateFrom)} → ${formatVnDate(report.dateTo)})`}</strong>
+              <div className="gaip-sl-muted" style={{ fontSize: 12, marginTop: 2 }}>
                 {`Tổng: ${formatNumber(totals?.totalArticles)} bài (+${formatNumber(totals?.positive)} tích cực / ${formatNumber(totals?.neutral)} trung tính / -${formatNumber(totals?.negative)} tiêu cực) · Hạng báo: T1 (${formatNumber(totals?.tier1Count)}), T2 (${formatNumber(totals?.tier2Count)}), T3 (${formatNumber(totals?.tier3Count)})`}
               </div>
-              <div style={{ fontSize: 12, opacity: 0.78, marginTop: 2 }}>
+              <div className="gaip-sl-muted" style={{ fontSize: 12, marginTop: 2 }}>
                 {`Nguồn chỉ số: ${sourcesText}`}
                 {typeof report.dateUncertainExcluded === 'number' && report.dateUncertainExcluded > 0
                   ? ` · Đã loại ${formatNumber(report.dateUncertainExcluded)} bài thiếu ngày đăng xác thực (dateUncertain)`
@@ -324,16 +339,16 @@ export function ReportTab({
               <thead>
                 <tr>
                   <th>Ngày đăng (+07:00)</th>
-                  <th>Số bài</th>
+                  <th className="gaip-sl-num">Số bài</th>
                   <th>Tích cực / Trung tính / Tiêu cực</th>
-                  <th>Lượt đọc / Tương tác MXH</th>
-                  <th>Hạng báo (Tier 1/2/3)</th>
+                  <th className="gaip-sl-num">Lượt đọc / Tương tác MXH</th>
+                  <th className="gaip-sl-num">Hạng báo (Tier 1/2/3)</th>
                 </tr>
               </thead>
               <tbody>
                 {report.byDate.length === 0 ? (
                   <tr>
-                    <td colSpan={5} style={{ textAlign: 'center', opacity: 0.72, padding: 16 }}>
+                    <td colSpan={5} className="gaip-sl-muted" style={{ textAlign: 'center', padding: 16 }}>
                       Chưa có bài viết đúng chủ đề trong khoảng ngày này.
                     </td>
                   </tr>
@@ -343,15 +358,15 @@ export function ReportTab({
                       typeof row.readCountTotal === 'number' && Number.isFinite(row.readCountTotal)
                     return (
                       <tr key={safeText(row.publishedDate, `r-${idx}`)}>
-                        <td style={{ fontWeight: 600 }}>{safeText(row.publishedDate)}</td>
-                        <td>{formatNumber(row.totalArticles)}</td>
+                        <td style={{ fontWeight: 600 }}>{formatVnDate(row.publishedDate)}</td>
+                        <td className="gaip-sl-num">{formatNumber(row.totalArticles)}</td>
                         <td>{`+${formatNumber(row.positive)} / ${formatNumber(row.neutral)} / -${formatNumber(row.negative)}`}</td>
-                        <td>
+                        <td className="gaip-sl-num">
                           {hasReadCount
                             ? `${formatNumber(row.readCountTotal)} lượt đọc`
                             : `${formatNumber(row.engagementTotal)} tương tác MXH`}
                         </td>
-                        <td>{`${formatNumber(row.tier1Count)} / ${formatNumber(row.tier2Count)} / ${formatNumber(row.tier3Count)}`}</td>
+                        <td className="gaip-sl-num">{`${formatNumber(row.tier1Count)} / ${formatNumber(row.tier2Count)} / ${formatNumber(row.tier3Count)}`}</td>
                       </tr>
                     )
                   })
@@ -367,8 +382,8 @@ export function ReportTab({
                 const safeUrl = safeHttpUrl(cluster.url)
                 return (
                   <div key={cluster.clusterId || `cl-${idx}`} className="gaip-sl-meta-row">
-                    <span style={{ opacity: 0.72 }}>
-                      {`[${safeText(cluster.publishedDate)} · ${formatNumber(cluster.articleCount)} bài]`}
+                    <span className="gaip-sl-muted">
+                      {`[${formatVnDate(cluster.publishedDate)} · ${formatNumber(cluster.articleCount)} bài]`}
                     </span>
                     {safeUrl ? (
                       <a href={safeUrl} target="_blank" rel="noopener noreferrer" className="gaip-sl-link">
@@ -377,7 +392,7 @@ export function ReportTab({
                     ) : (
                       <span>{safeText(cluster.title, '(Không có tiêu đề)')}</span>
                     )}
-                    <span style={{ opacity: 0.72 }}>{`— ${safeText(cluster.publisher)}`}</span>
+                    <span className="gaip-sl-muted">{`— ${safeText(cluster.publisher)}`}</span>
                   </div>
                 )
               })}
@@ -395,8 +410,8 @@ export function ReportTab({
                 <div className="gaip-sl-topbar">
                   <div>
                     <strong>{safeText(d.title)}</strong>
-                    <div style={{ fontSize: 12, opacity: 0.75 }}>
-                      {`${safeText(d.dateFrom)} → ${safeText(d.dateTo)} · ${formatNumber(d.totalArticles)} bài`}
+                    <div className="gaip-sl-muted" style={{ fontSize: 12 }}>
+                      {`${formatVnDate(d.dateFrom)} → ${formatVnDate(d.dateTo)} · ${formatNumber(d.totalArticles)} bài`}
                     </div>
                   </div>
                   <div className="gaip-sl-actions-row">

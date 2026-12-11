@@ -752,7 +752,7 @@ describe('lib/client.js bundle & slot registration tests', () => {
 
     // 3. ReportTab: populated, empty, error
     const repDataHtml = renderToStaticMarkup(h(ReportTab, { initialReport: SAMPLE_REPORT }))
-    expect(repDataHtml).toContain('2026-12-03 → 2026-12-09')
+    expect(repDataHtml).toContain('03/12/2026 → 09/12/2026')
     expect(repDataHtml).toContain('dateUncertain')
     expect(repDataHtml).toContain('Sao chép Markdown')
 
@@ -1534,5 +1534,84 @@ describe('lib/client.js bundle & slot registration tests', () => {
     const toastHtml = renderToStaticMarkup(h(CrisisAlertToast, { initialAlerts: [sampleAlert] }))
     expect(toastHtml).toContain('gaip-toast-card')
     expect(toastHtml).toContain('gaip-crisis-beacon')
+  })
+
+  it('ships v0.4.1 dual-theme tokens, custom selects, hidden tab scrollbar, full-width sentiment bar, formatted Spread Radar timestamps, and unified form/row layouts', () => {
+    // 1. CSS tokens & controls in styles.ts
+    expect(DASHBOARD_CSS).toContain('body[data-ds-dark-theme]')
+    expect(DASHBOARD_CSS).toContain('html[data-sg-style-dark]')
+    expect(DASHBOARD_CSS).toContain('--sl-select-chevron:')
+    expect(DASHBOARD_CSS).toContain('appearance: none;')
+    expect(DASHBOARD_CSS).toContain('padding: 0 32px 0 11px;')
+    expect(DASHBOARD_CSS).toContain('.gaip-sl-select option')
+    expect(DASHBOARD_CSS).toContain('scrollbar-width: none;')
+    expect(DASHBOARD_CSS).toContain('grid-template-columns: repeat(4, minmax(0, 1fr));')
+
+    const h = React.createElement
+
+    // 2. SentimentBreakdownBar uses full-width .gaip-sl-sentiment-bar flex bar, not fixed-viewBox SVG
+    const ovHtml = renderToStaticMarkup(h(OverviewTab, { initialData: SAMPLE_OVERVIEW }))
+    expect(ovHtml).toContain('gaip-sl-sentiment-bar')
+    expect(ovHtml).toContain('gaip-sentiment-seg')
+
+    // 3. ActionsTab Spread Radar formats scannedAt via formatVnDateTime and avoids hardcoded Light-only hex colors
+    const radarCase: IncidentCase = {
+      ...SAMPLE_CASE,
+      drafts: [
+        {
+          id: 'draft-radar-v041',
+          kind: 'spread_radar',
+          createdAt: '2026-12-11T08:27:00.000Z',
+          data: {
+            caseId: SAMPLE_CASE.id,
+            scannedAt: '2026-12-11T08:27:00.000Z',
+            keywordsUsed: ['Phú Quốc'],
+            totalRelated: 2,
+            alreadyLinkedCount: 1,
+            newlyDiscoveredCount: 1,
+            tierBreakdown: { tier1: 1, tier2: 1, tier3: 0 },
+            channelBreakdown: { press: 2, social: 0 },
+            trend: 'rising',
+            trendReason: 'Tăng nhẹ trên báo chí.',
+            matchedMentions: [],
+          },
+        },
+      ],
+    }
+    const actRadarHtml = renderToStaticMarkup(
+      h(ActionsTab, {
+        initialBranch: 'crisis',
+        initialCases: [radarCase],
+        initialMentions: [SAMPLE_MENTION],
+      }),
+    )
+    expect(actRadarHtml).toContain('Quét lúc 11/12/2026 · 15:27')
+    expect(actRadarHtml).not.toContain('2026-12-11T08:27')
+
+    const actionsSrc = readFileSync(resolve(import.meta.dirname, '../src/client/tabs/ActionsTab.tsx'), 'utf8')
+    const configSrc = readFileSync(resolve(import.meta.dirname, '../src/client/slots/ConfigForm.tsx'), 'utf8')
+    for (const hex of ['#b45309', '#b91c1c', '#047857', '#c2410c', '#475569']) {
+      expect(actionsSrc).not.toContain(hex)
+      expect(configSrc).not.toContain(hex)
+    }
+
+    // 4. SourcesTab renders .gaip-sl-wl-form & .gaip-sl-wl-row, and ConfigForm uses .gaip-sl-input
+    const srcHtml = renderToStaticMarkup(
+      h(SourcesTab, {
+        initialWatchlists: [SAMPLE_WATCHLIST],
+        initialEnabledSources: ['rss_news', 'apify'],
+      }),
+    )
+    expect(srcHtml).toContain('gaip-sl-wl-form')
+    expect(srcHtml).toContain('gaip-sl-wl-row')
+    expect(srcHtml).toContain('gaip-sl-wl-actions')
+    expect(srcHtml).toContain('gaip-sl-input')
+
+    // 5. ReportTab uses two-row toolbar, active preset pill, and right-aligned numeric cells
+    const repHtml = renderToStaticMarkup(h(ReportTab, { initialReport: SAMPLE_REPORT }))
+    expect(repHtml).toContain('gaip-sl-report-toolbar')
+    expect(repHtml).toContain('gaip-sl-report-toolbar-row')
+    expect(repHtml).toContain('gaip-sl-btn-active')
+    expect(repHtml).toContain('gaip-sl-num')
   })
 })

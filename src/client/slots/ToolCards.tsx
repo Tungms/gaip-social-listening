@@ -3,6 +3,7 @@ import type { CrisisLevel, Sentiment } from '../../types.ts'
 import {
   CRISIS_BADGE,
   formatNumber,
+  formatVnDate,
   METRIC_SOURCE_LABEL,
   safeHttpUrl,
   safeText,
@@ -55,20 +56,20 @@ function renderStatusCard(title: string, message: string, isError: boolean): Rea
   return (
     <div
       style={{
-        border: isError ? '1px solid #fecaca' : '1px solid rgba(128,128,128,0.25)',
+        border: isError ? '1px solid var(--sl-danger-border, #fecaca)' : '1px solid var(--sl-border, rgba(128,128,128,0.25))',
         borderRadius: '10px',
         padding: '10px 14px',
         display: 'flex',
         flexDirection: 'column',
         gap: '4px',
         fontSize: '13px',
-        background: isError ? '#fef2f2' : 'transparent',
-        color: isError ? '#991b1b' : 'inherit',
+        background: isError ? 'var(--sl-danger-bg, #fef2f2)' : 'transparent',
+        color: isError ? 'var(--sl-danger, #991b1b)' : 'inherit',
       }}
     >
       <strong>{title}</strong>
       {message ? (
-        <div style={{ fontSize: '12px', opacity: isError ? 0.95 : 0.78 }}>{message}</div>
+        <div style={{ fontSize: '12px', color: isError ? undefined : 'var(--sl-muted, inherit)' }}>{message}</div>
       ) : null}
     </div>
   )
@@ -234,8 +235,8 @@ export function QueryMentionsCard({ phase, block }: ToolCardProps): React.ReactE
                   >
                     {sBadge.label}
                   </span>
-                  <span style={{ opacity: 0.72 }}>
-                    {`${safeText(item.publishedDate)} · ${safeText(item.publisher)} (Tier ${safeText(item.publisherTier)})`}
+                  <span className="gaip-sl-muted" style={{ color: 'var(--sl-muted)' }}>
+                    {`${formatVnDate(item.publishedDate)} · ${safeText(item.publisher)} (Tier ${safeText(item.publisherTier)})`}
                   </span>
                 </div>
 
@@ -352,7 +353,7 @@ export function DailyPressReportCard({ phase, block }: ToolCardProps): React.Rea
         }}
       >
         <strong>
-          {`Báo cáo Báo chí theo Ngày đăng gốc (${safeText(meta.dateFrom)} → ${safeText(meta.dateTo)})`}
+          {`Báo cáo Báo chí theo Ngày đăng gốc (${formatVnDate(meta.dateFrom)} → ${formatVnDate(meta.dateTo)})`}
         </strong>
         <span style={{ fontSize: '12px', opacity: 0.75 }}>
           {`Tổng: ${formatNumber(totals.totalArticles)} bài`}
@@ -391,7 +392,7 @@ export function DailyPressReportCard({ phase, block }: ToolCardProps): React.Rea
                     style={{ borderBottom: '1px solid rgba(128,128,128,0.12)' }}
                   >
                     <td style={{ padding: '6px 8px', fontWeight: 500 }}>
-                      {safeText(row.publishedDate)}
+                      {formatVnDate(row.publishedDate)}
                     </td>
                     <td style={{ padding: '6px 8px' }}>{formatNumber(row.totalArticles)}</td>
                     <td style={{ padding: '6px 8px' }}>
@@ -424,8 +425,8 @@ export function DailyPressReportCard({ phase, block }: ToolCardProps): React.Rea
                 key={cluster.clusterId || `cluster-${idx}`}
                 style={{ fontSize: '12px', display: 'flex', gap: '6px', flexWrap: 'wrap' }}
               >
-                <span style={{ opacity: 0.72 }}>
-                  {`[${safeText(cluster.publishedDate)} · ${formatNumber(cluster.articleCount)} bài]`}
+                <span className="gaip-sl-muted" style={{ color: 'var(--sl-muted)' }}>
+                  {`[${formatVnDate(cluster.publishedDate)} · ${formatNumber(cluster.articleCount)} bài]`}
                 </span>
                 {safeUrl !== null ? (
                   <a

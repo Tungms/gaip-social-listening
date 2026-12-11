@@ -89,11 +89,11 @@ export function CrisisAlertToast({
           >
             {badge.label}
           </span>
-          <span style={{ fontSize: '11px', opacity: 0.72 }}>Cảnh báo khủng hoảng mới</span>
+          <span className="gaip-sl-muted" style={{ fontSize: '11px' }}>Cảnh báo khủng hoảng mới</span>
         </div>
 
         <strong style={{ fontSize: '13px' }}>{safeText(activeAlert.title, 'Sự vụ cần xử lý ngay')}</strong>
-        <div style={{ opacity: 0.86, fontSize: '12px' }}>
+        <div style={{ fontSize: '12px' }}>
           {safeText(activeAlert.summary, 'Phát hiện cụm bài tiêu cực bất thường cần đội Marcom xác minh.')}
         </div>
 

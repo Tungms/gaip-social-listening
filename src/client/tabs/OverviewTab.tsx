@@ -536,8 +536,8 @@ export function OverviewTab({
             {storageLabel}
           </span>
           {data?.generatedAt ? (
-            <span style={{ fontSize: '11.5px', opacity: 0.7 }}>
-              {`Cập nhật: ${safeText(data.generatedAt.slice(0, 19).replace('T', ' '))}`}
+            <span className="gaip-sl-muted" style={{ fontSize: '11.5px' }}>
+              {`Cập nhật: ${formatVnDateTime(data.generatedAt)}`}
             </span>
           ) : null}
         </div>
@@ -629,10 +629,10 @@ export function OverviewTab({
                 style={{
                   color:
                     (kpis?.healthScore ?? 0) >= 70
-                      ? '#059669'
+                      ? 'var(--sl-ok)'
                       : (kpis?.healthScore ?? 0) >= 45
-                        ? '#d97706'
-                        : '#dc2626',
+                        ? 'var(--sl-warn)'
+                        : 'var(--sl-danger)',
                 }}
               >
                 <AnimatedNumber value={kpis?.healthScore ?? 0} suffix="/100" flashOnChange />
@@ -644,7 +644,10 @@ export function OverviewTab({
               <div className="gaip-sl-kpi-label">Sự vụ cấp cao đang mở</div>
               <div
                 className="gaip-sl-kpi-value"
-                style={{ color: (kpis?.openHighCrisisCases ?? 0) > 0 ? '#dc2626' : '#059669' }}
+                style={{
+                  color:
+                    (kpis?.openHighCrisisCases ?? 0) > 0 ? 'var(--sl-danger)' : 'var(--sl-ok)',
+                }}
               >
                 <AnimatedNumber value={kpis?.openHighCrisisCases ?? 0} />
               </div>
@@ -715,7 +718,7 @@ export function OverviewTab({
           <option value="3">Chỉ Cấp 3 · Khẩn cấp</option>
         </select>
 
-        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12 }}>
+        <label className="gaip-sl-checkbox-label">
           <input
             type="checkbox"
             checked={excludeOldRecycled}
@@ -724,7 +727,7 @@ export function OverviewTab({
           Ẩn tin cũ đào lại
         </label>
 
-        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12 }}>
+        <label className="gaip-sl-checkbox-label">
           <input
             type="checkbox"
             checked={onlyRelevant}
@@ -764,8 +767,8 @@ export function OverviewTab({
             riskCount > 0
               ? {
                   borderColor: hasHighRisk
-                    ? 'rgba(220, 38, 38, 0.36)'
-                    : 'rgba(245, 158, 11, 0.42)',
+                    ? 'var(--sl-danger-border)'
+                    : 'var(--sl-warn-border)',
                 }
               : undefined
           }
@@ -791,14 +794,14 @@ export function OverviewTab({
                   style={
                     hasHighRisk
                       ? {
-                          background: 'rgba(239, 68, 68, 0.14)',
-                          color: '#b91c1c',
-                          borderColor: 'rgba(239, 68, 68, 0.38)',
+                          background: 'var(--sl-danger-bg)',
+                          color: 'var(--sl-danger)',
+                          borderColor: 'var(--sl-danger-border)',
                         }
                       : {
-                          background: 'rgba(245, 158, 11, 0.14)',
-                          color: '#b45309',
-                          borderColor: 'rgba(245, 158, 11, 0.4)',
+                          background: 'var(--sl-warn-bg)',
+                          color: 'var(--sl-warn)',
+                          borderColor: 'var(--sl-warn-border)',
                         }
                   }
                 >
@@ -808,9 +811,9 @@ export function OverviewTab({
               <span
                 className="gaip-sl-badge"
                 style={{
-                  background: 'rgba(100, 116, 139, 0.12)',
-                  color: '#475569',
-                  borderColor: 'var(--sl-border)',
+                  background: 'var(--sl-neutral-bg)',
+                  color: 'var(--sl-neutral)',
+                  borderColor: 'var(--sl-neutral-border)',
                 }}
               >
                 {`${formatNumber(unifiedClusters.length)} cụm`}
@@ -848,8 +851,8 @@ export function OverviewTab({
                               ? {
                                   borderLeft:
                                     cluster.crisisLevel >= 2
-                                      ? '3px solid #dc2626'
-                                      : '3px solid #d97706',
+                                      ? '3px solid var(--sl-danger)'
+                                      : '3px solid var(--sl-warn)',
                                 }
                               : {}),
                           } as React.CSSProperties
@@ -868,7 +871,7 @@ export function OverviewTab({
                       >
                         {sBadge.label}
                       </span>
-                      <span style={{ opacity: 0.75 }}>
+                      <span className="gaip-sl-muted">
                         {`${formatVnDateTime(latestPublishedAtByClusterId.get(cluster.clusterId), cluster.publishedDate)} · ${formatNumber(cluster.articleCount)} bài · ${safeText(cluster.topPublisher)}`}
                       </span>
                     </div>
@@ -998,15 +1001,15 @@ export function OverviewTab({
             <span
               className="gaip-sl-badge"
               style={{
-                background: 'var(--sl-accent-soft)',
+                background: 'var(--sl-accent-bg)',
                 color: 'var(--sl-accent)',
-                borderColor: 'rgba(37, 99, 235, 0.28)',
+                borderColor: 'var(--sl-accent-border)',
               }}
             >
               {`Đang xếp: ${MENTION_SORT_LABELS[sortBy]}`}
             </span>
           </div>
-          <span style={{ opacity: 0.72 }}>Chỉnh nhãn AI trực tiếp tại chỗ (Human-in-the-loop)</span>
+          <span className="gaip-sl-muted">Chỉnh nhãn AI trực tiếp tại chỗ (Human-in-the-loop)</span>
         </div>
 
         {sortedMentions.length === 0 ? (
@@ -1063,9 +1066,9 @@ export function OverviewTab({
                       <span
                         className="gaip-sl-badge"
                         style={{
-                          background: 'rgba(37, 99, 235, 0.12)',
-                          color: '#1d4ed8',
-                          borderColor: 'rgba(37, 99, 235, 0.35)',
+                          background: 'var(--sl-info-bg)',
+                          color: 'var(--sl-info)',
+                          borderColor: 'var(--sl-info-border)',
                         }}
                       >
                         Đã kiểm duyệt
@@ -1076,7 +1079,7 @@ export function OverviewTab({
                         Tin cũ đào lại
                       </span>
                     ) : null}
-                    <span style={{ opacity: 0.72 }}>
+                    <span className="gaip-sl-muted">
                       {`${formatVnDateTime(m.publishedAt, m.publishedDate)} · ${safeText(m.publisher)} · ${m.channelType === 'press' ? 'Báo chí' : 'MXH'}`}
                     </span>
                   </div>
@@ -1206,7 +1209,7 @@ export function OverviewTab({
                       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                         <select
                           aria-label="Sắc thái bài viết"
-                          className="gaip-sl-select"
+                          className="gaip-sl-select gaip-sl-select-sm"
                           value={overrideDraft.sentiment}
                           onChange={(e) =>
                             setOverrideDraft({
@@ -1222,7 +1225,7 @@ export function OverviewTab({
 
                         <select
                           aria-label="Cấp độ khủng hoảng"
-                          className="gaip-sl-select"
+                          className="gaip-sl-select gaip-sl-select-sm"
                           value={String(overrideDraft.crisisLevel)}
                           onChange={(e) =>
                             setOverrideDraft({
@@ -1239,7 +1242,7 @@ export function OverviewTab({
 
                         <select
                           aria-label="Phân loại nguồn MXH"
-                          className="gaip-sl-select"
+                          className="gaip-sl-select gaip-sl-select-sm"
                           value={overrideDraft.socialCareTag}
                           onChange={(e) =>
                             setOverrideDraft({
@@ -1256,7 +1259,7 @@ export function OverviewTab({
 
                         <select
                           aria-label="Trạng thái xử lý"
-                          className="gaip-sl-select"
+                          className="gaip-sl-select gaip-sl-select-sm"
                           value={overrideDraft.handledStatus}
                           onChange={(e) =>
                             setOverrideDraft({
@@ -1272,7 +1275,7 @@ export function OverviewTab({
                           ))}
                         </select>
 
-                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12 }}>
+                        <label className="gaip-sl-checkbox-label">
                           <input
                             type="checkbox"
                             checked={overrideDraft.isRelevant}
@@ -1283,7 +1286,7 @@ export function OverviewTab({
                           Đúng chủ đề
                         </label>
 
-                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12 }}>
+                        <label className="gaip-sl-checkbox-label">
                           <input
                             type="checkbox"
                             checked={overrideDraft.isOldRecycled}
@@ -1301,7 +1304,7 @@ export function OverviewTab({
                       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                         <input
                           type="text"
-                          className="gaip-sl-input"
+                          className="gaip-sl-input gaip-sl-input-sm"
                           placeholder="Ghi chú kiểm duyệt (tùy chọn)..."
                           value={overrideDraft.note}
                           onChange={(e) =>
@@ -1346,8 +1349,7 @@ export function OverviewTab({
                         ) : (
                           <button
                             type="button"
-                            className="gaip-sl-btn gaip-sl-btn-sm"
-                            style={{ color: '#b91c1c', borderColor: 'rgba(220, 38, 38, 0.35)' }}
+                            className="gaip-sl-btn gaip-sl-btn-danger gaip-sl-btn-sm"
                             disabled={busyAction !== null}
                             onClick={() => setConfirmDeleteMentionId(m.id)}
                           >

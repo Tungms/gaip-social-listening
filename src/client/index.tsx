@@ -36,6 +36,7 @@ export { OverviewTab } from './tabs/OverviewTab.tsx'
 export { ReportTab } from './tabs/ReportTab.tsx'
 export { SourcesTab } from './tabs/SourcesTab.tsx'
 export {
+  formatVnDate,
   formatVnDateTime,
   MENTION_SORT_LABELS,
   openInChat,

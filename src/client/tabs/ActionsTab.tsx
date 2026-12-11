@@ -39,6 +39,8 @@ import {
   copyToClipboard,
   CRISIS_BADGE,
   formatNumber,
+  formatVnDate,
+  formatVnDateTime,
   notifyOpenCasesCount,
   openInChat,
   safeHttpUrl,
@@ -77,21 +79,21 @@ const RADAR_TREND_BADGE: Record<
 > = {
   calm: {
     label: 'Yên ắng',
-    bg: 'rgba(16, 185, 129, 0.12)',
-    fg: '#047857',
-    border: 'rgba(16, 185, 129, 0.35)',
+    bg: 'var(--sl-ok-bg)',
+    fg: 'var(--sl-ok)',
+    border: 'var(--sl-ok-border)',
   },
   rising: {
     label: 'Đang tăng',
-    bg: 'rgba(249, 115, 22, 0.15)',
-    fg: '#c2410c',
-    border: 'rgba(249, 115, 22, 0.42)',
+    bg: 'var(--sl-orange-bg)',
+    fg: 'var(--sl-orange)',
+    border: 'var(--sl-orange-border)',
   },
   surging: {
     label: 'Đang bùng phát',
-    bg: 'rgba(239, 68, 68, 0.16)',
-    fg: '#b91c1c',
-    border: 'rgba(239, 68, 68, 0.45)',
+    bg: 'var(--sl-danger-bg)',
+    fg: 'var(--sl-danger)',
+    border: 'var(--sl-danger-border)',
   },
 }
 
@@ -1064,7 +1066,7 @@ export function ActionsTab({
                 </select>
                 <button
                   type="button"
-                  className="gaip-sl-btn gaip-sl-btn-primary gaip-sl-btn-sm"
+                  className="gaip-sl-btn gaip-sl-btn-primary"
                   disabled={busy !== null}
                   onClick={() => {
                     void handleCreateCase()
@@ -1113,7 +1115,7 @@ export function ActionsTab({
                         </span>
                       </div>
                       <strong>{safeText(c.title)}</strong>
-                      <div style={{ fontSize: 11.5, opacity: 0.72 }}>
+                      <div className="gaip-sl-muted" style={{ fontSize: 11.5 }}>
                         {`${formatNumber(c.mentionIds.length)} bài liên kết · Checklist ${doneCount}/${c.checklist.length}`}
                       </div>
                     </div>
@@ -1133,7 +1135,7 @@ export function ActionsTab({
                 <div className="gaip-sl-topbar">
                   <div>
                     <strong style={{ fontSize: 16 }}>{safeText(selectedCase.title)}</strong>
-                    <div style={{ fontSize: 12, opacity: 0.78 }}>{safeText(selectedCase.summary)}</div>
+                    <div className="gaip-sl-muted" style={{ fontSize: 12 }}>{safeText(selectedCase.summary)}</div>
                   </div>
                   <div className="gaip-sl-actions-row">
                     <button
@@ -1216,7 +1218,7 @@ export function ActionsTab({
                   />
                   <button
                     type="button"
-                    className="gaip-sl-btn gaip-sl-btn-sm"
+                    className="gaip-sl-btn"
                     disabled={busy !== null}
                     onClick={() => {
                       void handleUpdateCaseField({ assignee: assigneeDraft.trim() || undefined })
@@ -1253,7 +1255,7 @@ export function ActionsTab({
                   </button>
                   <button
                     type="button"
-                    className="gaip-sl-btn gaip-sl-btn-sm"
+                    className="gaip-sl-btn"
                     disabled={busy !== null}
                     onClick={() => {
                       void handleWebhookAlert(true)
@@ -1263,7 +1265,7 @@ export function ActionsTab({
                   </button>
                   <button
                     type="button"
-                    className="gaip-sl-btn gaip-sl-btn-danger gaip-sl-btn-sm"
+                    className="gaip-sl-btn gaip-sl-btn-danger"
                     disabled={busy !== null}
                     onClick={() => {
                       void handleWebhookAlert(false)
@@ -1294,8 +1296,8 @@ export function ActionsTab({
                         >
                           {RADAR_TREND_BADGE[spreadRadar.trend].label}
                         </span>
-                        <span style={{ fontSize: 11.5, opacity: 0.72 }}>
-                          {`Quét lúc ${safeText(spreadRadar.scannedAt)}`}
+                        <span className="gaip-sl-muted" style={{ fontSize: 11.5 }}>
+                          {`Quét lúc ${formatVnDateTime(spreadRadar.scannedAt)}`}
                         </span>
                       </div>
                       {spreadRadar.newlyDiscoveredCount > 0 ? (
@@ -1323,30 +1325,30 @@ export function ActionsTab({
                       }}
                     >
                       <div className="gaip-sl-item gaip-pop-in" style={{ padding: '8px 10px', gap: 2 }}>
-                        <span style={{ fontSize: 11, opacity: 0.72 }}>Tổng bài liên quan</span>
+                        <span className="gaip-sl-muted" style={{ fontSize: 11 }}>Tổng bài liên quan</span>
                         <strong style={{ fontSize: 16 }}>{formatNumber(spreadRadar.totalRelated)}</strong>
                       </div>
                       <div className="gaip-sl-item gaip-pop-in" style={{ padding: '8px 10px', gap: 2, animationDelay: '35ms' }}>
-                        <span style={{ fontSize: 11, opacity: 0.72 }}>Tier 1</span>
+                        <span className="gaip-sl-muted" style={{ fontSize: 11 }}>Tier 1</span>
                         <strong style={{ fontSize: 16 }}>{formatNumber(spreadRadar.tierBreakdown.tier1)}</strong>
                       </div>
                       <div className="gaip-sl-item gaip-pop-in" style={{ padding: '8px 10px', gap: 2, animationDelay: '70ms' }}>
-                        <span style={{ fontSize: 11, opacity: 0.72 }}>Tier 2</span>
+                        <span className="gaip-sl-muted" style={{ fontSize: 11 }}>Tier 2</span>
                         <strong style={{ fontSize: 16 }}>{formatNumber(spreadRadar.tierBreakdown.tier2)}</strong>
                       </div>
                       <div className="gaip-sl-item gaip-pop-in" style={{ padding: '8px 10px', gap: 2, animationDelay: '105ms' }}>
-                        <span style={{ fontSize: 11, opacity: 0.72 }}>Tier 3</span>
+                        <span className="gaip-sl-muted" style={{ fontSize: 11 }}>Tier 3</span>
                         <strong style={{ fontSize: 16 }}>{formatNumber(spreadRadar.tierBreakdown.tier3)}</strong>
                       </div>
                       <div className="gaip-sl-item gaip-pop-in" style={{ padding: '8px 10px', gap: 2, animationDelay: '140ms' }}>
-                        <span style={{ fontSize: 11, opacity: 0.72 }}>Báo chí / MXH</span>
+                        <span className="gaip-sl-muted" style={{ fontSize: 11 }}>Báo chí / MXH</span>
                         <strong style={{ fontSize: 16 }}>
                           {`${formatNumber(spreadRadar.channelBreakdown.press)} / ${formatNumber(spreadRadar.channelBreakdown.social)}`}
                         </strong>
                       </div>
                       <div className="gaip-sl-item gaip-pop-in" style={{ padding: '8px 10px', gap: 2, animationDelay: '175ms' }}>
-                        <span style={{ fontSize: 11, opacity: 0.72 }}>Bài mới phát hiện</span>
-                        <strong style={{ fontSize: 16, color: spreadRadar.newlyDiscoveredCount > 0 ? '#c2410c' : undefined }}>
+                        <span className="gaip-sl-muted" style={{ fontSize: 11 }}>Bài mới phát hiện</span>
+                        <strong style={{ fontSize: 16, color: spreadRadar.newlyDiscoveredCount > 0 ? 'var(--sl-orange)' : undefined }}>
                           {formatNumber(spreadRadar.newlyDiscoveredCount)}
                         </strong>
                       </div>
@@ -1356,7 +1358,7 @@ export function ActionsTab({
 
                     {spreadRadar.keywordsUsed.length > 0 ? (
                       <div className="gaip-sl-meta-row">
-                        <span style={{ opacity: 0.72 }}>Từ khóa quét:</span>
+                        <span className="gaip-sl-muted">Từ khóa quét:</span>
                         {spreadRadar.keywordsUsed.map((kw, idx) => (
                           <span
                             key={`${kw}-${idx}`}
@@ -1385,14 +1387,14 @@ export function ActionsTab({
                                   style={
                                     m.alreadyLinked
                                       ? {
-                                          background: 'rgba(100, 116, 139, 0.12)',
-                                          color: '#475569',
-                                          borderColor: 'rgba(100, 116, 139, 0.28)',
+                                          background: 'var(--sl-neutral-bg)',
+                                          color: 'var(--sl-neutral)',
+                                          borderColor: 'var(--sl-neutral-border)',
                                         }
                                       : {
-                                          background: 'rgba(249, 115, 22, 0.14)',
-                                          color: '#c2410c',
-                                          borderColor: 'rgba(249, 115, 22, 0.38)',
+                                          background: 'var(--sl-orange-bg)',
+                                          color: 'var(--sl-orange)',
+                                          borderColor: 'var(--sl-orange-border)',
                                         }
                                   }
                                 >
@@ -1404,8 +1406,8 @@ export function ActionsTab({
                                 >
                                   {`Tier ${m.tier}`}
                                 </span>
-                                <span style={{ opacity: 0.75 }}>
-                                  {`${safeText(m.sourceName)} · ${safeText(m.publishedDate)}`}
+                                <span className="gaip-sl-muted">
+                                  {`${safeText(m.sourceName)} · ${formatVnDate(m.publishedDate)}`}
                                 </span>
                               </div>
                               {safeUrl ? (
@@ -1451,21 +1453,22 @@ export function ActionsTab({
                     {checklistSyncStatus[selectedCase.id] === 'saving' ? (
                       <span
                         data-checklist-sync="saving"
-                        style={{ fontSize: 11.5, opacity: 0.72 }}
+                        className="gaip-sl-muted"
+                        style={{ fontSize: 11.5 }}
                       >
                         Đang lưu...
                       </span>
                     ) : checklistSyncStatus[selectedCase.id] === 'saved' ? (
                       <span
                         data-checklist-sync="saved"
-                        style={{ fontSize: 11.5, color: '#059669' }}
+                        style={{ fontSize: 11.5, color: 'var(--sl-ok)' }}
                       >
                         Đã lưu
                       </span>
                     ) : null}
                   </div>
                   {selectedCase.checklist.length === 0 ? (
-                    <div style={{ fontSize: 12, opacity: 0.72, marginTop: 4 }}>
+                    <div className="gaip-sl-muted" style={{ fontSize: 12, marginTop: 4 }}>
                       Chưa có hạng mục checklist. Nhấn &ldquo;Soạn Holding Statement &amp; Q&amp;A&rdquo; để AI khởi tạo checklist 0–24h.
                     </div>
                   ) : (
@@ -1544,7 +1547,7 @@ export function ActionsTab({
                                   <div>
                                     <strong style={{ fontSize: 12.5 }}>{safeText(rowOutput.title)}</strong>
                                     {rowOutput.summary ? (
-                                      <div style={{ fontSize: 11.5, opacity: 0.76 }}>
+                                      <div className="gaip-sl-muted" style={{ fontSize: 11.5 }}>
                                         {rowOutput.summary}
                                       </div>
                                     ) : null}
@@ -1597,14 +1600,14 @@ export function ActionsTab({
                                           <span
                                             className="gaip-sl-badge"
                                             style={{
-                                              background: 'rgba(16, 185, 129, 0.12)',
-                                              color: '#047857',
-                                              borderColor: 'rgba(16, 185, 129, 0.35)',
+                                              background: 'var(--sl-ok-bg)',
+                                              color: 'var(--sl-ok)',
+                                              borderColor: 'var(--sl-ok-border)',
                                             }}
                                           >
                                             {`Watchlist: ${rowOutput.watchlistCreated.name}`}
                                           </span>
-                                          <span style={{ fontSize: 11.5, opacity: 0.78 }}>
+                                          <span className="gaip-sl-muted" style={{ fontSize: 11.5 }}>
                                             {`Đã quét ${formatNumber(rowOutput.watchlistCreated.fetchedCount)} bài · lưu mới ${formatNumber(rowOutput.watchlistCreated.insertedCount)} bài`}
                                           </span>
                                         </div>
@@ -1691,7 +1694,7 @@ export function ActionsTab({
                     <div>
                       <strong>1. Tóm tắt bản chất sự vụ &amp; Lý do xếp cấp</strong>
                       <p style={{ margin: '4px 0' }}>{crisisPack.incidentSummary}</p>
-                      <div style={{ fontSize: 12, opacity: 0.8 }}>{crisisPack.severityJustification}</div>
+                      <div className="gaip-sl-muted" style={{ fontSize: 12 }}>{crisisPack.severityJustification}</div>
                     </div>
 
                     <div>
@@ -1729,7 +1732,7 @@ export function ActionsTab({
                       <strong>5. Lưu ý Người phát ngôn</strong>
                       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginTop: 4 }}>
                         <div>
-                          <strong style={{ color: '#059669' }}>Nên nói</strong>
+                          <strong style={{ color: 'var(--sl-ok)' }}>Nên nói</strong>
                           <ul style={{ margin: '4px 0', paddingLeft: 18 }}>
                             {crisisPack.spokespersonNotes.say.map((s, idx) => (
                               <li key={idx}>{s}</li>
@@ -1737,7 +1740,7 @@ export function ActionsTab({
                           </ul>
                         </div>
                         <div>
-                          <strong style={{ color: '#dc2626' }}>Tránh nói</strong>
+                          <strong style={{ color: 'var(--sl-danger)' }}>Tránh nói</strong>
                           <ul style={{ margin: '4px 0', paddingLeft: 18 }}>
                             {crisisPack.spokespersonNotes.avoid.map((s, idx) => (
                               <li key={idx}>{s}</li>
@@ -1801,8 +1804,8 @@ export function ActionsTab({
                         >
                           {tagBadge.label}
                         </span>
-                        <span style={{ opacity: 0.72 }}>
-                          {`${safeText(m.publishedDate)} · ${safeText(m.publisher)}`}
+                        <span className="gaip-sl-muted">
+                          {`${formatVnDate(m.publishedDate)} · ${safeText(m.publisher)}`}
                         </span>
                       </div>
                       <strong>{safeText(m.title)}</strong>
@@ -1821,8 +1824,8 @@ export function ActionsTab({
                 <div className="gaip-sl-topbar">
                   <div>
                     <strong>{safeText(selectedScMention.title)}</strong>
-                    <div style={{ fontSize: 12, opacity: 0.78 }}>
-                      {`${safeText(selectedScMention.publisher)} · ${safeText(selectedScMention.publishedDate)}`}
+                    <div className="gaip-sl-muted" style={{ fontSize: 12 }}>
+                      {`${safeText(selectedScMention.publisher)} · ${formatVnDateTime(selectedScMention.publishedAt, selectedScMention.publishedDate)}`}
                     </div>
                   </div>
                   {safeHttpUrl(selectedScMention.url) ? (
@@ -1837,7 +1840,7 @@ export function ActionsTab({
                   ) : null}
                 </div>
 
-                <div style={{ fontSize: 12.5, opacity: 0.88 }}>
+                <div style={{ fontSize: 12.5 }}>
                   {safeText(selectedScMention.summary || selectedScMention.content)}
                 </div>
 
@@ -1871,7 +1874,7 @@ export function ActionsTab({
 
                   <button
                     type="button"
-                    className="gaip-sl-btn gaip-sl-btn-sm"
+                    className="gaip-sl-btn"
                     disabled={busy !== null}
                     onClick={() => {
                       void handleQuickScOverride(selectedScMention.id, {
@@ -1884,7 +1887,7 @@ export function ActionsTab({
 
                   <button
                     type="button"
-                    className="gaip-sl-btn gaip-sl-btn-sm"
+                    className="gaip-sl-btn"
                     disabled={busy !== null}
                     onClick={() => {
                       void handleQuickScOverride(selectedScMention.id, {
@@ -1897,7 +1900,7 @@ export function ActionsTab({
 
                   <button
                     type="button"
-                    className="gaip-sl-btn gaip-sl-btn-sm"
+                    className="gaip-sl-btn"
                     onClick={() =>
                       handleOpenChat(
                         `Hỗ trợ xử lý Social Care cho bài trên ${CHANNEL_LABEL[scChannel]}: "${selectedScMention.title}"\nNội dung: ${safeText(selectedScMention.summary || selectedScMention.content)}`,
@@ -1924,7 +1927,7 @@ export function ActionsTab({
                       </span>
                     </div>
                     <div style={{ fontSize: 12.5 }}>{scOutput.sourceAssessment.rationale}</div>
-                    <div style={{ fontSize: 12, opacity: 0.85 }}>
+                    <div style={{ fontSize: 12 }}>
                       <strong>Hướng xử lý đề xuất: </strong>
                       {scOutput.sourceAssessment.recommendedHandling}
                     </div>
@@ -1984,8 +1987,8 @@ export function ActionsTab({
                         >
                           {pos.label}
                         </span>
-                        <span style={{ opacity: 0.72 }}>
-                          {`${safeText(m.publishedDate)} · ${safeText(m.publisher)}`}
+                        <span className="gaip-sl-muted">
+                          {`${formatVnDate(m.publishedDate)} · ${safeText(m.publisher)}`}
                         </span>
                       </div>
                       <strong>{safeText(m.title)}</strong>
@@ -2004,13 +2007,13 @@ export function ActionsTab({
                 <div className="gaip-sl-topbar">
                   <div>
                     <strong>{safeText(selectedOppMention.title)}</strong>
-                    <div style={{ fontSize: 12, opacity: 0.78 }}>
-                      {`${safeText(selectedOppMention.publisher)} · ${safeText(selectedOppMention.publishedDate)}`}
+                    <div className="gaip-sl-muted" style={{ fontSize: 12 }}>
+                      {`${safeText(selectedOppMention.publisher)} · ${formatVnDateTime(selectedOppMention.publishedAt, selectedOppMention.publishedDate)}`}
                     </div>
                   </div>
                 </div>
 
-                <div style={{ fontSize: 12.5, opacity: 0.88 }}>
+                <div style={{ fontSize: 12.5 }}>
                   {safeText(selectedOppMention.summary || selectedOppMention.content)}
                 </div>
 
@@ -2030,7 +2033,7 @@ export function ActionsTab({
                   </button>
                   <button
                     type="button"
-                    className="gaip-sl-btn gaip-sl-btn-sm"
+                    className="gaip-sl-btn"
                     onClick={() =>
                       handleOpenChat(
                         `Khai thác tin tích cực sau thành bài truyền thông & kịch bản video cho Phú Quốc / APEC: "${selectedOppMention.title}"\nTóm tắt: ${safeText(selectedOppMention.summary || selectedOppMention.content)}`,

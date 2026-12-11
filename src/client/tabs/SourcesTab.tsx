@@ -234,45 +234,46 @@ export function SourcesTab({
       <div className="gaip-sl-card">
         <strong>Quản lý Bộ từ khóa theo dõi (Watchlists)</strong>
 
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 8 }}>
-          <input
-            type="text"
-            className="gaip-sl-input"
-            placeholder="Tên Watchlist (VD: Phú Quốc & APEC)"
-            value={wlName}
-            onChange={(e) => setWlName(e.target.value)}
-          />
-          <input
-            type="text"
-            className="gaip-sl-input"
-            placeholder="Từ khóa theo dõi (phân cách dấu phẩy)"
-            value={wlKeywords}
-            onChange={(e) => setWlKeywords(e.target.value)}
-          />
-          <input
-            type="text"
-            className="gaip-sl-input"
-            placeholder="Từ khóa loại trừ (tùy chọn)"
-            value={wlExcludes}
-            onChange={(e) => setWlExcludes(e.target.value)}
-          />
-        </div>
-
-        <div className="gaip-sl-actions-row">
-          <button
-            type="button"
-            className="gaip-sl-btn gaip-sl-btn-primary gaip-sl-btn-sm"
-            disabled={busy !== null}
-            onClick={() => void handleSaveWatchlist()}
-          >
-            {busy === 'save-wl' ? <SpinnerIcon /> : null}
-            {editingId ? 'Cập nhật Watchlist' : '+ Thêm Watchlist'}
-          </button>
-          {editingId ? (
-            <button type="button" className="gaip-sl-btn gaip-sl-btn-sm" onClick={resetForm}>
-              Hủy sửa
+        <div className="gaip-sl-wl-form">
+          <div className="gaip-sl-wl-form-row1">
+            <input
+              type="text"
+              className="gaip-sl-input"
+              placeholder="Tên Watchlist (VD: Phú Quốc & APEC)"
+              value={wlName}
+              onChange={(e) => setWlName(e.target.value)}
+            />
+            <input
+              type="text"
+              className="gaip-sl-input"
+              placeholder="Từ khóa loại trừ (tùy chọn)"
+              value={wlExcludes}
+              onChange={(e) => setWlExcludes(e.target.value)}
+            />
+          </div>
+          <div className="gaip-sl-wl-form-row2">
+            <input
+              type="text"
+              className="gaip-sl-input"
+              placeholder="Từ khóa theo dõi (phân cách dấu phẩy)"
+              value={wlKeywords}
+              onChange={(e) => setWlKeywords(e.target.value)}
+            />
+            <button
+              type="button"
+              className="gaip-sl-btn gaip-sl-btn-primary"
+              disabled={busy !== null}
+              onClick={() => void handleSaveWatchlist()}
+            >
+              {busy === 'save-wl' ? <SpinnerIcon /> : null}
+              {editingId ? 'Cập nhật Watchlist' : '+ Thêm Watchlist'}
             </button>
-          ) : null}
+            {editingId ? (
+              <button type="button" className="gaip-sl-btn" onClick={resetForm}>
+                Hủy sửa
+              </button>
+            ) : null}
+          </div>
         </div>
 
         {loading && watchlists.length === 0 ? (
@@ -283,22 +284,22 @@ export function SourcesTab({
           <div className="gaip-sl-list">
             {watchlists.map((wl) => (
               <div key={wl.id} className="gaip-sl-item">
-                <div className="gaip-sl-topbar">
-                  <div>
+                <div className="gaip-sl-wl-row">
+                  <div className="gaip-sl-wl-info">
                     <strong>{safeText(wl.name)}</strong>
-                    <div style={{ fontSize: 12, opacity: 0.8 }}>
+                    <div className="gaip-sl-muted" style={{ fontSize: 12 }}>
                       {`Từ khóa: ${wl.keywords.join(', ')}`}
                     </div>
                     {wl.excludeKeywords.length > 0 ? (
-                      <div style={{ fontSize: 11.5, opacity: 0.72 }}>
+                      <div className="gaip-sl-muted" style={{ fontSize: 11.5 }}>
                         {`Loại trừ: ${wl.excludeKeywords.join(', ')}`}
                       </div>
                     ) : null}
                   </div>
-                  <div className="gaip-sl-actions-row">
+                  <div className="gaip-sl-wl-actions">
                     <button
                       type="button"
-                      className="gaip-sl-btn gaip-sl-btn-sm"
+                      className={`gaip-sl-btn gaip-sl-btn-sm${wl.enabled ? ' gaip-sl-btn-active' : ''}`}
                       disabled={busy !== null}
                       onClick={() => void handleToggleWatchlist(wl)}
                     >
@@ -367,7 +368,7 @@ export function SourcesTab({
 
       <div className="gaip-sl-card">
         <strong>Sao lưu &amp; Khôi phục dữ liệu (JSON)</strong>
-        <span style={{ fontSize: 12, opacity: 0.78 }}>
+        <span className="gaip-sl-muted" style={{ fontSize: 12 }}>
           Xuất toàn bộ Watchlist, Hồ sơ sự vụ, nhãn kiểm duyệt, bài viết và Báo cáo đã lưu ra tệp JSON để di chuyển giữa Cloud Run và máy cục bộ.
         </span>
         <div className="gaip-sl-actions-row">
