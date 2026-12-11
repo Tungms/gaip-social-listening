@@ -34,7 +34,6 @@ import {
 import { formatIsoDatesDeep, formatIsoDatesInText } from '../../format-date.ts'
 import { AnimatedNumber, RadarSweepSpinner, SpinnerIcon } from '../components/Motion.tsx'
 import {
-  AiWorking,
   ChangeBadge,
   ProgressBar,
   Reveal,
@@ -42,6 +41,7 @@ import {
   SlideIndicator,
   type SlideDirection,
 } from '../components/Transitions.tsx'
+import { DetailSkeleton, DraftSkeleton, ListSkeleton } from '../components/Skeletons.tsx'
 import type { ActionBranchId, ActionNavigationTarget, ClientContext } from '../types.ts'
 import {
   CASE_STATUS_LABEL,
@@ -84,6 +84,13 @@ const CHECKLIST_DEBOUNCE_MS = 400
 const CHECKLIST_SAVED_BADGE_MS = 2000
 
 type ChecklistSyncState = 'idle' | 'saving' | 'saved' | 'error'
+
+type PendingOutputKind =
+  | 'crisis-pack'
+  | 'spread-radar'
+  | 'webhook-preview'
+  | 'social-reply'
+  | 'opportunity-brief'
 
 const RADAR_TREND_BADGE: Record<
   SpreadRadarTrend,
@@ -222,6 +229,14 @@ export function ActionsTab({
     initialCases === undefined && initialMentions === undefined && !initialError,
   )
   const [error, setError] = useState<string | null>(initialError ?? null)
+  const [loaded, setLoaded] = useState<boolean>(
+    initialCases !== undefined || initialMentions !== undefined,
+  )
+  // Output being generated, and the case or article it belongs to.
+  const [pendingOutput, setPendingOutput] = useState<{
+    kind: PendingOutputKind
+    targetId: string
+  } | null>(null)
   const [notice, setNotice] = useState<{ tone: 'ok' | 'error' | 'info'; text: string } | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
 
@@ -261,18 +276,16 @@ export function ActionsTab({
     navigationTarget?.mentionId ?? null,
   )
   const [scChannel, setScChannel] = useState<SocialCareChannel>('facebook')
-  const [storedScOutput, setScOutput] = useState<SocialCareReplyOutput | null>(null)
+  const [scOutputs, setScOutputs] = useState<Record<string, SocialCareReplyOutput>>({})
 
   // Branch C state
   const [selectedOppMentionId, setSelectedOppMentionId] = useState<string | null>(
     navigationTarget?.mentionId ?? null,
   )
-  const [storedOppOutput, setOppOutput] = useState<OpportunityBriefOutput | null>(null)
+  const [oppOutputs, setOppOutputs] = useState<Record<string, OpportunityBriefOutput>>({})
 
   // Drafts saved before v0.4.3 contain ISO dates; render, copy and chat use these views.
   const crisisPack = useMemo(() => formatIsoDatesDeep(storedCrisisPack), [storedCrisisPack])
-  const scOutput = useMemo(() => formatIsoDatesDeep(storedScOutput), [storedScOutput])
-  const oppOutput = useMemo(() => formatIsoDatesDeep(storedOppOutput), [storedOppOutput])
 
   useEffect(() => {
     if (!navigationTarget) return
@@ -307,16 +320,18 @@ export function ActionsTab({
           }),
         )
         setMentions(overview.mentions)
+        setLoaded(true)
         const openHigh = caseList.filter((c) => c.status !== 'resolved' && c.severity >= 2).length
         onOpenCasesChange?.(openHigh)
         if (!selectedCaseId && caseList.length > 0) {
           setSelectedCaseId(caseList[0]!.id)
         }
       } catch (err) {
-        if (err instanceof Error && err.name === 'AbortError') return
+        if (signal?.aborted) return
         setError(err instanceof Error ? err.message : 'Không thể tải không gian xử lý sự vụ.')
       } finally {
-        setLoading(false)
+        // An aborted request was superseded; the newer one still owns the loading state.
+        if (!signal?.aborted) setLoading(false)
       }
     },
     [onOpenCasesChange, selectedCaseId],
@@ -436,6 +451,11 @@ export function ActionsTab({
       null,
     [opportunityMentions, selectedOppMentionId],
   )
+
+  const storedScOutput = (selectedScMention && scOutputs[selectedScMention.id]) || null
+  const storedOppOutput = (selectedOppMention && oppOutputs[selectedOppMention.id]) || null
+  const scOutput = useMemo(() => formatIsoDatesDeep(storedScOutput), [storedScOutput])
+  const oppOutput = useMemo(() => formatIsoDatesDeep(storedOppOutput), [storedOppOutput])
 
   const handleCopy = async (text: string, label: string) => {
     const ok = await copyToClipboard(text)
@@ -686,6 +706,7 @@ export function ActionsTab({
   const handleRunSpreadRadar = async () => {
     if (!selectedCase) return
     setBusy('spread-radar')
+    setPendingOutput({ kind: 'spread-radar', targetId: selectedCase.id })
     setNotice(null)
     try {
       const res = await runSpreadRadar(selectedCase.id)
@@ -710,6 +731,7 @@ export function ActionsTab({
         text: err instanceof Error ? err.message : 'Quét độ lan truyền thất bại.',
       })
     } finally {
+      setPendingOutput(null)
       setBusy(null)
     }
   }
@@ -855,6 +877,7 @@ export function ActionsTab({
   const handleGenerateCrisisPack = async () => {
     if (!selectedCase) return
     setBusy('crisis-pack')
+    setPendingOutput({ kind: 'crisis-pack', targetId: selectedCase.id })
     setNotice(null)
     try {
       const res = await runAiAction({
@@ -868,6 +891,7 @@ export function ActionsTab({
       if (res.crisisPack) {
         setCrisisPack(res.crisisPack)
       }
+      setPendingOutput(null)
       setNotice({
         tone: 'ok',
         text: 'Đã sinh Bộ Holding Statement & Q&A 5 phần và lưu vào Hồ sơ sự vụ.',
@@ -879,6 +903,7 @@ export function ActionsTab({
         text: err instanceof Error ? err.message : 'Không thể sinh bộ phản ứng khủng hoảng.',
       })
     } finally {
+      setPendingOutput(null)
       setBusy(null)
     }
   }
@@ -886,6 +911,7 @@ export function ActionsTab({
   const handleWebhookAlert = async (dryRun: boolean) => {
     if (!selectedCase) return
     setBusy(dryRun ? 'webhook-preview' : 'webhook-send')
+    if (dryRun) setPendingOutput({ kind: 'webhook-preview', targetId: selectedCase.id })
     setNotice(null)
     try {
       const res = await postAlertAction({
@@ -916,22 +942,26 @@ export function ActionsTab({
         text: err instanceof Error ? err.message : 'Thao tác cảnh báo Webhook thất bại.',
       })
     } finally {
+      setPendingOutput(null)
       setBusy(null)
     }
   }
 
   const handleGenerateSocialReply = async () => {
     if (!selectedScMention) return
+    const targetId = selectedScMention.id
     setBusy('social-reply')
+    setPendingOutput({ kind: 'social-reply', targetId })
     setNotice(null)
     try {
       const res = await runAiAction({
         action: 'social_care_reply',
-        mentionIds: [selectedScMention.id],
+        mentionIds: [targetId],
         channel: scChannel,
       })
-      if (res.socialCareReply) {
-        setScOutput(res.socialCareReply)
+      const output = res.socialCareReply
+      if (output) {
+        setScOutputs((prev) => ({ ...prev, [targetId]: output }))
       }
       setNotice({ tone: 'ok', text: 'Đã phân loại nguồn và sinh 3 phương án phản hồi MXH.' })
     } catch (err) {
@@ -940,6 +970,7 @@ export function ActionsTab({
         text: err instanceof Error ? err.message : 'Không thể sinh câu trả lời Social Care.',
       })
     } finally {
+      setPendingOutput(null)
       setBusy(null)
     }
   }
@@ -966,16 +997,19 @@ export function ActionsTab({
 
   const handleGenerateOpportunity = async () => {
     if (!selectedOppMention) return
+    const targetId = selectedOppMention.id
     setBusy('opportunity-brief')
+    setPendingOutput({ kind: 'opportunity-brief', targetId })
     setNotice(null)
     try {
       const res = await runAiAction({
         action: 'opportunity_brief',
         clusterId: selectedOppMention.eventClusterId ?? undefined,
-        mentionIds: [selectedOppMention.id],
+        mentionIds: [targetId],
       })
-      if (res.opportunityBrief) {
-        setOppOutput(res.opportunityBrief)
+      const output = res.opportunityBrief
+      if (output) {
+        setOppOutputs((prev) => ({ ...prev, [targetId]: output }))
       }
       setNotice({ tone: 'ok', text: 'Đã sinh gói Cơ hội PR & Brief Video ngắn.' })
     } catch (err) {
@@ -984,9 +1018,16 @@ export function ActionsTab({
         text: err instanceof Error ? err.message : 'Không thể sinh gói cơ hội truyền thông.',
       })
     } finally {
+      setPendingOutput(null)
       setBusy(null)
     }
   }
+
+  // True until data arrives: empty-state messages must not show in this window.
+  const awaiting = loading || (!loaded && !error)
+  const branchCount = (count: number) => (!loaded && awaiting ? '…' : formatNumber(count))
+  const isPending = (kind: PendingOutputKind, targetId: string | undefined) =>
+    pendingOutput?.kind === kind && pendingOutput.targetId === targetId
 
   return (
     <div className="gaip-view" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
@@ -999,7 +1040,7 @@ export function ActionsTab({
             data-active={branch === 'crisis'}
             onClick={() => selectBranch('crisis')}
           >
-            {`Nhánh A · Hồ sơ Khủng hoảng (${formatNumber(cases.length)})`}
+            {`Nhánh A · Hồ sơ Khủng hoảng (${branchCount(cases.length)})`}
           </button>
           <button
             type="button"
@@ -1008,7 +1049,7 @@ export function ActionsTab({
             data-active={branch === 'social_care'}
             onClick={() => selectBranch('social_care')}
           >
-            {`Nhánh B · Social Care MXH (${formatNumber(socialCareMentions.length)})`}
+            {`Nhánh B · Social Care MXH (${branchCount(socialCareMentions.length)})`}
           </button>
           <button
             type="button"
@@ -1017,7 +1058,7 @@ export function ActionsTab({
             data-active={branch === 'opportunity'}
             onClick={() => selectBranch('opportunity')}
           >
-            {`Nhánh C · Cơ hội PR & Video (${formatNumber(opportunityMentions.length)})`}
+            {`Nhánh C · Cơ hội PR & Video (${branchCount(opportunityMentions.length)})`}
           </button>
           <SlideIndicator variant="pill" />
         </div>
@@ -1109,7 +1150,9 @@ export function ActionsTab({
               />
             </div>
 
-            {cases.length === 0 ? (
+            {cases.length === 0 && awaiting ? (
+              <ListSkeleton label="Đang tải danh sách Hồ sơ sự vụ" />
+            ) : cases.length === 0 ? (
               <div className="gaip-sl-empty">Chưa có Hồ sơ sự vụ nào.</div>
             ) : (
               <div className="gaip-sl-list">
@@ -1159,13 +1202,15 @@ export function ActionsTab({
             )}
           </div>
 
-          <div key={selectedCase?.id ?? 'none'} className="gaip-sl-card gaip-slide">
-            {!selectedCase ? (
+          <div className="gaip-sl-card">
+            {!selectedCase && awaiting ? (
+              <DetailSkeleton label="Đang tải chi tiết Hồ sơ sự vụ" />
+            ) : !selectedCase ? (
               <div className="gaip-sl-empty">
                 Chọn một Hồ sơ sự vụ bên trái hoặc tạo mới từ tab Tổng quan để bắt đầu xử lý.
               </div>
             ) : (
-              <>
+              <div key={selectedCase.id} className="gaip-sl-pane gaip-slide">
                 <div className="gaip-sl-topbar">
                   <div>
                     <strong style={{ fontSize: 16 }}>{safeText(selectedCase.title)}</strong>
@@ -1311,11 +1356,7 @@ export function ActionsTab({
                   </button>
                 </div>
 
-                <Reveal open={busy === 'crisis-pack'}>
-                  {busy === 'crisis-pack' ? <AiWorking label="AI đang soạn Holding Statement & Q&A" /> : null}
-                </Reveal>
-
-                {busy === 'spread-radar' ? (
+                {isPending('spread-radar', selectedCase.id) ? (
                   <div className="gaip-sl-draft-box gaip-drawer gaip-ai-bar" data-spread-radar-loading="true">
                     <RadarSweepSpinner label="Đang quét độ lan truyền vụ việc..." />
                   </div>
@@ -1476,7 +1517,10 @@ export function ActionsTab({
                   </div>
                 ) : null}
 
-                <Reveal open={Boolean(webhookPreview)}>
+                {isPending('webhook-preview', selectedCase.id) ? (
+                  <DraftSkeleton label="Đang tạo bản xem trước Webhook..." />
+                ) : null}
+                <Reveal open={Boolean(webhookPreview) && !isPending('webhook-preview', selectedCase.id)}>
                 {webhookPreview ? (
                   <div className="gaip-sl-draft-box">
                     <strong>Xem trước nội dung cảnh báo Webhook (Chạy thử)</strong>
@@ -1590,7 +1634,11 @@ export function ActionsTab({
                               </button>
                             </div>
 
-                            {rowOutput ? (
+                            {isRowBusy ? (
+                              <div style={{ marginLeft: 22 }}>
+                                <DraftSkeleton label="AI đang thực hiện hạng mục này..." />
+                              </div>
+                            ) : rowOutput ? (
                               <div
                                 className="gaip-sl-draft-box gaip-drawer"
                                 data-checklist-output={item.id}
@@ -1715,7 +1763,9 @@ export function ActionsTab({
                   )}
                 </div>
 
-                {crisisPack ? (
+                {isPending('crisis-pack', selectedCase.id) ? (
+                  <DraftSkeleton label="AI đang soạn Bộ Tài liệu Ứng phó Khủng hoảng (5 phần)..." />
+                ) : crisisPack ? (
                   <div className="gaip-sl-draft-box gaip-drawer">
                     <div className="gaip-sl-topbar">
                       <strong>Bộ Tài liệu Ứng phó Khủng hoảng (5 phần)</strong>
@@ -1806,7 +1856,7 @@ export function ActionsTab({
                     </div>
                   </div>
                 ) : null}
-              </>
+              </div>
             )}
           </div>
         </div>
@@ -1831,7 +1881,9 @@ export function ActionsTab({
               </select>
             </div>
 
-            {socialCareMentions.length === 0 ? (
+            {socialCareMentions.length === 0 && awaiting ? (
+              <ListSkeleton label="Đang tải bài phản ánh MXH" />
+            ) : socialCareMentions.length === 0 ? (
               <div className="gaip-sl-empty">Chưa có bài phản ánh MXH hoặc tiêu cực nào khớp bộ lọc.</div>
             ) : (
               <div className="gaip-sl-list">
@@ -1845,7 +1897,6 @@ export function ActionsTab({
                       style={{ cursor: 'pointer' }}
                       onClick={() => {
                         setSelectedScMentionId(m.id)
-                        setScOutput(null)
                       }}
                     >
                       <div className="gaip-sl-meta-row">
@@ -1871,11 +1922,13 @@ export function ActionsTab({
             )}
           </div>
 
-          <div key={selectedScMention?.id ?? 'none'} className="gaip-sl-card gaip-slide">
-            {!selectedScMention ? (
+          <div className="gaip-sl-card">
+            {!selectedScMention && awaiting ? (
+              <DetailSkeleton label="Đang tải chi tiết bài phản ánh" />
+            ) : !selectedScMention ? (
               <div className="gaip-sl-empty">Chọn một bài viết bên trái để phân loại nguồn và soạn 3 phương án phản hồi MXH.</div>
             ) : (
-              <>
+              <div key={selectedScMention.id} className="gaip-sl-pane gaip-slide">
                 <div className="gaip-sl-topbar">
                   <div>
                     <strong>{safeText(selectedScMention.title)}</strong>
@@ -1921,8 +1974,8 @@ export function ActionsTab({
                       void handleGenerateSocialReply()
                     }}
                   >
-                    {busy === 'social-reply' ? <SpinnerIcon /> : null}
-                    {busy === 'social-reply'
+                    {isPending('social-reply', selectedScMention.id) ? <SpinnerIcon /> : null}
+                    {isPending('social-reply', selectedScMention.id)
                       ? 'Đang phân loại & soạn 3 Reply...'
                       : 'Phân loại & Soạn 3 Reply MXH'}
                   </button>
@@ -1966,11 +2019,9 @@ export function ActionsTab({
                   </button>
                 </div>
 
-                <Reveal open={busy === 'social-reply'}>
-                  {busy === 'social-reply' ? <AiWorking label="AI đang phân loại nguồn và soạn phản hồi" /> : null}
-                </Reveal>
-
-                {scOutput ? (
+                {isPending('social-reply', selectedScMention.id) ? (
+                  <DraftSkeleton label="AI đang phân loại nguồn và soạn 3 phương án phản hồi..." />
+                ) : scOutput ? (
                   <div className="gaip-sl-draft-box gaip-drawer">
                     <div className="gaip-sl-meta-row">
                       <strong>Đánh giá nguồn tin:</strong>
@@ -2012,7 +2063,7 @@ export function ActionsTab({
                     </div>
                   </div>
                 ) : null}
-              </>
+              </div>
             )}
           </div>
         </div>
@@ -2022,7 +2073,9 @@ export function ActionsTab({
         <div className="gaip-sl-two-col">
           <div className="gaip-sl-card">
             <strong>Tin tích cực nổi bật (Phú Quốc &amp; APEC)</strong>
-            {opportunityMentions.length === 0 ? (
+            {opportunityMentions.length === 0 && awaiting ? (
+              <ListSkeleton label="Đang tải tin tích cực" />
+            ) : opportunityMentions.length === 0 ? (
               <div className="gaip-sl-empty">Chưa có bài viết tích cực nào trong kỳ hiện tại.</div>
             ) : (
               <div className="gaip-sl-list">
@@ -2036,7 +2089,6 @@ export function ActionsTab({
                       style={{ cursor: 'pointer' }}
                       onClick={() => {
                         setSelectedOppMentionId(m.id)
-                        setOppOutput(null)
                       }}
                     >
                       <div className="gaip-sl-meta-row">
@@ -2058,11 +2110,13 @@ export function ActionsTab({
             )}
           </div>
 
-          <div key={selectedOppMention?.id ?? 'none'} className="gaip-sl-card gaip-slide">
-            {!selectedOppMention ? (
+          <div className="gaip-sl-card">
+            {!selectedOppMention && awaiting ? (
+              <DetailSkeleton label="Đang tải chi tiết tin tích cực" />
+            ) : !selectedOppMention ? (
               <div className="gaip-sl-empty">Chọn một bài tích cực bên trái để sinh gói Cơ hội PR &amp; Brief Video ngắn.</div>
             ) : (
-              <>
+              <div key={selectedOppMention.id} className="gaip-sl-pane gaip-slide">
                 <div className="gaip-sl-topbar">
                   <div>
                     <strong>{safeText(selectedOppMention.title)}</strong>
@@ -2085,8 +2139,8 @@ export function ActionsTab({
                       void handleGenerateOpportunity()
                     }}
                   >
-                    {busy === 'opportunity-brief' ? <SpinnerIcon /> : null}
-                    {busy === 'opportunity-brief'
+                    {isPending('opportunity-brief', selectedOppMention.id) ? <SpinnerIcon /> : null}
+                    {isPending('opportunity-brief', selectedOppMention.id)
                       ? 'Đang sinh gói Cơ hội PR & Brief Video...'
                       : 'Sinh gói Cơ hội PR & Brief Video'}
                   </button>
@@ -2103,11 +2157,9 @@ export function ActionsTab({
                   </button>
                 </div>
 
-                <Reveal open={busy === 'opportunity-brief'}>
-                  {busy === 'opportunity-brief' ? <AiWorking label="AI đang soạn gói PR và brief video" /> : null}
-                </Reveal>
-
-                {oppOutput ? (
+                {isPending('opportunity-brief', selectedOppMention.id) ? (
+                  <DraftSkeleton label="AI đang sinh gói Cơ hội PR & Brief Video..." />
+                ) : oppOutput ? (
                   <div className="gaip-sl-draft-box gaip-drawer">
                     <div className="gaip-sl-topbar">
                       <strong>Gói Cơ hội Truyền thông &amp; Brief Video</strong>
@@ -2184,7 +2236,7 @@ export function ActionsTab({
                     </div>
                   </div>
                 ) : null}
-              </>
+              </div>
             )}
           </div>
         </div>

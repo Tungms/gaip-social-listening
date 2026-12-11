@@ -24,6 +24,7 @@ import { DEFAULT_PAGE_SIZE, Pagination, resolvePage } from '../components/Pagina
 import { AiWorking, ChangeBadge, Reveal, slideDirection, type SlideDirection } from '../components/Transitions.tsx'
 import { DailyTrendChart, SentimentBreakdownBar } from '../components/Charts.tsx'
 import { AnimatedNumber, DashboardSkeleton, SpinnerIcon } from '../components/Motion.tsx'
+import { ListSkeleton } from '../components/Skeletons.tsx'
 import type { ActionNavigationTarget, ClientContext } from '../types.ts'
 import {
   CRISIS_BADGE,
@@ -202,10 +203,11 @@ export function OverviewTab({
         setData(res)
         onOpenCasesChange?.(res.openCasesCount)
       } catch (err) {
-        if (err instanceof Error && err.name === 'AbortError') return
+        if (signal?.aborted) return
         setError(err instanceof Error ? err.message : 'Không thể tải dữ liệu tổng quan.')
       } finally {
-        setLoading(false)
+        // An aborted request was superseded; the newer one still owns the loading state.
+        if (!signal?.aborted) setLoading(false)
       }
     },
     [currentQuery, onOpenCasesChange],
@@ -1049,7 +1051,9 @@ export function OverviewTab({
           <span className="gaip-sl-muted">Chỉnh nhãn AI trực tiếp tại chỗ (Human-in-the-loop)</span>
         </div>
 
-        {sortedMentions.length === 0 ? (
+        {sortedMentions.length === 0 && loading ? (
+          <ListSkeleton label="Đang tải bài viết theo bộ lọc" />
+        ) : sortedMentions.length === 0 ? (
           <div className="gaip-sl-empty">
             Chưa có bài viết nào khớp điều kiện lọc hiện tại. Hãy bấm &ldquo;Quét tin ngay&rdquo; hoặc nới lỏng bộ lọc.
           </div>

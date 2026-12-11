@@ -4,6 +4,7 @@ import { fetchReport, generateAndSaveReport } from '../api.ts'
 import { formatIsoDatesInText } from '../../format-date.ts'
 import { SpinnerIcon } from '../components/Motion.tsx'
 import { CountTiles, Reveal, SlideIndicator } from '../components/Transitions.tsx'
+import { DraftSkeleton, ReportSkeleton } from '../components/Skeletons.tsx'
 import type { ClientContext, ReportApiData } from '../types.ts'
 import {
   copyToClipboard,
@@ -97,10 +98,11 @@ export function ReportTab({
         const res = await fetchReport({ dateFrom: from, dateTo: to, channelType: ch }, signal)
         setReport(res)
       } catch (err) {
-        if (err instanceof Error && err.name === 'AbortError') return
+        if (signal?.aborted) return
         setError(err instanceof Error ? err.message : 'Không thể tải báo cáo lãnh đạo.')
       } finally {
-        setLoading(false)
+        // An aborted request was superseded; the newer one still owns the loading state.
+        if (!signal?.aborted) setLoading(false)
       }
     },
     [],
@@ -290,16 +292,12 @@ export function ReportTab({
         </div>
       ) : null}
 
-      {loading && !report ? (
-        <div className="gaip-sl-empty">Đang tổng hợp báo cáo theo ngày đăng gốc (+07:00)...</div>
-      ) : null}
+      {saving ? <DraftSkeleton label="Đang tổng hợp và lưu Báo cáo Lãnh đạo..." /> : null}
 
-      {report ? (
-        <div
-          key={`${report.dateFrom}-${report.dateTo}-${report.channelType}`}
-          className="gaip-sl-card gaip-tab-panel gaip-fade-busy"
-          data-loading={loading}
-        >
+      {loading ? (
+        <ReportSkeleton />
+      ) : report ? (
+        <div className="gaip-sl-card gaip-tab-panel">
           <div className="gaip-sl-topbar">
             <div>
               <strong>{`Báo cáo Lãnh đạo theo Ngày đăng gốc (${formatVnDate(report.dateFrom)} → ${formatVnDate(report.dateTo)})`}</strong>

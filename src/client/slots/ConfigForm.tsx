@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react'
+import { BadgeSkeleton } from '../components/Skeletons.tsx'
 import { mountDashboardStyles, STYLE_ELEMENT_ID } from '../styles.ts'
 import type { ClientContext, CredentialDescriptor } from '../types.ts'
 import { unwrapRemoteResult } from '../utils.ts'
@@ -57,6 +58,8 @@ export function ConfigEditorView({ ctx, compact = false }: ConfigEditorProps): R
   const [notice, setNotice] = useState<{ type: 'ok' | 'error'; text: string } | null>(null)
 
   const credentialsApi = ctx?.remote?.credentials
+  // True until the first describe() settles, so keys are not reported as unconfigured early.
+  const [checking, setChecking] = useState<boolean>(typeof credentialsApi?.describe === 'function')
 
   const refresh = useCallback(async () => {
     if (!credentialsApi || typeof credentialsApi.describe !== 'function') return
@@ -80,6 +83,8 @@ export function ConfigEditorView({ ctx, compact = false }: ConfigEditorProps): R
         type: 'error',
         text: `Không đọc được trạng thái khóa bảo mật: ${msg}`,
       })
+    } finally {
+      setChecking(false)
     }
   }, [credentialsApi])
 
@@ -215,24 +220,28 @@ export function ConfigEditorView({ ctx, compact = false }: ConfigEditorProps): R
               }}
             >
               <strong>{field.label}</strong>
-              <span
-                className="gaip-sl-badge"
-                style={
-                  configured
-                    ? {
-                        background: 'var(--sl-ok-bg)',
-                        color: 'var(--sl-ok)',
-                        borderColor: 'var(--sl-ok-border)',
-                      }
-                    : {
-                        background: 'var(--sl-neutral-bg)',
-                        color: 'var(--sl-neutral)',
-                        borderColor: 'var(--sl-neutral-border)',
-                      }
-                }
-              >
-                {configured ? `Đã cấu hình${info.source ? ` · ${info.source}` : ''}` : 'Chưa cấu hình'}
-              </span>
+              {checking ? (
+                <BadgeSkeleton />
+              ) : (
+                <span
+                  className="gaip-sl-badge"
+                  style={
+                    configured
+                      ? {
+                          background: 'var(--sl-ok-bg)',
+                          color: 'var(--sl-ok)',
+                          borderColor: 'var(--sl-ok-border)',
+                        }
+                      : {
+                          background: 'var(--sl-neutral-bg)',
+                          color: 'var(--sl-neutral)',
+                          borderColor: 'var(--sl-neutral-border)',
+                        }
+                  }
+                >
+                  {configured ? `Đã cấu hình${info.source ? ` · ${info.source}` : ''}` : 'Chưa cấu hình'}
+                </span>
+              )}
             </div>
 
             <div className="gaip-sl-muted" style={{ fontSize: '12px', color: 'var(--sl-muted)' }}>

@@ -54,12 +54,24 @@ export const MOTION_CSS = `
   animation-name: gaip-slide-back;
 }
 
-[data-loading='true'].gaip-fade-busy {
-  opacity: 0.55;
+/* Placeholders never run an entrance or lift: only the content that replaces them moves. */
+.gaip-sl-root [data-gaip-skeleton],
+.gaip-sl-root [data-gaip-skeleton] :is(.gaip-sl-list, .gaip-sl-kpi-grid, .gaip-sl-charts-grid) > *,
+.gaip-sl-root .gaip-sl-list[data-gaip-skeleton] > *,
+.gaip-sl-root [data-gaip-skeleton] tr {
+  animation: none;
 }
 
-.gaip-fade-busy {
-  transition: opacity 220ms ease;
+.gaip-sl-root [data-gaip-skeleton] .gaip-sl-card:hover,
+.gaip-sl-root [data-gaip-skeleton] .gaip-sl-item:hover {
+  transform: none;
+  box-shadow: none;
+}
+
+.gaip-sl-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
 /* Sliding indicators. */

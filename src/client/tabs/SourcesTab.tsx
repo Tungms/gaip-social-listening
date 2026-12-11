@@ -4,6 +4,7 @@ import type { BackupBundle, MentionSource, WatchlistRecord } from '../../types.t
 import { exportBackup, fetchWatchlists, importBackup, mutateWatchlist } from '../api.ts'
 import { SpinnerIcon } from '../components/Motion.tsx'
 import { ChangeBadge, Reveal } from '../components/Transitions.tsx'
+import { SourceGridSkeleton, WatchlistSkeleton } from '../components/Skeletons.tsx'
 import { ConfigEditorView } from '../slots/ConfigForm.tsx'
 import type { ClientContext } from '../types.ts'
 import { downloadTextFile, formatNumber, safeText, SOURCE_LABEL } from '../utils.ts'
@@ -29,6 +30,7 @@ export function SourcesTab({
   )
   const [loading, setLoading] = useState<boolean>(initialWatchlists === undefined && !initialError)
   const [error, setError] = useState<string | null>(initialError ?? null)
+  const [loaded, setLoaded] = useState<boolean>(initialWatchlists !== undefined)
   const [notice, setNotice] = useState<{ tone: 'ok' | 'error' | 'info'; text: string } | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
 
@@ -43,14 +45,15 @@ export function SourcesTab({
     try {
       const res = await fetchWatchlists(signal)
       setWatchlists(res.watchlists)
+      setLoaded(true)
       if (Array.isArray(res.enabledSources) && res.enabledSources.length > 0) {
         setEnabledSources(res.enabledSources)
       }
     } catch (err) {
-      if (err instanceof Error && err.name === 'AbortError') return
+      if (signal?.aborted) return
       setError(err instanceof Error ? err.message : 'Không thể tải danh sách Watchlist & Nguồn tin.')
     } finally {
-      setLoading(false)
+      if (!signal?.aborted) setLoading(false)
     }
   }, [])
 
@@ -212,6 +215,8 @@ export function SourcesTab({
     }
   }
 
+  const awaiting = loading || (!loaded && !error)
+
   return (
     <div className="gaip-view" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
       <Reveal open={notice !== null}>
@@ -279,8 +284,8 @@ export function SourcesTab({
           </div>
         </div>
 
-        {loading && watchlists.length === 0 ? (
-          <div className="gaip-sl-empty">Đang tải danh sách Watchlist...</div>
+        {awaiting && watchlists.length === 0 ? (
+          <WatchlistSkeleton />
         ) : watchlists.length === 0 ? (
           <div className="gaip-sl-empty">Chưa có Watchlist nào được cấu hình.</div>
         ) : (
@@ -340,31 +345,35 @@ export function SourcesTab({
 
       <div className="gaip-sl-card">
         <strong>Nguồn thu thập dữ liệu</strong>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 8 }}>
-          {ALL_SOURCES.map((src) => {
-            const active = enabledSources.includes(src)
-            return (
-              <label
-                key={src}
-                className="gaip-sl-item"
-                style={{
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  cursor: 'pointer',
-                }}
-              >
-                <span>{SOURCE_LABEL[src]}</span>
-                <input
-                  type="checkbox"
-                  checked={active}
-                  disabled={busy !== null}
-                  onChange={() => void handleToggleSource(src)}
-                />
-              </label>
-            )
-          })}
-        </div>
+        {awaiting && !loaded ? (
+          <SourceGridSkeleton />
+        ) : (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 8 }}>
+            {ALL_SOURCES.map((src) => {
+              const active = enabledSources.includes(src)
+              return (
+                <label
+                  key={src}
+                  className="gaip-sl-item"
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <span>{SOURCE_LABEL[src]}</span>
+                  <input
+                    type="checkbox"
+                    checked={active}
+                    disabled={busy !== null}
+                    onChange={() => void handleToggleSource(src)}
+                  />
+                </label>
+              )
+            })}
+          </div>
+        )}
       </div>
 
       <div className="gaip-sl-card">
