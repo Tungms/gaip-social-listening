@@ -356,6 +356,54 @@ export const DASHBOARD_CSS = `
   font-size: 11.5px;
 }
 
+.gaip-sl-accordion-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.gaip-sl-accordion-trigger {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  padding: 4px 6px;
+  margin: -4px -6px;
+  border-radius: var(--sl-radius-sm);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex: 1;
+  text-align: left;
+  font: inherit;
+  font-size: 13px;
+  user-select: none;
+  transition: background 0.15s ease;
+}
+
+.gaip-sl-accordion-trigger:hover {
+  background: var(--sl-surface-hover);
+}
+
+.gaip-sl-accordion-trigger:focus-visible {
+  outline: 2px solid var(--sl-accent);
+  outline-offset: 2px;
+}
+
+.gaip-sl-accordion-chevron {
+  display: inline-block;
+  width: 12px;
+  text-align: center;
+  font-size: 11px;
+  line-height: 1;
+  opacity: 0.72;
+  flex-shrink: 0;
+}
+
 .gaip-sl-link {
   color: inherit;
   font-weight: 600;

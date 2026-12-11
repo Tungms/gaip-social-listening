@@ -764,12 +764,16 @@ export function OverviewTab({
               : undefined
           }
         >
-          <div
-            className="gaip-sl-meta-row"
-            style={{ justifyContent: 'space-between', cursor: 'pointer', userSelect: 'none' }}
-            onClick={() => setHotspotsCollapsed((prev) => !prev)}
-          >
-            <div className="gaip-sl-meta-row">
+          <div className="gaip-sl-accordion-header-row">
+            <button
+              type="button"
+              className="gaip-sl-accordion-trigger"
+              aria-expanded={!hotspotsCollapsed}
+              onClick={() => setHotspotsCollapsed((prev) => !prev)}
+            >
+              <span className="gaip-sl-accordion-chevron" aria-hidden="true">
+                {hotspotsCollapsed ? '▸' : '▾'}
+              </span>
               <strong>Điểm nóng &amp; Cụm sự vụ nổi bật</strong>
               {riskCount > 0 ? (
                 <span
@@ -801,33 +805,17 @@ export function OverviewTab({
               >
                 {`${formatNumber(unifiedClusters.length)} cụm`}
               </span>
-            </div>
+            </button>
 
-            <div className="gaip-sl-actions-row">
-              {riskCount > 3 ? (
-                <button
-                  type="button"
-                  className="gaip-sl-btn gaip-sl-btn-sm"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    handleFilterAllRisks()
-                  }}
-                >
-                  {`Xem đủ ${formatNumber(riskCount)} tin rủi ro`}
-                </button>
-              ) : null}
+            {riskCount > 3 ? (
               <button
                 type="button"
                 className="gaip-sl-btn gaip-sl-btn-sm"
-                aria-expanded={!hotspotsCollapsed}
-                onClick={(e) => {
-                  e.stopPropagation()
-                  setHotspotsCollapsed((prev) => !prev)
-                }}
+                onClick={handleFilterAllRisks}
               >
-                {hotspotsCollapsed ? 'Mở rộng ▾' : 'Thu gọn ▴'}
+                {`Xem đủ ${formatNumber(riskCount)} tin rủi ro`}
               </button>
-            </div>
+            ) : null}
           </div>
 
           {!hotspotsCollapsed ? (

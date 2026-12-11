@@ -87,6 +87,7 @@ function loadBuiltClientBundle(
     factory: (req: (id: string) => unknown) => {
       inject: readonly string[]
       apply: (ctx: unknown) => void
+      OverviewTab: (props: Record<string, unknown>) => unknown
     }
   } | null = null
 
@@ -1192,8 +1193,11 @@ describe('lib/client.js bundle & slot registration tests', () => {
     expect(html).toContain('Điểm nóng &amp; Cụm sự vụ nổi bật')
     expect(html).toContain('1 tin rủi ro')
     expect(html).toContain('1 cụm')
-    expect(html).toContain('aria-expanded="true"')
-    expect(html).toContain('Thu gọn ▴')
+    expect(html).toMatch(
+      /<button[^>]*class="gaip-sl-accordion-trigger"[^>]*aria-expanded="true"[^>]*><span[^>]*class="gaip-sl-accordion-chevron"[^>]*>▾<\/span><strong>Điểm nóng &amp; Cụm sự vụ nổi bật<\/strong>/,
+    )
+    expect(html).not.toContain('Thu gọn ▴')
+    expect(html).not.toContain('Mở rộng ▾')
     // With only 1 risk item (<= 3), all items are already visible so the filter button is hidden
     expect(html).not.toContain('Xem đủ')
     expect(html).not.toContain('Lọc toàn bộ tin rủi ro')
@@ -1284,12 +1288,15 @@ describe('lib/client.js bundle & slot registration tests', () => {
       }),
     )
 
-    // Single unified card header with toggle and pills
+    // Single unified card header with clean accordion trigger button, inline chevron, and pills
     expect(html).toContain('Điểm nóng &amp; Cụm sự vụ nổi bật')
     expect(html).not.toContain('Tin cần chú ý / Rủi ro')
     expect(html).not.toContain('Cụm sự vụ nổi bật (')
-    expect(html).toContain('aria-expanded="true"')
-    expect(html).toContain('Thu gọn ▴')
+    expect(html).toMatch(
+      /<button[^>]*class="gaip-sl-accordion-trigger"[^>]*aria-expanded="true"[^>]*><span[^>]*class="gaip-sl-accordion-chevron"[^>]*>▾<\/span><strong>Điểm nóng &amp; Cụm sự vụ nổi bật<\/strong>/,
+    )
+    expect(html).not.toContain('Thu gọn ▴')
+    expect(html).not.toContain('Mở rộng ▾')
     expect(html).toContain('1 tin rủi ro')
     expect(html).toContain('5 cụm')
     expect(html).toContain('Xem thêm 2 cụm khác')
@@ -1313,5 +1320,102 @@ describe('lib/client.js bundle & slot registration tests', () => {
     const feedSection = html.slice(feedStart)
     expect(feedSection).toContain('Đoạn trích nội dung chứa từ khóa Sun Group tại Phú Quốc')
     expect(feedSection).not.toContain('&nbsp;')
+
+    // Interactive toggle: clicking the accordion header button toggles aria-expanded and inline chevron (▾ <-> ▸)
+    const states: unknown[] = []
+    let hookCursor = 0
+    const mockReact = {
+      createElement: (type: unknown, props: Record<string, unknown> | null, ...children: unknown[]): VNode => ({
+        type,
+        props,
+        children,
+      }),
+      useState: (init: unknown) => {
+        const idx = hookCursor++
+        if (idx >= states.length) states.push(init)
+        const setter = (next: unknown) => {
+          states[idx] = typeof next === 'function' ? (next as (prev: unknown) => unknown)(states[idx]) : next
+        }
+        return [states[idx], setter]
+      },
+      useEffect: () => {},
+      useCallback: (fn: unknown) => fn,
+      useMemo: (fn: () => unknown) => fn(),
+      useRef: (init: unknown) => ({ current: init }),
+    }
+    const mockJsx = {
+      jsx: (type: unknown, props: Record<string, unknown> | null) => ({
+        type,
+        props,
+        children: props && 'children' in props ? [props.children] : [],
+      }),
+      jsxs: (type: unknown, props: Record<string, unknown> | null) => ({
+        type,
+        props,
+        children: props && Array.isArray(props.children) ? props.children : [],
+      }),
+      Fragment: Symbol('Fragment'),
+    }
+
+    const { plugin } = loadBuiltClientBundle(mockReact, mockJsx)
+    const overviewProps = {
+      initialData: {
+        ...SAMPLE_OVERVIEW,
+        clusters: [
+          {
+            ...SAMPLE_OVERVIEW.clusters[0]!,
+            clusterId: 'cl-cap1-dup',
+            title: cap1Title,
+            crisisLevel: 1,
+            sentiment: 'negative',
+            mentionIds: ['m-cap1-dup'],
+          },
+          ...extraClusters,
+        ],
+        mentions: [cap1Mention, pendingMention],
+      },
+    }
+
+    const renderOverview = (): VNode => {
+      hookCursor = 0
+      return plugin.OverviewTab(overviewProps) as VNode
+    }
+
+    const expandedTree = renderOverview()
+    const expandedTriggers = collectNodes(
+      expandedTree,
+      (n) => n.type === 'button' && n.props?.className === 'gaip-sl-accordion-trigger',
+    )
+    expect(expandedTriggers).toHaveLength(1)
+    expect(expandedTriggers[0]!.props?.['aria-expanded']).toBe(true)
+    expect(flattenText(expandedTriggers[0]!)).toContain('▾Điểm nóng & Cụm sự vụ nổi bật')
+    expect(flattenText(expandedTree)).toContain('Xem thêm 2 cụm khác')
+    expect(flattenText(expandedTree)).not.toContain('Thu gọn ▴')
+    expect(flattenText(expandedTree)).not.toContain('Mở rộng ▾')
+
+    // Click to collapse
+    ;(expandedTriggers[0]!.props!.onClick as () => void)()
+    const collapsedTree = renderOverview()
+    const collapsedTriggers = collectNodes(
+      collapsedTree,
+      (n) => n.type === 'button' && n.props?.className === 'gaip-sl-accordion-trigger',
+    )
+    expect(collapsedTriggers).toHaveLength(1)
+    expect(collapsedTriggers[0]!.props?.['aria-expanded']).toBe(false)
+    expect(flattenText(collapsedTriggers[0]!)).toContain('▸Điểm nóng & Cụm sự vụ nổi bật')
+    expect(flattenText(collapsedTree)).not.toContain('Xem thêm 2 cụm khác')
+    expect(flattenText(collapsedTree)).not.toContain('Thu gọn ▴')
+    expect(flattenText(collapsedTree)).not.toContain('Mở rộng ▾')
+
+    // Click to expand again
+    ;(collapsedTriggers[0]!.props!.onClick as () => void)()
+    const reExpandedTree = renderOverview()
+    const reExpandedTriggers = collectNodes(
+      reExpandedTree,
+      (n) => n.type === 'button' && n.props?.className === 'gaip-sl-accordion-trigger',
+    )
+    expect(reExpandedTriggers[0]!.props?.['aria-expanded']).toBe(true)
+    expect(flattenText(reExpandedTriggers[0]!)).toContain('▾Điểm nóng & Cụm sự vụ nổi bật')
+    expect(flattenText(reExpandedTree)).toContain('Xem thêm 2 cụm khác')
   })
 })
