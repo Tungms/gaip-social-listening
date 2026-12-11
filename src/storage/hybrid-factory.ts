@@ -177,6 +177,9 @@ export function wrapSyncMentionRepository(repo: MentionRepository): AsyncMention
     async countByPublishedWindow(fromIso: string, toIso: string): Promise<number> {
       return repo.countByPublishedWindow(fromIso, toIso)
     },
+    async healthSignals(fromIso: string, toIso: string, separateIds: readonly string[]) {
+      return repo.healthSignals(fromIso, toIso, separateIds)
+    },
     async findRecentForClustering(
       windowStartIso: string,
       limit?: number,

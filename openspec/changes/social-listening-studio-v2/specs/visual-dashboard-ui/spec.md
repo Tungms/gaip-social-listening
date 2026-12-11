@@ -20,6 +20,12 @@ Hệ thống SHALL hiển thị một mục điều hướng riêng cho Trung t�
 ### Requirement: Overview KPIs, Daily Trend Visualization and Multi-dimensional Filtering
 Tab Tổng quan & Luồng tin SHALL hiển thị 4 chỉ số tổng quan (Tổng tin đề cập trong kỳ, Điểm sức khỏe thương hiệu trên thang 100, Số sự vụ cấp cao đang mở, Tỷ lệ đột biến 24 giờ so với nền), biểu đồ xu hướng theo từng ngày đăng gốc (+07:00) phân tách Báo chí và Mạng xã hội, biểu đồ phân bổ sắc thái, và bộ lọc đa chiều theo kênh, sắc thái, cấp độ khủng hoảng, trạng thái loại tin cũ/bài lan man và tìm kiếm từ khóa tiếng Việt.
 
+Điểm sức khỏe thương hiệu SHALL được tính trên toàn bộ bài đăng trong 7 ngày gần nhất sau khi áp dụng nhãn chỉnh tay, độc lập với bộ lọc, sắp xếp, tìm kiếm và giới hạn danh sách, và SHALL hiển thị số bài đã phân tích trên tổng số bài.
+
+#### Scenario: Chưa đủ dữ liệu để chấm điểm sức khỏe
+- **WHEN** 7 ngày gần nhất có ít hơn 20 bài đã phân tích
+- **THEN** thẻ điểm SHALL hiển thị `Chưa đủ dữ liệu` với màu trung tính thay vì một con số
+
 #### Scenario: Lọc luồng tin theo kênh và sắc thái
 - **WHEN** người dùng chọn bộ lọc kênh Mạng xã hội, sắc thái Tiêu cực và bật tùy chọn ẩn tin cũ đào lại
 - **THEN** danh sách bài viết và cụm sự vụ SHALL chỉ hiển thị các bài khớp toàn bộ điều kiện lọc, đồng thời giữ nguyên hiệu lực của các bộ lọc khi làm mới dữ liệu

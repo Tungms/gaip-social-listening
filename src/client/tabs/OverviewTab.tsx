@@ -140,6 +140,12 @@ function buildMentionChatPrompt(m: MentionWithOverride): string {
     .join('\n')
 }
 
+function healthColor(score: number | null | undefined): string {
+  if (typeof score !== 'number') return 'var(--sl-muted)'
+  if (score >= 70) return 'var(--sl-ok)'
+  return score >= 45 ? 'var(--sl-warn)' : 'var(--sl-danger)'
+}
+
 export function OverviewTab({
   ctx,
   initialData,
@@ -665,20 +671,20 @@ export function OverviewTab({
 
             <div className="gaip-sl-card">
               <div className="gaip-sl-kpi-label">Điểm sức khỏe thương hiệu</div>
-              <div
-                className="gaip-sl-kpi-value"
-                style={{
-                  color:
-                    (kpis?.healthScore ?? 0) >= 70
-                      ? 'var(--sl-ok)'
-                      : (kpis?.healthScore ?? 0) >= 45
-                        ? 'var(--sl-warn)'
-                        : 'var(--sl-danger)',
-                }}
-              >
-                <AnimatedNumber value={kpis?.healthScore ?? 0} suffix="/100" flashOnChange />
+              <div className="gaip-sl-kpi-value" style={{ color: healthColor(kpis?.healthScore) }}>
+                {typeof kpis?.healthScore === 'number' ? (
+                  <AnimatedNumber value={kpis.healthScore} suffix="/100" flashOnChange />
+                ) : kpis ? (
+                  'Chưa đủ dữ liệu'
+                ) : (
+                  '—'
+                )}
               </div>
-              <div className="gaip-sl-kpi-hint">Cập nhật tức thì theo nhãn AI &amp; kiểm duyệt tay</div>
+              {kpis ? (
+                <div className="gaip-sl-kpi-hint">
+                  {`Dựa trên ${formatNumber(kpis.healthAnalyzed)}/${formatNumber(kpis.healthTotal)} bài đã phân tích (7 ngày)`}
+                </div>
+              ) : null}
             </div>
 
             <div className="gaip-sl-card">

@@ -1,3 +1,4 @@
+import type { HealthSignalGroup } from '../pipeline/health-score.ts'
 import type {
   AnalysisStatus,
   CaseListFilter,
@@ -139,6 +140,8 @@ export interface MentionRepository {
   query(filter: MentionQueryFilter): MentionQueryResult
   dailyPressReport(options: DailyPressReportOptions): DailyPressReport
   countByPublishedWindow(fromIso: string, toIso: string): number
+  /** Counts every article in the window by label, without a row limit. */
+  healthSignals(fromIso: string, toIso: string, separateIds: readonly string[]): HealthSignalGroup[]
   findRecentForClustering(windowStartIso: string, limit?: number): RecentClusterCandidate[]
   close(): void
 }
@@ -154,6 +157,12 @@ export interface AsyncMentionRepository {
   query(filter: MentionQueryFilter): Promise<MentionQueryResult> | MentionQueryResult
   dailyPressReport(options: DailyPressReportOptions): Promise<DailyPressReport> | DailyPressReport
   countByPublishedWindow(fromIso: string, toIso: string): Promise<number> | number
+  /** Counts every article in the window by label, without a row limit. */
+  healthSignals(
+    fromIso: string,
+    toIso: string,
+    separateIds: readonly string[],
+  ): Promise<HealthSignalGroup[]> | HealthSignalGroup[]
   findRecentForClustering(
     windowStartIso: string,
     limit?: number,

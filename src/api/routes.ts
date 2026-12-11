@@ -5,6 +5,12 @@ import { ActionEngineError } from '../ai/action-engine.ts'
 import { extractCaseKeywords, runSpreadRadar } from '../ai/spread-radar.ts'
 import { formatIsoDatesInText } from '../format-date.ts'
 import { assertSafePublicUrl } from '../pipeline/media.ts'
+import {
+  HEALTH_WINDOW_DAYS,
+  computeBrandHealth,
+  healthOverrideIds,
+  type BrandHealth,
+} from '../pipeline/health-score.ts'
 import { assignEventClusters, normalizeMention, toVietnamIso } from '../pipeline/normalize.ts'
 import type { ListeningRuntime } from '../runtime.ts'
 import { buildDailyPressReportFromMentions } from '../storage/bigquery-repo.ts'
@@ -571,22 +577,18 @@ function buildClusterSummaries(
     .slice(0, 20)
 }
 
-function computeHealthScore(mentions: readonly MentionWithOverride[]): number {
-  let pos = 0
-  let neu = 0
-  let neg = 0
-  let highCrisis = 0
-  for (const m of mentions) {
-    if (m.sentiment === 'positive') pos += 1
-    else if (m.sentiment === 'neutral') neu += 1
-    else if (m.sentiment === 'negative') neg += 1
-    if (m.crisisLevel >= 2) highCrisis += 1
-  }
-  const scored = pos + neu + neg
-  if (scored === 0) return 100
-  const base = (pos * 100 + neu * 65 + neg * 10) / scored
-  const crisisPenalty = Math.min(35, highCrisis * 8)
-  return Math.max(0, Math.min(100, Math.round(base - crisisPenalty)))
+async function computeHealthScore(
+  runtime: ListeningRuntime,
+  fromIso: string,
+  toIso: string,
+): Promise<BrandHealth> {
+  const overrides = runtime.workflow ? await runtime.workflow.listOverrides() : []
+  const groups = await (runtime.mentionsAsync ?? runtime.repo).healthSignals(
+    fromIso,
+    toIso,
+    healthOverrideIds(overrides),
+  )
+  return computeBrandHealth(groups, overrides)
 }
 
 function escapeHtml(text: string): string {
@@ -730,15 +732,17 @@ export function createSocialListeningRoutes(runtime: ListeningRuntime): Connecti
       const now = new Date()
       const last24hFrom = toVietnamIso(new Date(now.getTime() - 24 * 3600 * 1000)).iso
       const prev6dFrom = toVietnamIso(new Date(now.getTime() - 7 * 24 * 3600 * 1000)).iso
+      const healthFrom = toVietnamIso(new Date(now.getTime() - HEALTH_WINDOW_DAYS * 24 * 3600 * 1000)).iso
       const nowIso = toVietnamIso(now).iso
 
-      const [count24h, countPrev6d] = await Promise.all([
+      const [count24h, countPrev6d, health] = await Promise.all([
         runtime.mentionsAsync
           ? Promise.resolve(runtime.mentionsAsync.countByPublishedWindow(last24hFrom, nowIso))
           : Promise.resolve(runtime.repo.countByPublishedWindow(last24hFrom, nowIso)),
         runtime.mentionsAsync
           ? Promise.resolve(runtime.mentionsAsync.countByPublishedWindow(prev6dFrom, last24hFrom))
           : Promise.resolve(runtime.repo.countByPublishedWindow(prev6dFrom, last24hFrom)),
+        computeHealthScore(runtime, healthFrom, nowIso),
       ])
 
       const baselineAvg = Math.max(1, countPrev6d / 6)
@@ -758,7 +762,9 @@ export function createSocialListeningRoutes(runtime: ListeningRuntime): Connecti
 
       const kpis: OverviewKpis = {
         totalMentions: mentions.length,
-        healthScore: computeHealthScore(mentions),
+        healthScore: health.score,
+        healthAnalyzed: health.analyzed,
+        healthTotal: health.total,
         openHighCrisisCases,
         spikeRatio24h,
         positive,

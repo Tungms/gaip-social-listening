@@ -1,3 +1,4 @@
+import type { HealthSignalGroup } from '../pipeline/health-score.ts'
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
@@ -800,6 +801,30 @@ export class SqliteMentionRepository implements MentionRepository {
       .prepare('SELECT COUNT(*) AS cnt FROM mentions WHERE published_at >= ? AND published_at <= ?')
       .get(fromIso, toIso) as { cnt: number } | undefined
     return Number(row?.cnt ?? 0)
+  }
+
+  healthSignals(fromIso: string, toIso: string, separateIds: readonly string[]): HealthSignalGroup[] {
+    const rows = this.db.prepare(`
+      SELECT
+        CASE WHEN id IN (SELECT value FROM json_each(?)) THEN id END AS separate_id,
+        sentiment,
+        crisis_level,
+        COUNT(*) AS cnt
+      FROM mentions
+      WHERE published_at >= ? AND published_at <= ?
+      GROUP BY 1, 2, 3
+    `).all(JSON.stringify(separateIds), fromIso, toIso) as Array<{
+      separate_id: string | null
+      sentiment: Sentiment | null
+      crisis_level: number | null
+      cnt: number
+    }>
+    return rows.map((r) => ({
+      id: r.separate_id,
+      sentiment: r.sentiment,
+      crisisLevel: Math.max(0, Math.min(3, Number(r.crisis_level ?? 0))) as CrisisLevel,
+      count: Number(r.cnt),
+    }))
   }
 
   findRecentForClustering(windowStartIso: string, limit = 200): RecentClusterCandidate[] {

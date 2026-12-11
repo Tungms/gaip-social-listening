@@ -1,3 +1,4 @@
+import type { HealthSignalGroup } from '../pipeline/health-score.ts'
 import type {
   AnalysisStatus,
   ChannelType,
@@ -1088,6 +1089,39 @@ export class BigQueryMentionRepository implements AsyncMentionRepository {
       [strParam('fromIso', fromIso), strParam('toIso', toIso)],
     )
     return toNumber(rows[0]?.cnt, 0)
+  }
+
+  async healthSignals(
+    fromIso: string,
+    toIso: string,
+    separateIds: readonly string[],
+  ): Promise<HealthSignalGroup[]> {
+    // Aggregated in SQL so the response stays small: this client reads a single result page.
+    const payload = await this.runQueryRaw(
+      `${this.latestMentionsCte()}
+       SELECT
+         IF(id IN UNNEST(@separateIds), id, NULL) AS separate_id,
+         sentiment,
+         crisis_level,
+         COUNT(*) AS cnt
+       FROM latest_mentions
+       WHERE published_at >= @fromIso AND published_at <= @toIso
+       GROUP BY separate_id, sentiment, crisis_level`,
+      [
+        strArrayParam('separateIds', separateIds),
+        strParam('fromIso', fromIso),
+        strParam('toIso', toIso),
+      ],
+    )
+    if (payload.jobComplete === false) {
+      throw new Error('BigQuery chưa trả xong số liệu điểm sức khỏe thương hiệu.')
+    }
+    return parseBqRows(payload).map((row) => ({
+      id: toNullableString(row.separate_id),
+      sentiment: toNullableString(row.sentiment) as Sentiment | null,
+      crisisLevel: Math.max(0, Math.min(3, toNumber(row.crisis_level, 0))) as CrisisLevel,
+      count: toNumber(row.cnt, 0),
+    }))
   }
 
   async findRecentForClustering(

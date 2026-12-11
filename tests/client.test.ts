@@ -206,6 +206,8 @@ const SAMPLE_OVERVIEW: OverviewResponse = {
   kpis: {
     totalMentions: 12,
     healthScore: 82,
+    healthAnalyzed: 24,
+    healthTotal: 30,
     openHighCrisisCases: 1,
     spikeRatio24h: 1.8,
     positive: 8,

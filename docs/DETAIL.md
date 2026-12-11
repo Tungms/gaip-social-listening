@@ -5,7 +5,7 @@ Plugin dành cho **GenAI Platform** giúp đội ngũ truyền thông, Social Ca
 ## Tính năng nổi bật (v0.3.0)
 
 - **Dashboard trực quan 4 tab ngay trên thanh bên trái GenAI Platform:**
-  1. **Tổng quan & Luồng tin:** 4 thẻ KPI (Tổng tin đề cập, Điểm sức khỏe thương hiệu `/100`, Sự vụ cấp cao đang mở, Tỷ lệ đột biến 24h), biểu đồ SVG xu hướng Báo chí vs Mạng xã hội theo ngày đăng gốc `+07:00`, thanh phân bổ sắc thái, bộ lọc đa chiều và chỉnh nhanh nhãn AI tại chỗ (Human-in-the-loop).
+  1. **Tổng quan & Luồng tin:** 4 thẻ KPI (Tổng tin đề cập, Điểm sức khỏe thương hiệu `/100`, Sự vụ cấp cao đang mở, Tỷ lệ đột biến 24h), biểu đồ SVG xu hướng Báo chí vs Mạng xã hội theo ngày đăng gốc `+07:00`, thanh phân bổ sắc thái, bộ lọc đa chiều và chỉnh nhanh nhãn AI tại chỗ (Human-in-the-loop). Điểm sức khỏe thương hiệu tính trên mọi bài đăng trong 7 ngày gần nhất (không phụ thuộc bộ lọc, tìm kiếm hay giới hạn danh sách), áp dụng nhãn chỉnh tay, hiển thị `Dựa trên X/Y bài đã phân tích (7 ngày)`; dưới 20 bài đã phân tích thì hiển thị `Chưa đủ dữ liệu`.
   2. **Xử lý Sự vụ & Tương tác MXH (3 nhánh A / B / C):**
      - **Nhánh A — Hồ sơ sự vụ Khủng hoảng:** Gom cụm bài đa kênh thành Hồ sơ sự vụ với vòng đời (`Mới → Xác minh → Chờ duyệt → Đang xử lý → Đã xong`), **Checklist thực thi 1 chạm ("AI làm giúp")** theo phòng ban (`+ Bám từ khóa vụ này`, `Soạn tin nhanh 30s`, `Soạn Email xác minh`, `Sinh FAQ tổng đài`), **Radar Quét độ lan truyền** đối chiếu kho tin + Google News VN kèm gắn nhanh bài mới vào Hồ sơ, sinh 1 chạm **Holding Statement & Q&A 5 phần** và gửi cảnh báo Webhook có xem trước.
      - **Nhánh B — Social Care MXH:** Phân loại `Khách thật` vs `Nghi Seeding` / `Tin đồn` và soạn 3 phương án phản hồi theo giọng điệu Facebook, TikTok, YouTube hoặc Báo chí.

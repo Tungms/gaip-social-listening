@@ -336,7 +336,10 @@ interface DailyTrendPoint {
 }
 interface OverviewKpis {
   totalMentions: number;
-  healthScore: number;
+  /** Last 7 days, independent of feed filters; `null` when too few articles are analyzed. */
+  healthScore: number | null;
+  healthAnalyzed: number;
+  healthTotal: number;
   openHighCrisisCases: number;
   spikeRatio24h: number;
   positive: number;
