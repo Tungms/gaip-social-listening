@@ -85,6 +85,27 @@ export function isPositiveOpportunity(item: ActionRoutingInput): boolean {
   return item.sentiment === 'positive' && item.crisisLevel === 0
 }
 
+export function buildContentExcerpt(
+  content: string | undefined | null,
+  title: string | undefined | null,
+  maxLen = 180,
+): string | null {
+  if (!content) return null
+  const cleaned = content
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (!cleaned) return null
+  const normalizedTitle = (title ?? '').replace(/\s+/g, ' ').trim().toLowerCase()
+  if (normalizedTitle && cleaned.toLowerCase() === normalizedTitle) return null
+  if (cleaned.length <= maxLen) return cleaned
+  const sliced = cleaned.slice(0, maxLen)
+  const lastSpace = sliced.lastIndexOf(' ')
+  const cut = lastSpace > maxLen * 0.6 ? sliced.slice(0, lastSpace) : sliced
+  return `${cut.trimEnd()}…`
+}
+
 function buildClusterChatPrompt(cluster: OverviewClusterSummary): string {
   const safeUrl = safeHttpUrl(cluster.topUrl)
   const channels = cluster.channels.map((c) => (c === 'press' ? 'Báo chí' : 'Mạng xã hội')).join(', ')
@@ -137,6 +158,8 @@ export function OverviewTab({
   const [editingMentionId, setEditingMentionId] = useState<string | null>(null)
   const [overrideDraft, setOverrideDraft] = useState<OverrideDraft | null>(null)
   const [confirmDeleteMentionId, setConfirmDeleteMentionId] = useState<string | null>(null)
+  const [hotspotsCollapsed, setHotspotsCollapsed] = useState<boolean>(false)
+  const [showAllClusters, setShowAllClusters] = useState<boolean>(false)
   const detailFeedRef = useRef<HTMLDivElement | null>(null)
 
   const currentQuery = useMemo<OverviewQuery>(
@@ -369,13 +392,24 @@ export function OverviewTab({
       ),
     [mentions],
   )
-  const latestPublishedAtByClusterId = useMemo(() => {
+  const caseIdByMentionId = useMemo(() => {
     const map = new Map<string, string>()
+    for (const cl of clusters) {
+      if (!cl.caseId) continue
+      for (const mid of cl.mentionIds) {
+        if (!map.has(mid)) map.set(mid, cl.caseId)
+      }
+    }
+    return map
+  }, [clusters])
+
+  const { unifiedClusters, riskCount, hasHighRisk, latestPublishedAtByClusterId } = useMemo(() => {
     const mentionById = new Map<string, MentionWithOverride>()
     for (const m of mentions) {
       mentionById.set(m.id, m)
     }
-    for (const cl of clusters) {
+
+    const resolveLatestMs = (cl: OverviewClusterSummary): { ms: number; iso?: string } => {
       let latestMs = Number.NEGATIVE_INFINITY
       let latestIso: string | undefined
       for (const mid of cl.mentionIds) {
@@ -387,22 +421,92 @@ export function OverviewTab({
           latestIso = m.publishedAt
         }
       }
-      if (latestIso) {
-        map.set(cl.clusterId, latestIso)
+      if (!Number.isFinite(latestMs) && cl.publishedDate) {
+        const fallbackMs = Date.parse(`${cl.publishedDate}T00:00:00+07:00`)
+        if (Number.isFinite(fallbackMs)) latestMs = fallbackMs
       }
+      return { ms: latestMs, iso: latestIso }
     }
-    return map
-  }, [clusters, mentions])
-  const caseIdByMentionId = useMemo(() => {
-    const map = new Map<string, string>()
+
+    const seenClusterIds = new Set<string>()
+    const seenMentionIds = new Set<string>()
+    const dedupedRisk: OverviewClusterSummary[] = []
+    const dedupedNormal: OverviewClusterSummary[] = []
+
     for (const cl of clusters) {
-      if (!cl.caseId) continue
+      if (seenClusterIds.has(cl.clusterId)) continue
+      if (cl.mentionIds.length > 0 && cl.mentionIds.every((mid) => seenMentionIds.has(mid))) continue
+      seenClusterIds.add(cl.clusterId)
       for (const mid of cl.mentionIds) {
-        if (!map.has(mid)) map.set(mid, cl.caseId)
+        seenMentionIds.add(mid)
+      }
+      if (cl.crisisLevel >= 1 || cl.sentiment === 'negative') {
+        dedupedRisk.push(cl)
+      } else {
+        dedupedNormal.push(cl)
       }
     }
-    return map
-  }, [clusters])
+
+    const syntheticByClusterId = new Map<string, OverviewClusterSummary>()
+    for (const m of riskSpotlight) {
+      if (seenMentionIds.has(m.id)) continue
+      if (m.eventClusterId && seenClusterIds.has(m.eventClusterId)) {
+        const synthetic = syntheticByClusterId.get(m.eventClusterId)
+        if (synthetic) {
+          synthetic.articleCount += 1
+          synthetic.mentionIds.push(m.id)
+          synthetic.engagementTotal += m.engagementTotal
+          if (m.crisisLevel > synthetic.crisisLevel) synthetic.crisisLevel = m.crisisLevel
+          if (!synthetic.channels.includes(m.channelType)) synthetic.channels.push(m.channelType)
+          seenMentionIds.add(m.id)
+        }
+        continue
+      }
+      const syntheticClusterId = m.eventClusterId ?? `mention-${m.id}`
+      seenClusterIds.add(syntheticClusterId)
+      seenMentionIds.add(m.id)
+      const created: OverviewClusterSummary = {
+        clusterId: syntheticClusterId,
+        title: m.title,
+        publishedDate: m.publishedDate,
+        articleCount: 1,
+        channels: [m.channelType],
+        sentiment: m.sentiment,
+        crisisLevel: m.crisisLevel,
+        topic: m.topic,
+        summary: m.summary,
+        topUrl: m.url,
+        topPublisher: m.publisher,
+        mentionIds: [m.id],
+        engagementTotal: m.engagementTotal,
+        caseId: caseIdByMentionId.get(m.id),
+      }
+      syntheticByClusterId.set(syntheticClusterId, created)
+      dedupedRisk.push(created)
+    }
+
+    dedupedRisk.sort((a, b) => {
+      if (b.crisisLevel !== a.crisisLevel) return b.crisisLevel - a.crisisLevel
+      const aTime = resolveLatestMs(a).ms
+      const bTime = resolveLatestMs(b).ms
+      if (aTime !== bTime) return bTime - aTime
+      return b.articleCount - a.articleCount
+    })
+
+    const combined = [...dedupedRisk, ...dedupedNormal]
+    const latestMap = new Map<string, string>()
+    for (const cl of combined) {
+      const { iso } = resolveLatestMs(cl)
+      if (iso) latestMap.set(cl.clusterId, iso)
+    }
+
+    return {
+      unifiedClusters: combined,
+      riskCount: riskSpotlight.length > 0 ? riskSpotlight.length : dedupedRisk.length,
+      hasHighRisk: dedupedRisk.some((cl) => cl.crisisLevel >= 2),
+      latestPublishedAtByClusterId: latestMap,
+    }
+  }, [clusters, mentions, riskSpotlight, caseIdByMentionId])
 
   const handleFilterAllRisks = () => {
     const hasCrisisLevel = riskSpotlight.some((m) => m.crisisLevel >= 1)
@@ -647,49 +751,107 @@ export function OverviewTab({
         <div className="gaip-sl-empty">Đang tải dữ liệu Lắng nghe MXH &amp; Báo chí...</div>
       ) : null}
 
-      {riskSpotlight.length > 0 ? (
+      {unifiedClusters.length > 0 ? (
         <div
           className="gaip-sl-card"
-          style={{
-            borderColor: riskSpotlight.some((m) => m.crisisLevel >= 2)
-              ? 'rgba(220, 38, 38, 0.38)'
-              : 'rgba(245, 158, 11, 0.42)',
-            background: riskSpotlight.some((m) => m.crisisLevel >= 2)
-              ? 'rgba(239, 68, 68, 0.06)'
-              : 'rgba(245, 158, 11, 0.07)',
-          }}
+          style={
+            riskCount > 0
+              ? {
+                  borderColor: hasHighRisk
+                    ? 'rgba(220, 38, 38, 0.36)'
+                    : 'rgba(245, 158, 11, 0.42)',
+                }
+              : undefined
+          }
         >
-          <div className="gaip-sl-meta-row" style={{ justifyContent: 'space-between' }}>
-            <strong style={{ color: riskSpotlight.some((m) => m.crisisLevel >= 2) ? '#b91c1c' : '#b45309' }}>
-              {`Tin cần chú ý / Rủi ro (${formatNumber(riskSpotlight.length)})`}
-            </strong>
-            {riskSpotlight.length > 3 ? (
+          <div
+            className="gaip-sl-meta-row"
+            style={{ justifyContent: 'space-between', cursor: 'pointer', userSelect: 'none' }}
+            onClick={() => setHotspotsCollapsed((prev) => !prev)}
+          >
+            <div className="gaip-sl-meta-row">
+              <strong>Điểm nóng &amp; Cụm sự vụ nổi bật</strong>
+              {riskCount > 0 ? (
+                <span
+                  className="gaip-sl-badge"
+                  style={
+                    hasHighRisk
+                      ? {
+                          background: 'rgba(239, 68, 68, 0.14)',
+                          color: '#b91c1c',
+                          borderColor: 'rgba(239, 68, 68, 0.38)',
+                        }
+                      : {
+                          background: 'rgba(245, 158, 11, 0.14)',
+                          color: '#b45309',
+                          borderColor: 'rgba(245, 158, 11, 0.4)',
+                        }
+                  }
+                >
+                  {`${formatNumber(riskCount)} tin rủi ro`}
+                </span>
+              ) : null}
+              <span
+                className="gaip-sl-badge"
+                style={{
+                  background: 'rgba(100, 116, 139, 0.12)',
+                  color: '#475569',
+                  borderColor: 'var(--sl-border)',
+                }}
+              >
+                {`${formatNumber(unifiedClusters.length)} cụm`}
+              </span>
+            </div>
+
+            <div className="gaip-sl-actions-row">
+              {riskCount > 3 ? (
+                <button
+                  type="button"
+                  className="gaip-sl-btn gaip-sl-btn-sm"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    handleFilterAllRisks()
+                  }}
+                >
+                  {`Xem đủ ${formatNumber(riskCount)} tin rủi ro`}
+                </button>
+              ) : null}
               <button
                 type="button"
                 className="gaip-sl-btn gaip-sl-btn-sm"
-                onClick={handleFilterAllRisks}
+                aria-expanded={!hotspotsCollapsed}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  setHotspotsCollapsed((prev) => !prev)
+                }}
               >
-                {`Xem đủ ${formatNumber(riskSpotlight.length)} tin rủi ro`}
+                {hotspotsCollapsed ? 'Mở rộng ▾' : 'Thu gọn ▴'}
               </button>
-            ) : null}
+            </div>
           </div>
-          <div className="gaip-sl-list" style={{ gap: '8px' }}>
-            {riskSpotlight.slice(0, 3).map((m) => {
-              const cBadge = CRISIS_BADGE[m.crisisLevel] ?? CRISIS_BADGE[0]
-              const sBadge = SENTIMENT_BADGE[m.sentiment ?? 'pending']
-              const safeUrl = safeHttpUrl(m.url)
-              const linkedCaseId = caseIdByMentionId.get(m.id)
-              return (
-                <div
-                  key={`risk-${m.id}`}
-                  className="gaip-sl-item"
-                  style={{
-                    padding: '9px 12px',
-                    gap: '6px',
-                    background: 'var(--sl-bg)',
-                  }}
-                >
-                  <div className="gaip-sl-meta-row" style={{ justifyContent: 'space-between' }}>
+
+          {!hotspotsCollapsed ? (
+            <div className="gaip-sl-list">
+              {(showAllClusters ? unifiedClusters : unifiedClusters.slice(0, 3)).map((cluster) => {
+                const cBadge = CRISIS_BADGE[cluster.crisisLevel] ?? CRISIS_BADGE[0]
+                const sBadge = SENTIMENT_BADGE[cluster.sentiment ?? 'pending']
+                const safeUrl = safeHttpUrl(cluster.topUrl)
+                const isRiskItem = cluster.crisisLevel >= 1 || cluster.sentiment === 'negative'
+                return (
+                  <div
+                    key={cluster.clusterId}
+                    className="gaip-sl-item"
+                    style={
+                      isRiskItem
+                        ? {
+                            borderLeft:
+                              cluster.crisisLevel >= 2
+                                ? '3px solid #dc2626'
+                                : '3px solid #d97706',
+                          }
+                        : undefined
+                    }
+                  >
                     <div className="gaip-sl-meta-row">
                       <span
                         className="gaip-sl-badge"
@@ -703,184 +865,123 @@ export function OverviewTab({
                       >
                         {sBadge.label}
                       </span>
-                      <span style={{ opacity: 0.78 }}>
-                        {`${formatVnDateTime(m.publishedAt, m.publishedDate)} · ${safeText(m.publisher)}`}
+                      <span style={{ opacity: 0.75 }}>
+                        {`${formatVnDateTime(latestPublishedAtByClusterId.get(cluster.clusterId), cluster.publishedDate)} · ${formatNumber(cluster.articleCount)} bài · ${safeText(cluster.topPublisher)}`}
                       </span>
                     </div>
-                    {linkedCaseId ? (
-                      <button
-                        type="button"
-                        className="gaip-sl-btn gaip-sl-btn-sm"
-                        onClick={() =>
-                          onNavigateAction?.({
-                            branch: 'crisis',
-                            caseId: linkedCaseId,
-                            mentionId: m.id,
-                          })
-                        }
+
+                    {safeUrl ? (
+                      <a
+                        href={safeUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="gaip-sl-link"
                       >
-                        Xem Hồ sơ
-                      </button>
+                        {safeText(cluster.title, '(Không có tiêu đề)')}
+                      </a>
                     ) : (
-                      <button
-                        type="button"
-                        className="gaip-sl-btn gaip-sl-btn-danger gaip-sl-btn-sm"
-                        disabled={busyAction !== null}
-                        onClick={() => {
-                          void handleCreateCaseFromMention(m)
-                        }}
-                      >
-                        Tạo Hồ sơ Khủng hoảng
-                      </button>
+                      <strong>{safeText(cluster.title, '(Không có tiêu đề)')}</strong>
                     )}
-                  </div>
-                  {safeUrl ? (
-                    <a
-                      href={safeUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="gaip-sl-link"
-                    >
-                      {safeText(m.title, '(Không có tiêu đề)')}
-                    </a>
-                  ) : (
-                    <strong>{safeText(m.title, '(Không có tiêu đề)')}</strong>
-                  )}
-                </div>
-              )
-            })}
-          </div>
-        </div>
-      ) : null}
 
-      {clusters.length > 0 ? (
-        <div className="gaip-sl-card">
-          <div className="gaip-sl-meta-row" style={{ justifyContent: 'space-between' }}>
-            <strong>{`Cụm sự vụ nổi bật (${formatNumber(clusters.length)})`}</strong>
-            <span style={{ opacity: 0.72 }}>Gom cụm đa kênh trong cửa sổ 48 giờ</span>
-          </div>
-          <div className="gaip-sl-list">
-            {clusters.map((cluster) => {
-              const cBadge = CRISIS_BADGE[cluster.crisisLevel] ?? CRISIS_BADGE[0]
-              const sBadge = SENTIMENT_BADGE[cluster.sentiment ?? 'pending']
-              const safeUrl = safeHttpUrl(cluster.topUrl)
-              return (
-                <div key={cluster.clusterId} className="gaip-sl-item">
-                  <div className="gaip-sl-meta-row">
-                    <span
-                      className="gaip-sl-badge"
-                      style={{ background: cBadge.bg, color: cBadge.fg, borderColor: cBadge.border }}
-                    >
-                      {cBadge.label}
-                    </span>
-                    <span
-                      className="gaip-sl-badge"
-                      style={{ background: sBadge.bg, color: sBadge.fg, borderColor: sBadge.border }}
-                    >
-                      {sBadge.label}
-                    </span>
-                    <span style={{ opacity: 0.75 }}>
-                      {`${formatVnDateTime(latestPublishedAtByClusterId.get(cluster.clusterId), cluster.publishedDate)} · ${formatNumber(cluster.articleCount)} bài · ${safeText(cluster.topPublisher)}`}
-                    </span>
-                  </div>
+                    {cluster.summary ? (
+                      <div style={{ fontSize: '12.5px', opacity: 0.85 }}>{cluster.summary}</div>
+                    ) : null}
 
-                  {safeUrl ? (
-                    <a
-                      href={safeUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="gaip-sl-link"
-                    >
-                      {safeText(cluster.title, '(Không có tiêu đề)')}
-                    </a>
-                  ) : (
-                    <strong>{safeText(cluster.title, '(Không có tiêu đề)')}</strong>
-                  )}
-
-                  {cluster.summary ? (
-                    <div style={{ fontSize: '12.5px', opacity: 0.85 }}>{cluster.summary}</div>
-                  ) : null}
-
-                  <div className="gaip-sl-actions-row">
-                    {cluster.caseId ? (
-                      <button
-                        type="button"
-                        className="gaip-sl-btn gaip-sl-btn-sm"
-                        onClick={() =>
-                          onNavigateAction?.({
-                            branch: 'crisis',
-                            caseId: cluster.caseId,
-                            clusterId: cluster.clusterId,
-                          })
-                        }
-                      >
-                        Xem Hồ sơ
-                      </button>
-                    ) : isCrisisCandidate({
+                    <div className="gaip-sl-actions-row">
+                      {cluster.caseId ? (
+                        <button
+                          type="button"
+                          className="gaip-sl-btn gaip-sl-btn-sm"
+                          onClick={() =>
+                            onNavigateAction?.({
+                              branch: 'crisis',
+                              caseId: cluster.caseId,
+                              clusterId: cluster.clusterId,
+                            })
+                          }
+                        >
+                          Xem Hồ sơ
+                        </button>
+                      ) : isCrisisCandidate({
+                          sentiment: cluster.sentiment,
+                          crisisLevel: cluster.crisisLevel,
+                          channels: cluster.channels,
+                        }) ? (
+                        <button
+                          type="button"
+                          className="gaip-sl-btn gaip-sl-btn-danger gaip-sl-btn-sm"
+                          disabled={busyAction !== null}
+                          onClick={() => {
+                            void handleCreateCaseFromCluster(cluster)
+                          }}
+                        >
+                          Tạo Hồ sơ Khủng hoảng
+                        </button>
+                      ) : null}
+                      {isPositiveOpportunity({
                         sentiment: cluster.sentiment,
                         crisisLevel: cluster.crisisLevel,
                         channels: cluster.channels,
                       }) ? (
-                      <button
-                        type="button"
-                        className="gaip-sl-btn gaip-sl-btn-danger gaip-sl-btn-sm"
-                        disabled={busyAction !== null}
-                        onClick={() => {
-                          void handleCreateCaseFromCluster(cluster)
-                        }}
-                      >
-                        Tạo Hồ sơ Khủng hoảng
-                      </button>
-                    ) : null}
-                    {isPositiveOpportunity({
-                      sentiment: cluster.sentiment,
-                      crisisLevel: cluster.crisisLevel,
-                      channels: cluster.channels,
-                    }) ? (
+                        <button
+                          type="button"
+                          className="gaip-sl-btn gaip-sl-btn-sm"
+                          onClick={() =>
+                            onNavigateAction?.({
+                              branch: 'opportunity',
+                              clusterId: cluster.clusterId,
+                            })
+                          }
+                        >
+                          Sinh gói PR &amp; Video
+                        </button>
+                      ) : null}
+                      {isSocialCareCandidate({
+                        sentiment: cluster.sentiment,
+                        crisisLevel: cluster.crisisLevel,
+                        channels: cluster.channels,
+                      }) ? (
+                        <button
+                          type="button"
+                          className="gaip-sl-btn gaip-sl-btn-sm"
+                          onClick={() =>
+                            onNavigateAction?.({
+                              branch: 'social_care',
+                              clusterId: cluster.clusterId,
+                              mentionId: cluster.mentionIds[0],
+                            })
+                          }
+                        >
+                          Soạn Reply MXH
+                        </button>
+                      ) : null}
                       <button
                         type="button"
                         className="gaip-sl-btn gaip-sl-btn-sm"
-                        onClick={() =>
-                          onNavigateAction?.({
-                            branch: 'opportunity',
-                            clusterId: cluster.clusterId,
-                          })
-                        }
+                        onClick={() => handleOpenChat(buildClusterChatPrompt(cluster))}
                       >
-                        Sinh gói PR &amp; Video
+                        Mở trong Chat
                       </button>
-                    ) : null}
-                    {isSocialCareCandidate({
-                      sentiment: cluster.sentiment,
-                      crisisLevel: cluster.crisisLevel,
-                      channels: cluster.channels,
-                    }) ? (
-                      <button
-                        type="button"
-                        className="gaip-sl-btn gaip-sl-btn-sm"
-                        onClick={() =>
-                          onNavigateAction?.({
-                            branch: 'social_care',
-                            clusterId: cluster.clusterId,
-                            mentionId: cluster.mentionIds[0],
-                          })
-                        }
-                      >
-                        Soạn Reply MXH
-                      </button>
-                    ) : null}
-                    <button
-                      type="button"
-                      className="gaip-sl-btn gaip-sl-btn-sm"
-                      onClick={() => handleOpenChat(buildClusterChatPrompt(cluster))}
-                    >
-                      Mở trong Chat
-                    </button>
+                    </div>
                   </div>
+                )
+              })}
+
+              {unifiedClusters.length > 3 ? (
+                <div style={{ display: 'flex', justifyContent: 'center', paddingTop: '2px' }}>
+                  <button
+                    type="button"
+                    className="gaip-sl-btn gaip-sl-btn-sm"
+                    onClick={() => setShowAllClusters((prev) => !prev)}
+                  >
+                    {showAllClusters
+                      ? 'Thu gọn bớt'
+                      : `Xem thêm ${formatNumber(unifiedClusters.length - 3)} cụm khác`}
+                  </button>
                 </div>
-              )
-            })}
-          </div>
+              ) : null}
+            </div>
+          ) : null}
         </div>
       ) : null}
 
@@ -982,7 +1083,23 @@ export function OverviewTab({
 
                   {m.summary ? (
                     <div style={{ fontSize: '12.5px', opacity: 0.85 }}>{m.summary}</div>
-                  ) : null}
+                  ) : (() => {
+                    const excerpt = buildContentExcerpt(m.content, m.title)
+                    return excerpt ? (
+                      <div
+                        style={{
+                          fontSize: '12px',
+                          opacity: 0.78,
+                          display: '-webkit-box',
+                          WebkitLineClamp: 2,
+                          WebkitBoxOrient: 'vertical',
+                          overflow: 'hidden',
+                        }}
+                      >
+                        {excerpt}
+                      </div>
+                    ) : null
+                  })()}
 
                   <div className="gaip-sl-actions-row">
                     <button

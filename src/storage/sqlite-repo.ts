@@ -88,10 +88,16 @@ function mapRow(row: MentionDbRow): MentionRecord {
 function buildFtsQuery(raw: string): string {
   const tokens = raw
     .trim()
+    .normalize('NFC')
     .split(/\s+/)
     .map(t => t.replace(/["'*^()[\]{}:]/g, '').trim())
     .filter(Boolean)
   if (tokens.length === 0) return ''
+  // 1-word and 2-word brand/entity queries (e.g. "Sun Group", "Phú Quốc") use exact contiguous
+  // FTS5 phrase matching so "Sun Group" never falsely matches "Sun Art ... Vingroup".
+  if (tokens.length <= 2) {
+    return `"${tokens.join(' ')}"`
+  }
   return tokens.map(t => `"${t}"`).join(' AND ')
 }
 

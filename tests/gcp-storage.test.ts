@@ -519,6 +519,20 @@ describe('BigQueryMentionRepository (Task 2.2)', () => {
           payload.query.includes(`.${BQ_DIGESTS_TABLE}\``),
       ).toBe(true)
     }
+
+    // 2-word brand search "Sun Group" uses whole-word contiguous REGEXP_CONTAINS phrase pattern
+    queryPayloads.length = 0
+    await repo.query({ search: 'Sun Group', limit: 10 })
+    const phraseQuery = queryPayloads.find((p) => p.query.includes('@searchPhrasePattern'))
+    expect(phraseQuery).toBeDefined()
+    expect(phraseQuery!.query).toContain('REGEXP_CONTAINS(')
+    const patternVal = phraseQuery!.queryParameters.find((p) => p.name === 'searchPhrasePattern')
+      ?.parameterValue?.value
+    expect(patternVal).toBeTruthy()
+    const re = new RegExp(patternVal!, 'u')
+    expect(re.test('tập đoàn sun group đầu tư phú quốc')).toBe(true)
+    expect(re.test('sun art & legacy ra mắt cùng vingroup')).toBe(false)
+    expect(re.test('samsung công bố group mới')).toBe(false)
   })
 })
 

@@ -178,25 +178,46 @@ function containsWholeToken(normalizedHaystack: string, token: string): boolean 
   return re.test(normalizedHaystack)
 }
 
+function containsWholePhrase(normalizedHaystack: string, words: readonly string[]): boolean {
+  if (words.length === 0) return false
+  const body = words.map(escapeRegExp).join('\\s+')
+  const re = new RegExp(`(?:^|[^\\p{L}\\p{N}])${body}(?=$|[^\\p{L}\\p{N}])`, 'u')
+  return re.test(normalizedHaystack)
+}
+
 /**
- * Matches a single keyword or multi-word contextual phrase against normalized text.
- * - Single-word or exact substring match: `haystack.includes(needle)`.
- * - Multi-word phrase (e.g. `"Phú Quốc Bangladesh"`): matches if EITHER the exact phrase
- *   appears OR all meaningful tokens of the phrase appear in any order as whole words.
+ * Matches a single keyword, 2-word brand/entity phrase, or 3+ word contextual incident phrase
+ * against normalized text:
+ * - 1-word and 2-word keywords (e.g. `"Sun Group"`, `"Phú Quốc"`, `"APEC 2027"`): require
+ *   an exact contiguous phrase match with whole-word boundaries so `"Sun Group"` never falsely
+ *   matches `"Sun Art ... Vingroup"` or `"Samsung ... group"`.
+ * - 3+ word contextual phrases (e.g. `"Phú Quốc chặt chém"`, `"khởi tố Bangladesh Phú Quốc"`):
+ *   match if EITHER the contiguous phrase appears OR all meaningful tokens appear in any order
+ *   as whole words.
  */
 export function matchesKeywordPhrase(normalizedHaystack: string, rawKeyword: string): boolean {
-  const cleaned = rawKeyword.replace(/\bwhen:\d+[dhmy]\b/gi, '').trim()
+  const cleaned = rawKeyword
+    .replace(/\bwhen:\d+[dhmy]\b/gi, '')
+    .replace(/^["']+|["']+$/g, '')
+    .trim()
   const needle = normalizeForMatch(cleaned)
   if (!needle) return false
-  if (normalizedHaystack.includes(needle)) return true
 
-  const tokens = needle
+  const words = needle
     .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
     .split(/\s+/)
-    .filter((t) => t.length >= 2)
-  if (tokens.length < 2) return false
+    .filter(Boolean)
+  if (words.length === 0) return false
 
-  return tokens.every((tok) => containsWholeToken(normalizedHaystack, tok))
+  if (containsWholePhrase(normalizedHaystack, words)) return true
+
+  // 1-word and 2-word brand/entity keywords strictly require contiguous whole-word phrase match
+  if (words.length <= 2) return false
+
+  // 3+ word contextual incident phrases allow all meaningful tokens in any order as whole words
+  const meaningfulTokens = words.filter((t) => t.length >= 2)
+  if (meaningfulTokens.length === 0) return false
+  return meaningfulTokens.every((tok) => containsWholeToken(normalizedHaystack, tok))
 }
 
 function matchesKeywords(
@@ -214,7 +235,11 @@ function matchesKeywords(
 }
 
 export function buildGoogleNewsRssUrl(keyword: string): string {
-  const q = encodeURIComponent(keyword.trim())
+  const trimmed = keyword.trim()
+  const hasOperatorsOrQuotes = /["']|\b(?:OR|AND)\b|\b(?:when|site|intitle|inurl):/i.test(trimmed)
+  const words = trimmed.split(/\s+/).filter(Boolean)
+  const query = !hasOperatorsOrQuotes && words.length === 2 ? `"${trimmed}"` : trimmed
+  const q = encodeURIComponent(query)
   return `https://news.google.com/rss/search?q=${q}&hl=vi&gl=VN&ceid=VN:vi`
 }
 

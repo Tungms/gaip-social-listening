@@ -268,4 +268,33 @@ describe('SqliteMentionRepository', () => {
     expect(includedReport.totals.totalArticles).toBe(2)
     expect(includedReport.totals.dateUncertainExcluded).toBe(0)
   })
+
+  it('uses exact contiguous phrase matching for 2-word brand searches like "Sun Group"', () => {
+    repo = new SqliteMentionRepository(':memory:')
+
+    const trueMatch = normalizeMention({
+      source: 'rss_news',
+      channelType: 'press',
+      publisher: 'VnExpress',
+      url: 'https://vnexpress.net/sun-group-phu-quoc.html',
+      title: 'Tập đoàn Sun Group đầu tư hạ tầng Phú Quốc',
+      content: 'Dự án trọng điểm tại đảo Ngọc.',
+      publishedAtRaw: '2026-12-11T08:00:00+07:00',
+    })
+    const falseMatch = normalizeMention({
+      source: 'rss_news',
+      channelType: 'press',
+      publisher: 'Dân Trí',
+      url: 'https://dantri.com.vn/sun-art-vingroup.html',
+      title: 'Sun Art & Legacy ra mắt cùng Vingroup',
+      content: 'Sự kiện nghệ thuật có sự tham gia của nhiều group đối tác.',
+      publishedAtRaw: '2026-12-11T08:30:00+07:00',
+    })
+
+    repo.upsertMany([trueMatch, falseMatch])
+
+    const res = repo.query({ search: 'Sun Group' })
+    expect(res.items).toHaveLength(1)
+    expect(res.items[0]?.id).toBe(trueMatch.id)
+  })
 })

@@ -1189,17 +1189,22 @@ describe('lib/client.js bundle & slot registration tests', () => {
     expect(html).toContain('aria-label="Sắp xếp luồng tin"')
     expect(html).toContain('<option value="newest" selected="">Mới nhất trước</option>')
     expect(html).toContain('Đang xếp: Mới nhất trước')
-    expect(html).toContain('Tin cần chú ý / Rủi ro (1)')
+    expect(html).toContain('Điểm nóng &amp; Cụm sự vụ nổi bật')
+    expect(html).toContain('1 tin rủi ro')
+    expect(html).toContain('1 cụm')
+    expect(html).toContain('aria-expanded="true"')
+    expect(html).toContain('Thu gọn ▴')
     // With only 1 risk item (<= 3), all items are already visible so the filter button is hidden
     expect(html).not.toContain('Xem đủ')
     expect(html).not.toContain('Lọc toàn bộ tin rủi ro')
     expect(html).toContain('11/12/2026 · 08:45')
     expect(html).toContain('08/12/2026 · 10:00')
 
-    // With 4 risk items (> 3), "Xem đủ 4 tin rủi ro" button MUST render
+    // With 4 risk items (> 3), "Xem đủ 4 tin rủi ro" and "Xem thêm 1 cụm khác" buttons MUST render
     const fourRiskMentions: MentionWithOverride[] = [1, 2, 3, 4].map((idx) => ({
       ...olderCrisis,
       id: `m-risk-${idx}`,
+      eventClusterId: `cl-risk-${idx}`,
       title: `Sự vụ rủi ro số ${idx}`,
       crisisLevel: 2,
       sentiment: 'negative',
@@ -1213,8 +1218,11 @@ describe('lib/client.js bundle & slot registration tests', () => {
         },
       }),
     )
-    expect(htmlFourRisks).toContain('Tin cần chú ý / Rủi ro (4)')
+    expect(htmlFourRisks).toContain('Điểm nóng &amp; Cụm sự vụ nổi bật')
+    expect(htmlFourRisks).toContain('4 tin rủi ro')
+    expect(htmlFourRisks).toContain('4 cụm')
     expect(htmlFourRisks).toContain('Xem đủ 4 tin rủi ro')
+    expect(htmlFourRisks).toContain('Xem thêm 1 cụm khác')
 
     // Inside "Luồng tin bài chi tiết", the newer Cấp 0 article appears strictly before the older Cấp 1 article
     const feedSection = html.slice(html.indexOf('Luồng tin bài chi tiết'))
@@ -1223,5 +1231,87 @@ describe('lib/client.js bundle & slot registration tests', () => {
     expect(feedSection.indexOf('Tin mới Cấp 0 ngày 11/12')).toBeLessThan(
       feedSection.indexOf('Sự vụ cũ Cấp 1 ngày 08/12'),
     )
+  })
+
+  it('renders unified collapsible Hotspots/Clusters card with zero duplicates, progressive disclosure, and unanalyzed excerpts', () => {
+    const h = React.createElement
+    const cap1Title = 'Phản ánh Cấp 1 xuất hiện đồng thời ở mentions và clusters'
+    const cap1Mention: MentionWithOverride = {
+      ...SAMPLE_MENTION,
+      id: 'm-cap1-dup',
+      title: cap1Title,
+      crisisLevel: 1,
+      sentiment: 'negative',
+      eventClusterId: 'cl-cap1-dup',
+      summary: 'Bài viết Cấp 1 cần theo dõi sát.',
+    }
+    const pendingMention: MentionWithOverride = {
+      ...SAMPLE_MENTION,
+      id: 'm-pending-snippet',
+      title: 'Tin mới chưa phân tích AI',
+      content: 'Đoạn trích&nbsp;&nbsp;nội dung chứa từ khóa   Sun Group tại Phú Quốc để người dùng thấy ngay ngữ cảnh khớp từ khóa.',
+      analysisStatus: 'pending',
+      sentiment: null,
+      crisisLevel: 0,
+      summary: null,
+    }
+    const extraClusters = [1, 2, 3, 4].map((idx) => ({
+      ...SAMPLE_OVERVIEW.clusters[0]!,
+      clusterId: `cl-normal-${idx}`,
+      title: `Cụm tin bình thường số ${idx}`,
+      crisisLevel: 0 as const,
+      sentiment: 'positive' as const,
+      mentionIds: [`m-norm-${idx}`],
+    }))
+
+    const html = renderToStaticMarkup(
+      h(OverviewTab, {
+        initialData: {
+          ...SAMPLE_OVERVIEW,
+          clusters: [
+            {
+              ...SAMPLE_OVERVIEW.clusters[0]!,
+              clusterId: 'cl-cap1-dup',
+              title: cap1Title,
+              crisisLevel: 1,
+              sentiment: 'negative',
+              mentionIds: ['m-cap1-dup'],
+            },
+            ...extraClusters,
+          ],
+          mentions: [cap1Mention, pendingMention],
+        },
+      }),
+    )
+
+    // Single unified card header with toggle and pills
+    expect(html).toContain('Điểm nóng &amp; Cụm sự vụ nổi bật')
+    expect(html).not.toContain('Tin cần chú ý / Rủi ro')
+    expect(html).not.toContain('Cụm sự vụ nổi bật (')
+    expect(html).toContain('aria-expanded="true"')
+    expect(html).toContain('Thu gọn ▴')
+    expect(html).toContain('1 tin rủi ro')
+    expect(html).toContain('5 cụm')
+    expect(html).toContain('Xem thêm 2 cụm khác')
+
+    // Zero duplicate cards inside the unified hotspots section (before detail feed)
+    const hotspotsStart = html.indexOf('Điểm nóng &amp; Cụm sự vụ nổi bật')
+    const feedStart = html.indexOf('Luồng tin bài chi tiết')
+    expect(hotspotsStart).toBeGreaterThan(-1)
+    expect(feedStart).toBeGreaterThan(hotspotsStart)
+    const hotspotsSection = html.slice(hotspotsStart, feedStart)
+    const cap1Occurrences = hotspotsSection.split(cap1Title).length - 1
+    expect(cap1Occurrences).toBe(1)
+
+    // Progressive disclosure: top 3 shown, 4th and 5th hidden until expanded
+    expect(hotspotsSection).toContain('Cụm tin bình thường số 1')
+    expect(hotspotsSection).toContain('Cụm tin bình thường số 2')
+    expect(hotspotsSection).not.toContain('Cụm tin bình thường số 3')
+    expect(hotspotsSection).not.toContain('Cụm tin bình thường số 4')
+
+    // Context snippet rendered on unanalyzed mention card with &nbsp; & extra whitespace cleaned
+    const feedSection = html.slice(feedStart)
+    expect(feedSection).toContain('Đoạn trích nội dung chứa từ khóa Sun Group tại Phú Quốc')
+    expect(feedSection).not.toContain('&nbsp;')
   })
 })

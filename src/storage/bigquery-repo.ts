@@ -984,13 +984,23 @@ export class BigQueryMentionRepository implements AsyncMentionRepository {
         }
       }
 
-      tokens.forEach((token, idx) => {
-        const paramName = `searchToken${idx}`
-        conditions.push(
-          `STRPOS(LOWER(CONCAT(title, ' ', COALESCE(content, ''), ' ', COALESCE(media_text, ''), ' ', publisher, ' ', COALESCE(topic, ''), ' ', COALESCE(summary, ''))), LOWER(@${paramName})) > 0`,
-        )
-        params.push(strParam(paramName, token))
-      })
+      const searchableExpr =
+        "LOWER(CONCAT(title, ' | ', COALESCE(content, ''), ' | ', COALESCE(media_text, ''), ' | ', publisher, ' | ', COALESCE(topic, ''), ' | ', COALESCE(summary, '')))"
+
+      if (tokens.length <= 2) {
+        const escapedPhrase = tokens
+          .map((t) => t.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+          .join('\\s+')
+        const pattern = `(?:^|[^\\p{L}\\p{N}])${escapedPhrase}(?:$|[^\\p{L}\\p{N}])`
+        conditions.push(`REGEXP_CONTAINS(${searchableExpr}, @searchPhrasePattern)`)
+        params.push(strParam('searchPhrasePattern', pattern))
+      } else {
+        tokens.forEach((token, idx) => {
+          const paramName = `searchToken${idx}`
+          conditions.push(`STRPOS(${searchableExpr}, LOWER(@${paramName})) > 0`)
+          params.push(strParam(paramName, token))
+        })
+      }
     }
 
     const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : ''

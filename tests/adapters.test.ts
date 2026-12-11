@@ -1,7 +1,12 @@
 import { Context } from '@deepseek-ai/cordis'
 import { afterEach, describe, expect, it } from 'vitest'
 import { ApifyAdapter, mapApifyDatasetItem, mapApifyDatasetItems } from '../src/adapters/apify.ts'
-import { parseFeedXml, RssNewsAdapter } from '../src/adapters/rss-news.ts'
+import {
+  buildGoogleNewsRssUrl,
+  matchesKeywordPhrase,
+  parseFeedXml,
+  RssNewsAdapter,
+} from '../src/adapters/rss-news.ts'
 import { SmccAdapter } from '../src/adapters/smcc.ts'
 import { SocialHeatAdapter } from '../src/adapters/socialheat.ts'
 import { assertSafePublicUrl, decodeHtmlEntities, enrichArticleContent } from '../src/pipeline/media.ts'
@@ -128,6 +133,27 @@ describe('RSS & Atom XML parser + Adapter', () => {
     })
     expect(res.items).toHaveLength(1)
     expect(res.items[0]?.url).toBe('https://vnexpress.net/moi.html')
+  })
+
+  it('tightens 1-2 word brand phrase matching and quotes 2-word Google News RSS queries while keeping 3+ word contextual matching', () => {
+    const norm = (s: string) => s.toLowerCase().normalize('NFC')
+
+    // 2-word brand phrase: contiguous whole-word match only
+    expect(matchesKeywordPhrase(norm('Tập đoàn Sun Group đầu tư hạ tầng Phú Quốc'), 'Sun Group')).toBe(true)
+    expect(matchesKeywordPhrase(norm('Sun Art & Legacy ra mắt cùng Vingroup'), 'Sun Group')).toBe(false)
+    expect(matchesKeywordPhrase(norm('Samsung công bố chiến lược group mới'), 'Sun Group')).toBe(false)
+    expect(matchesKeywordPhrase(norm('Hội nghị APEC 2027 tại đảo Ngọc'), 'APEC 2027')).toBe(true)
+    expect(matchesKeywordPhrase(norm('APEC thảo luận tầm nhìn đến 2027'), 'APEC 2027')).toBe(false)
+
+    // 3+ word contextual incident phrase: allows non-contiguous whole-word tokens
+    expect(matchesKeywordPhrase(norm('Quán ăn chặt chém du khách tại Phú Quốc'), 'Phú Quốc chặt chém')).toBe(true)
+    expect(matchesKeywordPhrase(norm('Du lịch Phú Quốc đắt đỏ dịp lễ'), 'du lịch Phú Quốc đắt đỏ')).toBe(true)
+
+    // buildGoogleNewsRssUrl quotes 2-word brand/entity phrases without operators
+    expect(buildGoogleNewsRssUrl('Sun Group')).toContain('q=%22Sun%20Group%22')
+    expect(buildGoogleNewsRssUrl('Phú Quốc')).toContain(`q=${encodeURIComponent('"Phú Quốc"')}`)
+    expect(buildGoogleNewsRssUrl('Phú Quốc when:14d')).not.toContain('%22')
+    expect(buildGoogleNewsRssUrl('Phú Quốc chặt chém')).not.toContain('%22')
   })
 })
 
