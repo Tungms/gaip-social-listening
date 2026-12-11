@@ -1,6 +1,7 @@
 import type React from 'react'
 import { useCallback, useEffect, useState } from 'react'
 import { fetchReport, generateAndSaveReport } from '../api.ts'
+import { SpinnerIcon } from '../components/Motion.tsx'
 import type { ClientContext, ReportApiData } from '../types.ts'
 import {
   copyToClipboard,
@@ -82,6 +83,7 @@ export function ReportTab({
   const [error, setError] = useState<string | null>(initialError ?? null)
   const [notice, setNotice] = useState<{ tone: 'ok' | 'error' | 'info'; text: string } | null>(null)
   const [saving, setSaving] = useState<boolean>(false)
+  const [copiedMd, setCopiedMd] = useState<boolean>(false)
 
   const loadReport = useCallback(
     async (from: string, to: string, ch: 'press' | 'all', signal?: AbortSignal) => {
@@ -149,6 +151,14 @@ export function ReportTab({
     if (!report) return
     const md = report.markdown || buildFallbackMarkdown(report)
     const ok = await copyToClipboard(md)
+    if (ok) {
+      setCopiedMd(true)
+      if (typeof setTimeout === 'function') {
+        setTimeout(() => {
+          setCopiedMd(false)
+        }, 2000)
+      }
+    }
     setNotice({
       tone: ok ? 'ok' : 'error',
       text: ok ? 'Đã sao chép Báo cáo Markdown vào bộ nhớ tạm.' : 'Không thể sao chép vào bộ nhớ tạm.',
@@ -230,6 +240,7 @@ export function ReportTab({
             void handleSaveDigest()
           }}
         >
+          {saving ? <SpinnerIcon /> : null}
           {saving ? 'Đang lưu...' : 'Tổng hợp & Lưu báo cáo'}
         </button>
       </div>
@@ -263,7 +274,7 @@ export function ReportTab({
       ) : null}
 
       {report ? (
-        <div className="gaip-sl-card">
+        <div className="gaip-sl-card gaip-tab-panel">
           <div className="gaip-sl-topbar">
             <div>
               <strong>{`Báo cáo Lãnh đạo theo Ngày đăng gốc (${safeText(report.dateFrom)} → ${safeText(report.dateTo)})`}</strong>
@@ -279,8 +290,12 @@ export function ReportTab({
             </div>
 
             <div className="gaip-sl-actions-row">
-              <button type="button" className="gaip-sl-btn gaip-sl-btn-sm" onClick={() => void handleCopyMarkdown()}>
-                Sao chép Markdown
+              <button
+                type="button"
+                className={`gaip-sl-btn gaip-sl-btn-sm${copiedMd ? ' gaip-pop-in' : ''}`}
+                onClick={() => void handleCopyMarkdown()}
+              >
+                {copiedMd ? '✓ Đã sao chép' : 'Sao chép Markdown'}
               </button>
               <button type="button" className="gaip-sl-btn gaip-sl-btn-sm" onClick={handleDownloadMarkdown}>
                 Tải .md

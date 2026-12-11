@@ -1,7 +1,14 @@
 export const STYLE_ELEMENT_ID = 'gaip-social-listening-styles'
 
 export const DASHBOARD_CSS = `
+:root {
+  --gaip-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --gaip-ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
 .gaip-sl-root {
+  --gaip-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --gaip-ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
   --sl-bg: var(--dsw-bg-primary, var(--dsw-surface-base, transparent));
   --sl-surface: var(--dsw-bg-secondary, var(--dsw-surface-raised, rgba(128, 128, 128, 0.06)));
   --sl-surface-hover: var(--dsw-bg-tertiary, rgba(128, 128, 128, 0.1));
@@ -76,11 +83,26 @@ export const DASHBOARD_CSS = `
 }
 
 .gaip-sl-tabs {
+  position: relative;
   display: flex;
   gap: 4px;
   border-bottom: 1px solid var(--sl-border);
   padding-bottom: 0;
   overflow-x: auto;
+}
+
+.gaip-tab-indicator {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 2px;
+  border-radius: 999px;
+  background: var(--sl-accent);
+  pointer-events: none;
+  transition:
+    transform 240ms var(--gaip-ease-out),
+    width 240ms var(--gaip-ease-out),
+    opacity 180ms ease;
 }
 
 .gaip-sl-tab {
@@ -98,7 +120,7 @@ export const DASHBOARD_CSS = `
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  transition: opacity 0.15s ease, border-color 0.15s ease;
+  transition: opacity 150ms ease, border-color 150ms ease, color 150ms ease;
 }
 
 .gaip-sl-tab:hover {
@@ -109,6 +131,10 @@ export const DASHBOARD_CSS = `
   opacity: 1;
   border-bottom-color: var(--sl-accent);
   color: var(--sl-accent);
+}
+
+.gaip-sl-tabs[data-has-indicator='true'] .gaip-sl-tab[data-active='true'] {
+  border-bottom-color: transparent;
 }
 
 .gaip-sl-subtabs {
@@ -132,6 +158,19 @@ export const DASHBOARD_CSS = `
   font-weight: 600;
   cursor: pointer;
   opacity: 0.76;
+  transition:
+    background 180ms var(--gaip-ease-out),
+    color 180ms ease,
+    opacity 150ms ease,
+    transform 120ms var(--gaip-ease-out);
+}
+
+.gaip-sl-subtab:hover {
+  opacity: 0.96;
+}
+
+.gaip-sl-subtab:active {
+  transform: scale(0.98);
 }
 
 .gaip-sl-subtab[data-active='true'] {
@@ -146,7 +185,8 @@ export const DASHBOARD_CSS = `
   gap: 12px;
 }
 
-.gaip-sl-card {
+.gaip-sl-card,
+.gaip-card {
   border: 1px solid var(--sl-border);
   border-radius: var(--sl-radius);
   background: var(--sl-surface);
@@ -154,6 +194,17 @@ export const DASHBOARD_CSS = `
   display: flex;
   flex-direction: column;
   gap: 10px;
+  transition:
+    transform 160ms var(--gaip-ease-out),
+    border-color 160ms ease,
+    box-shadow 160ms ease;
+}
+
+.gaip-sl-kpi-grid .gaip-sl-card:hover,
+.gaip-card:hover {
+  transform: translateY(-1px);
+  border-color: var(--sl-border-strong);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.07);
 }
 
 .gaip-sl-kpi-label {
@@ -228,7 +279,8 @@ export const DASHBOARD_CSS = `
   resize: vertical;
 }
 
-.gaip-sl-btn {
+.gaip-sl-btn,
+.gaip-btn {
   appearance: none;
   border: 1px solid var(--sl-border-strong);
   border-radius: var(--sl-radius-sm);
@@ -242,10 +294,21 @@ export const DASHBOARD_CSS = `
   align-items: center;
   gap: 6px;
   white-space: nowrap;
+  transition:
+    transform 120ms var(--gaip-ease-out),
+    background 150ms ease,
+    border-color 150ms ease,
+    filter 150ms ease;
 }
 
-.gaip-sl-btn:hover:not(:disabled) {
+.gaip-sl-btn:hover:not(:disabled),
+.gaip-btn:hover:not(:disabled) {
   background: var(--sl-surface-hover);
+}
+
+.gaip-sl-btn:active:not(:disabled),
+.gaip-btn:active:not(:disabled) {
+  transform: scale(0.98);
 }
 
 .gaip-sl-btn:disabled {
@@ -308,6 +371,7 @@ export const DASHBOARD_CSS = `
   justify-content: space-between;
   align-items: center;
   gap: 10px;
+  animation: gaip-toast-in 240ms var(--gaip-ease-spring) both;
 }
 
 .gaip-sl-notice[data-tone='error'] {
@@ -341,6 +405,16 @@ export const DASHBOARD_CSS = `
   flex-direction: column;
   gap: 8px;
   background: transparent;
+  transition:
+    transform 160ms var(--gaip-ease-out),
+    border-color 160ms ease,
+    background 160ms ease,
+    box-shadow 160ms ease;
+}
+
+.gaip-sl-item:hover {
+  border-color: var(--sl-border-strong);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.05);
 }
 
 .gaip-sl-item[data-selected='true'] {
@@ -394,7 +468,8 @@ export const DASHBOARD_CSS = `
   outline-offset: 2px;
 }
 
-.gaip-sl-accordion-chevron {
+.gaip-sl-accordion-chevron,
+.gaip-accordion-chevron {
   display: inline-block;
   width: 12px;
   text-align: center;
@@ -402,6 +477,35 @@ export const DASHBOARD_CSS = `
   line-height: 1;
   opacity: 0.72;
   flex-shrink: 0;
+  transition: transform 220ms var(--gaip-ease-out), opacity 180ms ease;
+}
+
+.gaip-accordion-chevron[data-open='true'] {
+  transform: rotate(90deg);
+}
+
+.gaip-sl-accordion-chevron[data-collapsed='true'] {
+  transform: translateX(1px);
+  opacity: 0.88;
+}
+
+.gaip-collapsible {
+  display: grid;
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transition:
+    grid-template-rows 260ms var(--gaip-ease-out),
+    opacity 220ms ease;
+}
+
+.gaip-collapsible[data-open='false'] {
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
+
+.gaip-collapsible-inner {
+  overflow: hidden;
+  min-height: 0;
 }
 
 .gaip-sl-link {
@@ -502,6 +606,435 @@ export const DASHBOARD_CSS = `
   font-family: inherit;
   font-size: 12.5px;
   line-height: 1.55;
+}
+
+/* === v0.4.0 Motion Design System === */
+
+@keyframes gaip-pulse-ring {
+  0% {
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.52);
+  }
+  70% {
+    box-shadow: 0 0 0 6px rgba(16, 185, 129, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0);
+  }
+}
+
+.gaip-live-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: #10b981;
+  animation: gaip-pulse-ring 2.2s var(--gaip-ease-out) infinite;
+  flex-shrink: 0;
+}
+
+.gaip-live-dot[data-mode='local'] {
+  background: #3b82f6;
+  animation: none;
+}
+
+@keyframes gaip-crisis-beacon {
+  0% {
+    box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.5);
+  }
+  70% {
+    box-shadow: 0 0 0 7px rgba(220, 38, 38, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(220, 38, 38, 0);
+  }
+}
+
+.gaip-crisis-beacon {
+  animation: gaip-crisis-beacon 2s var(--gaip-ease-out) infinite;
+}
+
+@keyframes gaip-tab-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.gaip-tab-panel {
+  animation: gaip-tab-enter 220ms var(--gaip-ease-out) both;
+}
+
+@keyframes gaip-stagger-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.gaip-stagger-item {
+  animation: gaip-stagger-in 240ms var(--gaip-ease-out) both;
+  animation-delay: calc(min(var(--gaip-i, 0), 10) * 32ms);
+}
+
+@keyframes gaip-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.gaip-skeleton {
+  border-radius: var(--sl-radius-sm, 8px);
+  background: linear-gradient(
+    90deg,
+    rgba(128, 128, 128, 0.11) 25%,
+    rgba(128, 128, 128, 0.24) 50%,
+    rgba(128, 128, 128, 0.11) 75%
+  );
+  background-size: 200% 100%;
+  animation: gaip-shimmer 1.5s linear infinite;
+}
+
+@keyframes gaip-radar-sweep {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes gaip-radar-ping {
+  0% {
+    transform: scale(0.35);
+    opacity: 0.75;
+  }
+  100% {
+    transform: scale(1.15);
+    opacity: 0;
+  }
+}
+
+.gaip-radar-sweep {
+  transform-origin: center;
+  transform-box: view-box;
+  animation: gaip-radar-sweep 1.8s linear infinite;
+}
+
+.gaip-radar-ping {
+  transform-origin: center;
+  transform-box: view-box;
+  animation: gaip-radar-ping 1.8s var(--gaip-ease-out) infinite;
+}
+
+@keyframes gaip-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.gaip-spinner {
+  display: inline-block;
+  animation: gaip-spin 0.8s linear infinite;
+  flex-shrink: 0;
+}
+
+@keyframes gaip-ai-bar {
+  0% {
+    background-position: 0% 50%;
+  }
+  100% {
+    background-position: 200% 50%;
+  }
+}
+
+.gaip-ai-bar {
+  position: relative;
+  overflow: hidden;
+}
+
+.gaip-ai-bar::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2.5px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--sl-accent, #2563eb) 35%,
+    #14b8a6 65%,
+    transparent 100%
+  );
+  background-size: 200% 100%;
+  animation: gaip-ai-bar 1.2s linear infinite;
+}
+
+@keyframes gaip-bar-grow {
+  from {
+    transform: scaleY(0);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+
+.gaip-chart-bar {
+  transform-box: fill-box;
+  transform-origin: bottom;
+  animation: gaip-bar-grow 420ms var(--gaip-ease-out) both;
+  animation-delay: calc(min(var(--gaip-i, 0), 14) * 26ms);
+}
+
+@keyframes gaip-line-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.gaip-chart-line {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+  animation: gaip-line-draw 680ms var(--gaip-ease-out) both;
+}
+
+@keyframes gaip-spike-pulse {
+  0% {
+    r: 4;
+    opacity: 0.72;
+  }
+  100% {
+    r: 10;
+    opacity: 0;
+  }
+}
+
+.gaip-spike-ring {
+  animation: gaip-spike-pulse 1.8s var(--gaip-ease-out) infinite;
+}
+
+.gaip-sentiment-seg {
+  transition:
+    width 450ms var(--gaip-ease-out),
+    x 450ms var(--gaip-ease-out);
+}
+
+@keyframes gaip-pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.gaip-pop-in {
+  animation: gaip-pop-in 240ms var(--gaip-ease-spring) both;
+}
+
+@keyframes gaip-flash-up {
+  0% {
+    text-shadow: 0 0 0 rgba(16, 185, 129, 0);
+    background-color: rgba(16, 185, 129, 0.22);
+  }
+  100% {
+    text-shadow: 0 0 0 rgba(16, 185, 129, 0);
+    background-color: transparent;
+  }
+}
+
+@keyframes gaip-flash-down {
+  0% {
+    text-shadow: 0 0 0 rgba(239, 68, 68, 0);
+    background-color: rgba(239, 68, 68, 0.22);
+  }
+  100% {
+    text-shadow: 0 0 0 rgba(239, 68, 68, 0);
+    background-color: transparent;
+  }
+}
+
+.gaip-flash-up {
+  border-radius: 6px;
+  animation: gaip-flash-up 700ms var(--gaip-ease-out) both;
+}
+
+.gaip-flash-down {
+  border-radius: 6px;
+  animation: gaip-flash-down 700ms var(--gaip-ease-out) both;
+}
+
+.gaip-checklist-item {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 0 8px;
+  border-bottom: 1px solid var(--sl-border);
+  transition: background 160ms ease;
+}
+
+.gaip-check-label {
+  position: relative;
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  font-size: 12.5px;
+  cursor: pointer;
+  flex: 1 1 240px;
+}
+
+.gaip-check-input {
+  position: absolute;
+  opacity: 0;
+  width: 16px;
+  height: 16px;
+  margin: 2px 0 0;
+  cursor: pointer;
+}
+
+.gaip-check-box {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  border-radius: 4px;
+  border: 1.5px solid var(--sl-border-strong);
+  background: transparent;
+  flex-shrink: 0;
+  transition:
+    background 160ms var(--gaip-ease-out),
+    border-color 160ms var(--gaip-ease-out),
+    transform 140ms var(--gaip-ease-spring);
+}
+
+.gaip-check-input:focus-visible + .gaip-check-box {
+  outline: 2px solid var(--sl-accent);
+  outline-offset: 2px;
+}
+
+.gaip-check-box[data-checked='true'] {
+  background: var(--sl-ok, #059669);
+  border-color: var(--sl-ok, #059669);
+  transform: scale(1.04);
+}
+
+.gaip-check-tick {
+  stroke-dasharray: 20;
+  stroke-dashoffset: 20;
+  transition: stroke-dashoffset 220ms var(--gaip-ease-out);
+}
+
+.gaip-check-box[data-checked='true'] .gaip-check-tick {
+  stroke-dashoffset: 0;
+}
+
+.gaip-check-text {
+  background-image: linear-gradient(currentColor, currentColor);
+  background-repeat: no-repeat;
+  background-position: 0 55%;
+  background-size: 0% 1.25px;
+  transition:
+    background-size 220ms var(--gaip-ease-out),
+    opacity 180ms ease;
+}
+
+.gaip-check-text[data-done='true'] {
+  background-size: 100% 1.25px;
+  opacity: 0.68;
+}
+
+@keyframes gaip-drawer-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.gaip-drawer {
+  animation: gaip-drawer-in 210ms var(--gaip-ease-out) both;
+}
+
+@keyframes gaip-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.gaip-toast-card {
+  animation: gaip-toast-in 280ms var(--gaip-ease-spring) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gaip-live-dot,
+  .gaip-crisis-beacon,
+  .gaip-tab-panel,
+  .gaip-stagger-item,
+  .gaip-skeleton,
+  .gaip-radar-sweep,
+  .gaip-radar-ping,
+  .gaip-spinner,
+  .gaip-ai-bar::before,
+  .gaip-chart-bar,
+  .gaip-chart-line,
+  .gaip-spike-ring,
+  .gaip-pop-in,
+  .gaip-flash-up,
+  .gaip-flash-down,
+  .gaip-drawer,
+  .gaip-toast-card,
+  .gaip-sl-notice {
+    animation: none !important;
+  }
+
+  .gaip-tab-indicator,
+  .gaip-sl-tab,
+  .gaip-sl-subtab,
+  .gaip-sl-card,
+  .gaip-card,
+  .gaip-sl-item,
+  .gaip-sl-btn,
+  .gaip-btn,
+  .gaip-sl-accordion-chevron,
+  .gaip-accordion-chevron,
+  .gaip-collapsible,
+  .gaip-sentiment-seg,
+  .gaip-check-box,
+  .gaip-check-tick,
+  .gaip-check-text {
+    transition-duration: 0.01ms !important;
+  }
 }
 `
 

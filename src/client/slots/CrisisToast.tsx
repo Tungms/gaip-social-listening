@@ -70,7 +70,7 @@ export function CrisisAlertToast({
       data-gaip-sl-toast="host"
     >
       <div
-        className="gaip-sl-toast-box"
+        className="gaip-sl-toast-box gaip-toast-card"
         style={{ pointerEvents: 'auto' }}
         role="alert"
         data-gaip-sl-toast="box"
@@ -84,7 +84,7 @@ export function CrisisAlertToast({
           }}
         >
           <span
-            className="gaip-sl-badge"
+            className="gaip-sl-badge gaip-crisis-beacon"
             style={{ background: badge.bg, color: badge.fg, borderColor: badge.border }}
           >
             {badge.label}

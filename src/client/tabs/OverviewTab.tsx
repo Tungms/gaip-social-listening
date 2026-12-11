@@ -20,6 +20,7 @@ import {
   triggerFetchMentions,
 } from '../api.ts'
 import { DailyTrendChart, SentimentBreakdownBar } from '../components/Charts.tsx'
+import { AnimatedNumber, DashboardSkeleton, SpinnerIcon } from '../components/Motion.tsx'
 import type { ActionNavigationTarget, ClientContext } from '../types.ts'
 import {
   CRISIS_BADGE,
@@ -528,13 +529,9 @@ export function OverviewTab({
         <div className="gaip-sl-actions-row">
           <span className="gaip-sl-storage-pill" data-storage-mode={data?.storageStatus.mode ?? 'local'}>
             <span
-              style={{
-                width: 8,
-                height: 8,
-                borderRadius: 99,
-                background: data?.storageStatus.mode === 'gcp' ? '#10b981' : '#3b82f6',
-                display: 'inline-block',
-              }}
+              className="gaip-live-dot"
+              data-mode={data?.storageStatus.mode === 'gcp' ? 'gcp' : 'local'}
+              aria-hidden="true"
             />
             {storageLabel}
           </span>
@@ -554,6 +551,7 @@ export function OverviewTab({
               void handleScanNow()
             }}
           >
+            {busyAction === 'fetch' ? <SpinnerIcon /> : null}
             {busyAction === 'fetch' ? 'Đang quét tin...' : 'Quét tin ngay'}
           </button>
           <button
@@ -564,6 +562,7 @@ export function OverviewTab({
               void handleTriageBatch()
             }}
           >
+            {busyAction === 'triage' ? <SpinnerIcon /> : null}
             {busyAction === 'triage' ? 'Đang phân tích AI...' : 'Phân tích AI bài mới'}
           </button>
           <button
@@ -574,6 +573,7 @@ export function OverviewTab({
               void loadData()
             }}
           >
+            {loading && data ? <SpinnerIcon /> : null}
             Làm mới
           </button>
         </div>
@@ -607,67 +607,77 @@ export function OverviewTab({
         </div>
       ) : null}
 
-      <div className="gaip-sl-kpi-grid">
-        <div className="gaip-sl-card">
-          <div className="gaip-sl-kpi-label">Tổng tin đề cập trong kỳ</div>
-          <div className="gaip-sl-kpi-value">{formatNumber(kpis?.totalMentions ?? 0)}</div>
-          <div className="gaip-sl-kpi-hint">
-            {`+${formatNumber(kpis?.positive ?? 0)} tích cực · ${formatNumber(kpis?.neutral ?? 0)} trung tính · -${formatNumber(kpis?.negative ?? 0)} tiêu cực`}
-          </div>
-        </div>
+      {loading && !data ? (
+        <DashboardSkeleton />
+      ) : (
+        <>
+          <div className="gaip-sl-kpi-grid">
+            <div className="gaip-sl-card">
+              <div className="gaip-sl-kpi-label">Tổng tin đề cập trong kỳ</div>
+              <div className="gaip-sl-kpi-value">
+                <AnimatedNumber value={kpis?.totalMentions ?? 0} />
+              </div>
+              <div className="gaip-sl-kpi-hint">
+                {`+${formatNumber(kpis?.positive ?? 0)} tích cực · ${formatNumber(kpis?.neutral ?? 0)} trung tính · -${formatNumber(kpis?.negative ?? 0)} tiêu cực`}
+              </div>
+            </div>
 
-        <div className="gaip-sl-card">
-          <div className="gaip-sl-kpi-label">Điểm sức khỏe thương hiệu</div>
-          <div
-            className="gaip-sl-kpi-value"
-            style={{
-              color:
-                (kpis?.healthScore ?? 0) >= 70
-                  ? '#059669'
-                  : (kpis?.healthScore ?? 0) >= 45
-                    ? '#d97706'
-                    : '#dc2626',
-            }}
-          >
-            {`${formatNumber(kpis?.healthScore ?? 0)}/100`}
-          </div>
-          <div className="gaip-sl-kpi-hint">Cập nhật tức thì theo nhãn AI &amp; kiểm duyệt tay</div>
-        </div>
+            <div className="gaip-sl-card">
+              <div className="gaip-sl-kpi-label">Điểm sức khỏe thương hiệu</div>
+              <div
+                className="gaip-sl-kpi-value"
+                style={{
+                  color:
+                    (kpis?.healthScore ?? 0) >= 70
+                      ? '#059669'
+                      : (kpis?.healthScore ?? 0) >= 45
+                        ? '#d97706'
+                        : '#dc2626',
+                }}
+              >
+                <AnimatedNumber value={kpis?.healthScore ?? 0} suffix="/100" flashOnChange />
+              </div>
+              <div className="gaip-sl-kpi-hint">Cập nhật tức thì theo nhãn AI &amp; kiểm duyệt tay</div>
+            </div>
 
-        <div className="gaip-sl-card">
-          <div className="gaip-sl-kpi-label">Sự vụ cấp cao đang mở</div>
-          <div
-            className="gaip-sl-kpi-value"
-            style={{ color: (kpis?.openHighCrisisCases ?? 0) > 0 ? '#dc2626' : '#059669' }}
-          >
-            {formatNumber(kpis?.openHighCrisisCases ?? 0)}
-          </div>
-          <div className="gaip-sl-kpi-hint">Hồ sơ Cấp 2–3 chưa khép lại</div>
-        </div>
+            <div className="gaip-sl-card">
+              <div className="gaip-sl-kpi-label">Sự vụ cấp cao đang mở</div>
+              <div
+                className="gaip-sl-kpi-value"
+                style={{ color: (kpis?.openHighCrisisCases ?? 0) > 0 ? '#dc2626' : '#059669' }}
+              >
+                <AnimatedNumber value={kpis?.openHighCrisisCases ?? 0} />
+              </div>
+              <div className="gaip-sl-kpi-hint">Hồ sơ Cấp 2–3 chưa khép lại</div>
+            </div>
 
-        <div className="gaip-sl-card">
-          <div className="gaip-sl-kpi-label">Tỷ lệ đột biến 24h vs nền</div>
-          <div className="gaip-sl-kpi-value">
-            {typeof kpis?.spikeRatio24h === 'number' && Number.isFinite(kpis.spikeRatio24h)
-              ? `${kpis.spikeRatio24h.toFixed(1)}x`
-              : '—'}
+            <div className="gaip-sl-card">
+              <div className="gaip-sl-kpi-label">Tỷ lệ đột biến 24h vs nền</div>
+              <div className="gaip-sl-kpi-value">
+                {typeof kpis?.spikeRatio24h === 'number' && Number.isFinite(kpis.spikeRatio24h) ? (
+                  <AnimatedNumber value={kpis.spikeRatio24h} decimals={1} suffix="x" />
+                ) : (
+                  '—'
+                )}
+              </div>
+              <div className="gaip-sl-kpi-hint">
+                {`${formatNumber(kpis?.pending ?? 0)} bài đang chờ AI phân tích`}
+              </div>
+            </div>
           </div>
-          <div className="gaip-sl-kpi-hint">
-            {`${formatNumber(kpis?.pending ?? 0)} bài đang chờ AI phân tích`}
-          </div>
-        </div>
-      </div>
 
-      <div className="gaip-sl-charts-grid">
-        <DailyTrendChart series={data?.dailySeries ?? []} />
-        <SentimentBreakdownBar
-          positive={kpis?.positive ?? 0}
-          neutral={kpis?.neutral ?? 0}
-          negative={kpis?.negative ?? 0}
-          pending={kpis?.pending ?? 0}
-          crisisCount={highCrisisMentions}
-        />
-      </div>
+          <div className="gaip-sl-charts-grid">
+            <DailyTrendChart series={data?.dailySeries ?? []} />
+            <SentimentBreakdownBar
+              positive={kpis?.positive ?? 0}
+              neutral={kpis?.neutral ?? 0}
+              negative={kpis?.negative ?? 0}
+              pending={kpis?.pending ?? 0}
+              crisisCount={highCrisisMentions}
+            />
+          </div>
+        </>
+      )}
 
       <div className="gaip-sl-filter-bar">
         <select
@@ -747,10 +757,6 @@ export function OverviewTab({
         />
       </div>
 
-      {loading && !data ? (
-        <div className="gaip-sl-empty">Đang tải dữ liệu Lắng nghe MXH &amp; Báo chí...</div>
-      ) : null}
-
       {unifiedClusters.length > 0 ? (
         <div
           className="gaip-sl-card"
@@ -771,13 +777,17 @@ export function OverviewTab({
               aria-expanded={!hotspotsCollapsed}
               onClick={() => setHotspotsCollapsed((prev) => !prev)}
             >
-              <span className="gaip-sl-accordion-chevron" aria-hidden="true">
+              <span
+                className="gaip-sl-accordion-chevron"
+                data-collapsed={hotspotsCollapsed}
+                aria-hidden="true"
+              >
                 {hotspotsCollapsed ? '▸' : '▾'}
               </span>
               <strong>Điểm nóng &amp; Cụm sự vụ nổi bật</strong>
               {riskCount > 0 ? (
                 <span
-                  className="gaip-sl-badge"
+                  className={`gaip-sl-badge${hasHighRisk ? ' gaip-crisis-beacon' : ''}`}
                   style={
                     hasHighRisk
                       ? {
@@ -818,28 +828,33 @@ export function OverviewTab({
             ) : null}
           </div>
 
-          {!hotspotsCollapsed ? (
-            <div className="gaip-sl-list">
-              {(showAllClusters ? unifiedClusters : unifiedClusters.slice(0, 3)).map((cluster) => {
-                const cBadge = CRISIS_BADGE[cluster.crisisLevel] ?? CRISIS_BADGE[0]
-                const sBadge = SENTIMENT_BADGE[cluster.sentiment ?? 'pending']
-                const safeUrl = safeHttpUrl(cluster.topUrl)
-                const isRiskItem = cluster.crisisLevel >= 1 || cluster.sentiment === 'negative'
-                return (
-                  <div
-                    key={cluster.clusterId}
-                    className="gaip-sl-item"
-                    style={
-                      isRiskItem
-                        ? {
-                            borderLeft:
-                              cluster.crisisLevel >= 2
-                                ? '3px solid #dc2626'
-                                : '3px solid #d97706',
-                          }
-                        : undefined
-                    }
-                  >
+          <div className="gaip-collapsible" data-open={!hotspotsCollapsed}>
+            <div className="gaip-collapsible-inner">
+              {!hotspotsCollapsed ? (
+                <div className="gaip-sl-list gaip-drawer">
+                  {(showAllClusters ? unifiedClusters : unifiedClusters.slice(0, 3)).map((cluster, idx) => {
+                    const cBadge = CRISIS_BADGE[cluster.crisisLevel] ?? CRISIS_BADGE[0]
+                    const sBadge = SENTIMENT_BADGE[cluster.sentiment ?? 'pending']
+                    const safeUrl = safeHttpUrl(cluster.topUrl)
+                    const isRiskItem = cluster.crisisLevel >= 1 || cluster.sentiment === 'negative'
+                    return (
+                      <div
+                        key={cluster.clusterId}
+                        className="gaip-sl-item gaip-stagger-item"
+                        style={
+                          {
+                            '--gaip-i': idx,
+                            ...(isRiskItem
+                              ? {
+                                  borderLeft:
+                                    cluster.crisisLevel >= 2
+                                      ? '3px solid #dc2626'
+                                      : '3px solid #d97706',
+                                }
+                              : {}),
+                          } as React.CSSProperties
+                        }
+                      >
                     <div className="gaip-sl-meta-row">
                       <span
                         className="gaip-sl-badge"
@@ -968,11 +983,14 @@ export function OverviewTab({
                   </button>
                 </div>
               ) : null}
+                </div>
+              ) : null}
             </div>
-          ) : null}
+          </div>
         </div>
       ) : null}
 
+      {!(loading && !data) ? (
       <div ref={detailFeedRef} className="gaip-sl-card">
         <div className="gaip-sl-meta-row" style={{ justifyContent: 'space-between' }}>
           <div className="gaip-sl-meta-row">
@@ -996,8 +1014,11 @@ export function OverviewTab({
             Chưa có bài viết nào khớp điều kiện lọc hiện tại. Hãy bấm &ldquo;Quét tin ngay&rdquo; hoặc nới lỏng bộ lọc.
           </div>
         ) : (
-          <div className="gaip-sl-list">
-            {sortedMentions.map((m) => {
+          <div
+            key={`${sortBy}-${channelFilter}-${sentimentFilter}-${minCrisisLevel}`}
+            className="gaip-sl-list"
+          >
+            {sortedMentions.map((m, idx) => {
               const cBadge = CRISIS_BADGE[m.crisisLevel] ?? CRISIS_BADGE[0]
               const sBadge = SENTIMENT_BADGE[m.sentiment ?? 'pending']
               const scBadge = m.socialCareTag ? SOCIAL_CARE_BADGE[m.socialCareTag] : null
@@ -1005,7 +1026,11 @@ export function OverviewTab({
               const isEditing = editingMentionId === m.id && overrideDraft !== null
 
               return (
-                <div key={m.id} className="gaip-sl-item">
+                <div
+                  key={m.id}
+                  className={idx < 10 ? 'gaip-sl-item gaip-stagger-item' : 'gaip-sl-item'}
+                  style={idx < 10 ? ({ '--gaip-i': idx } as React.CSSProperties) : undefined}
+                >
                   <div className="gaip-sl-meta-row">
                     <span
                       className="gaip-sl-badge"
@@ -1177,7 +1202,7 @@ export function OverviewTab({
                   </div>
 
                   {isEditing && overrideDraft ? (
-                    <div className="gaip-sl-draft-box" style={{ marginTop: 4 }}>
+                    <div className="gaip-sl-draft-box gaip-drawer" style={{ marginTop: 4 }}>
                       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                         <select
                           aria-label="Sắc thái bài viết"
@@ -1295,7 +1320,10 @@ export function OverviewTab({
                           {busyAction === `override-${m.id}` ? 'Đang lưu...' : 'Lưu nhãn'}
                         </button>
                         {confirmDeleteMentionId === m.id ? (
-                          <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
+                          <span
+                            className="gaip-drawer"
+                            style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}
+                          >
                             <button
                               type="button"
                               className="gaip-sl-btn gaip-sl-btn-danger gaip-sl-btn-sm"
@@ -1335,6 +1363,7 @@ export function OverviewTab({
           </div>
         )}
       </div>
+      ) : null}
     </div>
   )
 }

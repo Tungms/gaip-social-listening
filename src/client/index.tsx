@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { fetchCases } from './api.ts'
 import { createConfigComponent } from './slots/ConfigForm.tsx'
 import { CrisisAlertToast } from './slots/CrisisToast.tsx'
@@ -20,6 +20,14 @@ import {
 export const inject = ['slots', 'remote', 'remote.credentials'] as const
 
 export { DailyTrendChart, SentimentBreakdownBar } from './components/Charts.tsx'
+export {
+  AnimatedNumber,
+  DashboardSkeleton,
+  RadarSweepSpinner,
+  SpinnerIcon,
+  useCountUp,
+} from './components/Motion.tsx'
+export { DASHBOARD_CSS } from './styles.ts'
 export { ConfigEditorView, ConfigSummaryView, createConfigComponent } from './slots/ConfigForm.tsx'
 export { CrisisAlertToast } from './slots/CrisisToast.tsx'
 export { DailyPressReportCard, QueryMentionsCard } from './slots/ToolCards.tsx'
@@ -105,7 +113,7 @@ export function OpenCasesBadge({ initialCount }: OpenCasesBadgeProps): React.Rea
 
   return (
     <span
-      className="gaip-sl-sidebar-badge"
+      className="gaip-sl-sidebar-badge gaip-crisis-beacon"
       title={`${count} sự vụ cấp cao đang mở`}
       aria-label={`${count} sự vụ cấp cao đang mở`}
     >
@@ -126,6 +134,22 @@ export function SocialListeningDashboard({
   const [activeTab, setActiveTab] = useState<DashboardTabId>(initialTab)
   const [actionTarget, setActionTarget] = useState<ActionNavigationTarget | null>(null)
   const [openCasesCount, setOpenCasesCount] = useState<number>(0)
+  const tabRefs = useRef<Partial<Record<DashboardTabId, HTMLButtonElement | null>>>({})
+  const [indicator, setIndicator] = useState<{ left: number; width: number } | null>(null)
+
+  useEffect(() => {
+    const updateIndicator = () => {
+      const btn = tabRefs.current[activeTab]
+      if (!btn) return
+      setIndicator({ left: btn.offsetLeft, width: btn.offsetWidth })
+    }
+    updateIndicator()
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('resize', updateIndicator)
+      return () => window.removeEventListener('resize', updateIndicator)
+    }
+    return undefined
+  }, [activeTab, openCasesCount])
 
   const handleOpenCasesChange = useCallback((count: number) => {
     setOpenCasesCount(count)
@@ -160,10 +184,18 @@ export function SocialListeningDashboard({
           </div>
         </div>
 
-        <div className="gaip-sl-tabs" role="tablist" aria-label="Điều hướng Trung tâm Lắng nghe MXH">
+        <div
+          className="gaip-sl-tabs"
+          role="tablist"
+          aria-label="Điều hướng Trung tâm Lắng nghe MXH"
+          data-has-indicator={indicator !== null}
+        >
           {tabs.map((tab) => (
             <button
               key={tab.id}
+              ref={(el) => {
+                tabRefs.current[tab.id] = el
+              }}
               type="button"
               role="tab"
               className="gaip-sl-tab"
@@ -172,30 +204,44 @@ export function SocialListeningDashboard({
               onClick={() => setActiveTab(tab.id)}
             >
               <span>{tab.label}</span>
-              {tab.badge ? <span className="gaip-sl-sidebar-badge">{tab.badge}</span> : null}
+              {tab.badge ? (
+                <span className="gaip-sl-sidebar-badge gaip-crisis-beacon">{tab.badge}</span>
+              ) : null}
             </button>
           ))}
+          {indicator ? (
+            <span
+              className="gaip-tab-indicator"
+              aria-hidden="true"
+              style={{
+                width: `${indicator.width}px`,
+                transform: `translateX(${indicator.left}px)`,
+              }}
+            />
+          ) : null}
         </div>
 
-        {activeTab === 'overview' ? (
-          <OverviewTab
-            ctx={ctx}
-            onNavigateAction={handleNavigateAction}
-            onOpenCasesChange={handleOpenCasesChange}
-          />
-        ) : null}
+        <div key={activeTab} className="gaip-tab-panel">
+          {activeTab === 'overview' ? (
+            <OverviewTab
+              ctx={ctx}
+              onNavigateAction={handleNavigateAction}
+              onOpenCasesChange={handleOpenCasesChange}
+            />
+          ) : null}
 
-        {activeTab === 'actions' ? (
-          <ActionsTab
-            ctx={ctx}
-            navigationTarget={actionTarget}
-            onOpenCasesChange={handleOpenCasesChange}
-          />
-        ) : null}
+          {activeTab === 'actions' ? (
+            <ActionsTab
+              ctx={ctx}
+              navigationTarget={actionTarget}
+              onOpenCasesChange={handleOpenCasesChange}
+            />
+          ) : null}
 
-        {activeTab === 'report' ? <ReportTab ctx={ctx} /> : null}
+          {activeTab === 'report' ? <ReportTab ctx={ctx} /> : null}
 
-        {activeTab === 'sources' ? <SourcesTab ctx={ctx} /> : null}
+          {activeTab === 'sources' ? <SourcesTab ctx={ctx} /> : null}
+        </div>
       </div>
     </div>
   )

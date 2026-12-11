@@ -7,11 +7,18 @@ import * as jsxRuntime from 'react/jsx-runtime'
 import { describe, expect, it, vi } from 'vitest'
 import {
   ActionsTab,
+  AnimatedNumber,
   CrisisAlertToast,
+  DASHBOARD_CSS,
+  DashboardSkeleton,
   MENTION_SORT_LABELS,
+  OpenCasesBadge,
   OverviewTab,
+  RadarSweepSpinner,
   ReportTab,
+  SocialListeningDashboard,
   SourcesTab,
+  SpinnerIcon,
   formatVnDateTime,
   openInChat,
   resolveChecklistAction,
@@ -1417,5 +1424,115 @@ describe('lib/client.js bundle & slot registration tests', () => {
     expect(reExpandedTriggers[0]!.props?.['aria-expanded']).toBe(true)
     expect(flattenText(reExpandedTriggers[0]!)).toContain('▾Điểm nóng & Cụm sự vụ nổi bật')
     expect(flattenText(reExpandedTree)).toContain('Xem thêm 2 cụm khác')
+  })
+
+  it('ships v0.4.0 Motion Design System CSS keyframes, prefers-reduced-motion, and SSR-safe motion components across all tabs and slots', () => {
+    // 1. Verify core motion keyframes & reduced-motion accessibility rule in styles.ts
+    for (const token of [
+      '@keyframes gaip-pulse-ring',
+      '@keyframes gaip-crisis-beacon',
+      '@keyframes gaip-tab-enter',
+      '@keyframes gaip-stagger-in',
+      '@keyframes gaip-shimmer',
+      '@keyframes gaip-radar-sweep',
+      '@keyframes gaip-radar-ping',
+      '@keyframes gaip-ai-bar',
+      '@keyframes gaip-bar-grow',
+      '@keyframes gaip-line-draw',
+      '@keyframes gaip-pop-in',
+      '@keyframes gaip-flash-up',
+      '@keyframes gaip-flash-down',
+      '@keyframes gaip-drawer-in',
+      '@keyframes gaip-toast-in',
+      '@media (prefers-reduced-motion: reduce)',
+    ]) {
+      expect(DASHBOARD_CSS).toContain(token)
+    }
+
+    const h = React.createElement
+
+    // 2. SSR-safe Motion primitives
+    const skeletonHtml = renderToStaticMarkup(h(DashboardSkeleton))
+    expect(skeletonHtml).toContain('data-gaip-skeleton="dashboard"')
+    expect(skeletonHtml).toContain('gaip-skeleton')
+
+    const radarHtml = renderToStaticMarkup(
+      h(RadarSweepSpinner, { label: 'Đang quét độ lan truyền vụ việc...' }),
+    )
+    expect(radarHtml).toContain('data-gaip-radar-spinner="true"')
+    expect(radarHtml).toContain('gaip-radar-sweep')
+    expect(radarHtml).toContain('gaip-radar-ping')
+    expect(radarHtml).toContain('Đang quét độ lan truyền vụ việc...')
+
+    const healthNumHtml = renderToStaticMarkup(
+      h(AnimatedNumber, { value: 82, suffix: '/100', flashOnChange: true }),
+    )
+    expect(healthNumHtml).toContain('82/100')
+
+    const spikeNumHtml = renderToStaticMarkup(
+      h(AnimatedNumber, { value: 2.4, decimals: 1, suffix: 'x' }),
+    )
+    expect(spikeNumHtml).toContain('2.4x')
+
+    const spinnerHtml = renderToStaticMarkup(h(SpinnerIcon))
+    expect(spinnerHtml).toContain('gaip-spinner')
+
+    // 3. OverviewTab loading skeleton + populated motion classes
+    const ovLoadingHtml = renderToStaticMarkup(h(OverviewTab))
+    expect(ovLoadingHtml).toContain('data-gaip-skeleton="dashboard"')
+
+    const ovPopulatedHtml = renderToStaticMarkup(h(OverviewTab, { initialData: SAMPLE_OVERVIEW }))
+    expect(ovPopulatedHtml).toContain('gaip-live-dot')
+    expect(ovPopulatedHtml).toContain('gaip-chart-bar')
+    expect(ovPopulatedHtml).toContain('gaip-chart-line')
+    expect(ovPopulatedHtml).toContain('gaip-sentiment-seg')
+    expect(ovPopulatedHtml).toContain('gaip-collapsible')
+    expect(ovPopulatedHtml).toContain('gaip-stagger-item')
+    expect(ovPopulatedHtml).toContain('82/100')
+
+    // 4. ActionsTab animated checklist, branch transition, and CrisisAlertToast / OpenCasesBadge
+    const actHtml = renderToStaticMarkup(
+      h(ActionsTab, {
+        initialBranch: 'crisis',
+        initialCases: [SAMPLE_CASE],
+        initialMentions: [SAMPLE_MENTION],
+      }),
+    )
+    expect(actHtml).toContain('gaip-tab-panel')
+    expect(actHtml).toContain('gaip-checklist-item')
+    expect(actHtml).toContain('gaip-check-box')
+    expect(actHtml).toContain('gaip-check-tick')
+    expect(actHtml).toContain('gaip-check-text')
+
+    const repHtml = renderToStaticMarkup(h(ReportTab, { initialReport: SAMPLE_REPORT }))
+    expect(repHtml).toContain('gaip-tab-panel')
+
+    const srcHtml = renderToStaticMarkup(
+      h(SourcesTab, { initialWatchlists: [SAMPLE_WATCHLIST] }),
+    )
+    expect(srcHtml).toContain('Phú Quốc &amp; APEC 2027')
+
+    const badgeHtml = renderToStaticMarkup(h(OpenCasesBadge, { initialCount: 3 }))
+    expect(badgeHtml).toContain('gaip-crisis-beacon')
+    expect(badgeHtml).toContain('3')
+
+    const dashboardHtml = renderToStaticMarkup(h(SocialListeningDashboard, { initialTab: 'overview' }))
+    expect(dashboardHtml).toContain('gaip-tab-panel')
+    expect(dashboardHtml).toContain('gaip-sl-tabs')
+
+    const sampleAlert: AlertHistoryRecord = {
+      alertId: 'al-motion',
+      clusterId: 'cl-crisis',
+      level: 3,
+      title: 'Cảnh báo khẩn cấp motion',
+      summary: 'Kiểm tra hiệu ứng spring toast.',
+      sentAt: '2026-12-11T09:00:00+07:00',
+      channel: 'in_app',
+      dedupKey: 'cl-crisis:3',
+      mentionIds: ['m2'],
+    }
+    const toastHtml = renderToStaticMarkup(h(CrisisAlertToast, { initialAlerts: [sampleAlert] }))
+    expect(toastHtml).toContain('gaip-toast-card')
+    expect(toastHtml).toContain('gaip-crisis-beacon')
   })
 })

@@ -114,6 +114,8 @@ export function DailyTrendChart({
           const isSpike = total >= spikeThreshold
           const shortDate = safeText(pt.date, '').slice(5)
 
+          const barStyle = { '--gaip-i': idx } as React.CSSProperties
+
           return (
             <g key={pt.date || `day-${idx}`}>
               <rect
@@ -124,6 +126,8 @@ export function DailyTrendChart({
                 rx={2}
                 fill="#2563eb"
                 fillOpacity={0.86}
+                className="gaip-chart-bar"
+                style={barStyle}
               >
                 <title>{`${pt.date}: Báo chí ${pt.press} bài, MXH ${pt.social} bài`}</title>
               </rect>
@@ -135,18 +139,31 @@ export function DailyTrendChart({
                 rx={2}
                 fill="#14b8a6"
                 fillOpacity={0.88}
+                className="gaip-chart-bar"
+                style={barStyle}
               >
                 <title>{`${pt.date}: MXH ${pt.social} bài (Tổng ${total})`}</title>
               </rect>
               {isSpike ? (
-                <circle
-                  cx={x + barW / 2}
-                  cy={Math.max(8, ySocial - 6)}
-                  r={4}
-                  fill="#ef4444"
-                >
-                  <title>{`Đột biến ngày ${pt.date}: ${total} bài`}</title>
-                </circle>
+                <g>
+                  <circle
+                    cx={x + barW / 2}
+                    cy={Math.max(8, ySocial - 6)}
+                    r={4}
+                    fill="none"
+                    stroke="#ef4444"
+                    strokeWidth={1.5}
+                    className="gaip-spike-ring"
+                  />
+                  <circle
+                    cx={x + barW / 2}
+                    cy={Math.max(8, ySocial - 6)}
+                    r={4}
+                    fill="#ef4444"
+                  >
+                    <title>{`Đột biến ngày ${pt.date}: ${total} bài`}</title>
+                  </circle>
+                </g>
               ) : null}
               <text
                 x={x + barW / 2}
@@ -167,6 +184,8 @@ export function DailyTrendChart({
           stroke="#f59e0b"
           strokeWidth={1.75}
           strokeOpacity={0.85}
+          pathLength={1}
+          className="gaip-chart-line"
           points={linePoints}
         />
       </svg>
@@ -230,7 +249,15 @@ export function SentimentBreakdownBar({
               accX += segW
               if (segW <= 0) return null
               return (
-                <rect key={seg.key} x={x} y={0} width={segW} height={22} fill={seg.color}>
+                <rect
+                  key={seg.key}
+                  x={x}
+                  y={0}
+                  width={segW}
+                  height={22}
+                  fill={seg.color}
+                  className="gaip-sentiment-seg"
+                >
                   <title>{`${seg.label}: ${seg.count} bài (${pct(seg.count)}%)`}</title>
                 </rect>
               )

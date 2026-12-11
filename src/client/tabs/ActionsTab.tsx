@@ -31,6 +31,7 @@ import {
   updateCase,
   type AttachMentionPayload,
 } from '../api.ts'
+import { RadarSweepSpinner, SpinnerIcon } from '../components/Motion.tsx'
 import type { ActionBranchId, ActionNavigationTarget, ClientContext } from '../types.ts'
 import {
   CASE_STATUS_LABEL,
@@ -1004,6 +1005,7 @@ export function ActionsTab({
             void loadAll()
           }}
         >
+          {loading ? <SpinnerIcon /> : null}
           Làm mới
         </button>
       </div>
@@ -1036,6 +1038,7 @@ export function ActionsTab({
         </div>
       ) : null}
 
+      <div key={branch} className="gaip-tab-panel">
       {branch === 'crisis' ? (
         <div className="gaip-sl-two-col">
           <div className="gaip-sl-card">
@@ -1160,7 +1163,7 @@ export function ActionsTab({
                 </div>
 
                 {confirmDeleteCaseId === selectedCase.id ? (
-                  <div className="gaip-sl-notice" data-tone="error" role="alert">
+                  <div className="gaip-sl-notice gaip-drawer" data-tone="error" role="alert">
                     <span>
                       {`Xác nhận xóa vĩnh viễn hồ sơ "${safeText(selectedCase.title)}"? Thao tác này không thể hoàn tác.`}
                     </span>
@@ -1232,6 +1235,7 @@ export function ActionsTab({
                       void handleGenerateCrisisPack()
                     }}
                   >
+                    {busy === 'crisis-pack' ? <SpinnerIcon /> : null}
                     {busy === 'crisis-pack'
                       ? 'Đang soạn Holding Statement & Q&A...'
                       : 'Soạn Holding Statement & Q&A'}
@@ -1244,6 +1248,7 @@ export function ActionsTab({
                       void handleRunSpreadRadar()
                     }}
                   >
+                    {busy === 'spread-radar' ? <SpinnerIcon /> : null}
                     {busy === 'spread-radar' ? 'Đang quét độ lan truyền...' : 'Quét độ lan truyền'}
                   </button>
                   <button
@@ -1268,13 +1273,19 @@ export function ActionsTab({
                   </button>
                 </div>
 
+                {busy === 'spread-radar' ? (
+                  <div className="gaip-sl-draft-box gaip-drawer gaip-ai-bar" data-spread-radar-loading="true">
+                    <RadarSweepSpinner label="Đang quét độ lan truyền vụ việc..." />
+                  </div>
+                ) : null}
+
                 {spreadRadar ? (
-                  <div className="gaip-sl-draft-box" data-spread-radar="true">
+                  <div className="gaip-sl-draft-box gaip-drawer" data-spread-radar="true">
                     <div className="gaip-sl-topbar">
                       <div className="gaip-sl-meta-row">
                         <strong>Radar Độ lan truyền vụ việc</strong>
                         <span
-                          className="gaip-sl-badge"
+                          className={`gaip-sl-badge${spreadRadar.trend === 'surging' ? ' gaip-crisis-beacon' : ''}`}
                           style={{
                             background: RADAR_TREND_BADGE[spreadRadar.trend].bg,
                             color: RADAR_TREND_BADGE[spreadRadar.trend].fg,
@@ -1296,6 +1307,7 @@ export function ActionsTab({
                             void handleAttachDiscoveredMentions()
                           }}
                         >
+                          {busy === 'attach-mentions' ? <SpinnerIcon /> : null}
                           {busy === 'attach-mentions'
                             ? 'Đang gắn bài...'
                             : `+ Gắn ${formatNumber(spreadRadar.newlyDiscoveredCount)} bài mới vào Hồ sơ này`}
@@ -1310,29 +1322,29 @@ export function ActionsTab({
                         gap: 8,
                       }}
                     >
-                      <div className="gaip-sl-item" style={{ padding: '8px 10px', gap: 2 }}>
+                      <div className="gaip-sl-item gaip-pop-in" style={{ padding: '8px 10px', gap: 2 }}>
                         <span style={{ fontSize: 11, opacity: 0.72 }}>Tổng bài liên quan</span>
                         <strong style={{ fontSize: 16 }}>{formatNumber(spreadRadar.totalRelated)}</strong>
                       </div>
-                      <div className="gaip-sl-item" style={{ padding: '8px 10px', gap: 2 }}>
+                      <div className="gaip-sl-item gaip-pop-in" style={{ padding: '8px 10px', gap: 2, animationDelay: '35ms' }}>
                         <span style={{ fontSize: 11, opacity: 0.72 }}>Tier 1</span>
                         <strong style={{ fontSize: 16 }}>{formatNumber(spreadRadar.tierBreakdown.tier1)}</strong>
                       </div>
-                      <div className="gaip-sl-item" style={{ padding: '8px 10px', gap: 2 }}>
+                      <div className="gaip-sl-item gaip-pop-in" style={{ padding: '8px 10px', gap: 2, animationDelay: '70ms' }}>
                         <span style={{ fontSize: 11, opacity: 0.72 }}>Tier 2</span>
                         <strong style={{ fontSize: 16 }}>{formatNumber(spreadRadar.tierBreakdown.tier2)}</strong>
                       </div>
-                      <div className="gaip-sl-item" style={{ padding: '8px 10px', gap: 2 }}>
+                      <div className="gaip-sl-item gaip-pop-in" style={{ padding: '8px 10px', gap: 2, animationDelay: '105ms' }}>
                         <span style={{ fontSize: 11, opacity: 0.72 }}>Tier 3</span>
                         <strong style={{ fontSize: 16 }}>{formatNumber(spreadRadar.tierBreakdown.tier3)}</strong>
                       </div>
-                      <div className="gaip-sl-item" style={{ padding: '8px 10px', gap: 2 }}>
+                      <div className="gaip-sl-item gaip-pop-in" style={{ padding: '8px 10px', gap: 2, animationDelay: '140ms' }}>
                         <span style={{ fontSize: 11, opacity: 0.72 }}>Báo chí / MXH</span>
                         <strong style={{ fontSize: 16 }}>
                           {`${formatNumber(spreadRadar.channelBreakdown.press)} / ${formatNumber(spreadRadar.channelBreakdown.social)}`}
                         </strong>
                       </div>
-                      <div className="gaip-sl-item" style={{ padding: '8px 10px', gap: 2 }}>
+                      <div className="gaip-sl-item gaip-pop-in" style={{ padding: '8px 10px', gap: 2, animationDelay: '175ms' }}>
                         <span style={{ fontSize: 11, opacity: 0.72 }}>Bài mới phát hiện</span>
                         <strong style={{ fontSize: 16, color: spreadRadar.newlyDiscoveredCount > 0 ? '#c2410c' : undefined }}>
                           {formatNumber(spreadRadar.newlyDiscoveredCount)}
@@ -1420,7 +1432,7 @@ export function ActionsTab({
                 ) : null}
 
                 {webhookPreview ? (
-                  <div className="gaip-sl-draft-box">
+                  <div className="gaip-sl-draft-box gaip-drawer">
                     <strong>Xem trước nội dung cảnh báo Webhook (Chạy thử)</strong>
                     <pre className="gaip-sl-pre">{webhookPreview}</pre>
                   </div>
@@ -1467,13 +1479,7 @@ export function ActionsTab({
                         return (
                           <div
                             key={item.id}
-                            style={{
-                              display: 'flex',
-                              flexDirection: 'column',
-                              gap: 6,
-                              paddingBottom: 6,
-                              borderBottom: '1px solid var(--sl-border)',
-                            }}
+                            className={`gaip-checklist-item${isRowBusy ? ' gaip-ai-bar' : ''}`}
                           >
                             <div
                               style={{
@@ -1484,24 +1490,32 @@ export function ActionsTab({
                                 flexWrap: 'wrap',
                               }}
                             >
-                              <label
-                                style={{
-                                  display: 'flex',
-                                  gap: 8,
-                                  alignItems: 'flex-start',
-                                  fontSize: 12.5,
-                                  cursor: 'pointer',
-                                  flex: '1 1 240px',
-                                }}
-                              >
+                              <label className="gaip-check-label">
                                 <input
                                   type="checkbox"
+                                  className="gaip-check-input"
                                   checked={item.done}
                                   onChange={() => {
                                     handleToggleChecklist(item)
                                   }}
                                 />
-                                <span style={{ textDecoration: item.done ? 'line-through' : 'none' }}>
+                                <span
+                                  className="gaip-check-box"
+                                  data-checked={item.done}
+                                  aria-hidden="true"
+                                >
+                                  <svg width="11" height="11" viewBox="0 0 12 12" fill="none">
+                                    <path
+                                      d="M2.2 6.3 L4.8 8.9 L9.8 3.4"
+                                      stroke="#ffffff"
+                                      strokeWidth="2"
+                                      strokeLinecap="round"
+                                      strokeLinejoin="round"
+                                      className="gaip-check-tick"
+                                    />
+                                  </svg>
+                                </span>
+                                <span className="gaip-check-text" data-done={item.done}>
                                   <strong>{`[${safeText(item.window)} · ${safeText(item.department)}] `}</strong>
                                   {safeText(item.action)}
                                 </span>
@@ -1515,13 +1529,14 @@ export function ActionsTab({
                                   void handleRunChecklistAction(item)
                                 }}
                               >
+                                {isRowBusy ? <SpinnerIcon /> : null}
                                 {isRowBusy ? 'Đang chạy...' : actionSpec.label}
                               </button>
                             </div>
 
                             {rowOutput ? (
                               <div
-                                className="gaip-sl-draft-box"
+                                className="gaip-sl-draft-box gaip-drawer"
                                 data-checklist-output={item.id}
                                 style={{ marginLeft: 22 }}
                               >
@@ -1537,7 +1552,7 @@ export function ActionsTab({
                                   <div className="gaip-sl-actions-row">
                                     <button
                                       type="button"
-                                      className="gaip-sl-btn gaip-sl-btn-sm"
+                                      className={`gaip-sl-btn gaip-sl-btn-sm${isRowCopied ? ' gaip-pop-in' : ''}`}
                                       onClick={() => {
                                         void handleCopyChecklistOutput(
                                           item.id,
@@ -1546,7 +1561,7 @@ export function ActionsTab({
                                         )
                                       }}
                                     >
-                                      {isRowCopied ? 'Đã sao chép' : 'Sao chép'}
+                                      {isRowCopied ? '✓ Đã sao chép' : 'Sao chép'}
                                     </button>
                                     {!item.done ? (
                                       <button
@@ -1643,7 +1658,7 @@ export function ActionsTab({
                 </div>
 
                 {crisisPack ? (
-                  <div className="gaip-sl-draft-box">
+                  <div className="gaip-sl-draft-box gaip-drawer">
                     <div className="gaip-sl-topbar">
                       <strong>Bộ Tài liệu Ứng phó Khủng hoảng (5 phần)</strong>
                       <div className="gaip-sl-actions-row">
@@ -1848,6 +1863,7 @@ export function ActionsTab({
                       void handleGenerateSocialReply()
                     }}
                   >
+                    {busy === 'social-reply' ? <SpinnerIcon /> : null}
                     {busy === 'social-reply'
                       ? 'Đang phân loại & soạn 3 Reply...'
                       : 'Phân loại & Soạn 3 Reply MXH'}
@@ -1893,7 +1909,7 @@ export function ActionsTab({
                 </div>
 
                 {scOutput ? (
-                  <div className="gaip-sl-draft-box">
+                  <div className="gaip-sl-draft-box gaip-drawer">
                     <div className="gaip-sl-meta-row">
                       <strong>Đánh giá nguồn tin:</strong>
                       <span
@@ -2007,6 +2023,7 @@ export function ActionsTab({
                       void handleGenerateOpportunity()
                     }}
                   >
+                    {busy === 'opportunity-brief' ? <SpinnerIcon /> : null}
                     {busy === 'opportunity-brief'
                       ? 'Đang sinh gói Cơ hội PR & Brief Video...'
                       : 'Sinh gói Cơ hội PR & Brief Video'}
@@ -2025,7 +2042,7 @@ export function ActionsTab({
                 </div>
 
                 {oppOutput ? (
-                  <div className="gaip-sl-draft-box">
+                  <div className="gaip-sl-draft-box gaip-drawer">
                     <div className="gaip-sl-topbar">
                       <strong>Gói Cơ hội Truyền thông &amp; Brief Video</strong>
                       <div className="gaip-sl-actions-row">
@@ -2106,6 +2123,7 @@ export function ActionsTab({
           </div>
         </div>
       ) : null}
+      </div>
     </div>
   )
 }

@@ -2,6 +2,7 @@ import type React from 'react'
 import { useCallback, useEffect, useState } from 'react'
 import type { BackupBundle, MentionSource, WatchlistRecord } from '../../types.ts'
 import { exportBackup, fetchWatchlists, importBackup, mutateWatchlist } from '../api.ts'
+import { SpinnerIcon } from '../components/Motion.tsx'
 import { ConfigEditorView } from '../slots/ConfigForm.tsx'
 import type { ClientContext } from '../types.ts'
 import { downloadTextFile, formatNumber, safeText, SOURCE_LABEL } from '../utils.ts'
@@ -264,6 +265,7 @@ export function SourcesTab({
             disabled={busy !== null}
             onClick={() => void handleSaveWatchlist()}
           >
+            {busy === 'save-wl' ? <SpinnerIcon /> : null}
             {editingId ? 'Cập nhật Watchlist' : '+ Thêm Watchlist'}
           </button>
           {editingId ? (
@@ -375,9 +377,11 @@ export function SourcesTab({
             disabled={busy !== null}
             onClick={() => void handleExportBackup()}
           >
+            {busy === 'export-backup' ? <SpinnerIcon /> : null}
             {busy === 'export-backup' ? 'Đang xuất...' : 'Xuất bản sao lưu JSON'}
           </button>
           <label className="gaip-sl-btn gaip-sl-btn-sm" style={{ cursor: 'pointer' }}>
+            {busy === 'import-backup' ? <SpinnerIcon /> : null}
             {busy === 'import-backup' ? 'Đang nhập...' : 'Nhập bản sao lưu JSON'}
             <input
               type="file"
