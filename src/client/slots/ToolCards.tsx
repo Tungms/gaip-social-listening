@@ -1,3 +1,4 @@
+import { formatIsoDatesInText } from '../../format-date.ts'
 import type React from 'react'
 import type { CrisisLevel, Sentiment } from '../../types.ts'
 import {
@@ -254,7 +255,7 @@ export function QueryMentionsCard({ phase, block }: ToolCardProps): React.ReactE
                 )}
 
                 {summaryText ? (
-                  <div style={{ fontSize: '12px', opacity: 0.8 }}>{summaryText}</div>
+                  <div style={{ fontSize: '12px', opacity: 0.8 }}>{formatIsoDatesInText(summaryText)}</div>
                 ) : null}
               </div>
             )

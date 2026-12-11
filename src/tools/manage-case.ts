@@ -1,3 +1,4 @@
+import { formatIsoDatesInText } from '../format-date.ts'
 import { randomUUID } from 'node:crypto'
 import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { toVietnamIso } from '../pipeline/normalize.ts'
@@ -228,7 +229,7 @@ export function createManageCaseTool(runtime: ListeningRuntime): ToolDefinition 
             `- [${item.id}] Cấp ${item.severity} | ${statusLabel} | ${item.title} (${item.mentionCount} bài nguồn, ${checklistText}, ${item.draftCount} bản nháp${item.assignee ? `, Phụ trách: ${item.assignee}` : ''})`,
           )
         }
-        return [{ type: 'text', text: lines.join('\n') }]
+        return [{ type: 'text', text: formatIsoDatesInText(lines.join('\n')) }]
       },
       presentationMeta(_args, value) {
         const openCount = value.cases.filter((c) => c.status !== 'resolved').length

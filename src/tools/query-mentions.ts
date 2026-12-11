@@ -1,3 +1,4 @@
+import { formatIsoDatesInText } from '../format-date.ts'
 import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { ListeningRuntime } from '../runtime.ts'
 import type { ChannelType, CrisisLevel, Sentiment } from '../types.ts'
@@ -102,7 +103,7 @@ export function createQueryMentionsTool(runtime: ListeningRuntime): ToolDefiniti
             `- [${item.publishedDate}] [Cấp ${item.crisisLevel} | ${item.sentiment}] ${item.title} — ${item.publisher} (${metric})\n  ${item.summary || ''}\n  Link: ${item.url}`,
           )
         }
-        return [{ type: 'text', text: lines.join('\n') }]
+        return [{ type: 'text', text: formatIsoDatesInText(lines.join('\n')) }]
       },
       presentationMeta(args, value) {
         return {

@@ -1,3 +1,4 @@
+import { AI_DATE_INSTRUCTION, formatIsoDatesInText } from '../format-date.ts'
 import type {
   CaseStatus,
   CrisisLevel,
@@ -258,7 +259,7 @@ export function openInChat(
   }
   try {
     uiWorkspace.startSession(undefined, {
-      prompt,
+      prompt: `${formatIsoDatesInText(prompt)}\n${AI_DATE_INSTRUCTION}`,
       whenDraftExists: 'replace',
     })
     return { ok: true }

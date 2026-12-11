@@ -1,5 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { z } from 'zod'
+import { AI_DATE_INSTRUCTION, formatIsoDatesDeep, formatIsoDatesInText } from '../format-date.ts'
 import { toVietnamIso } from '../pipeline/normalize.ts'
 import {
   ChecklistActionOutputSchema,
@@ -394,11 +395,11 @@ export class ActionEngine {
         provider: selection.provider,
         model: selection.model,
         reasoningEffort: selection.reasoningEffort,
-        system: params.system,
+        system: `${params.system}\n${AI_DATE_INSTRUCTION}`,
         messages: [
           {
             role: 'user',
-            content: [{ type: 'text', text: params.prompt }],
+            content: [{ type: 'text', text: formatIsoDatesInText(params.prompt) }],
           },
         ],
         temperature: params.temperature ?? 0.25,
@@ -473,7 +474,7 @@ export class ActionEngine {
       )
     }
 
-    return validated.data
+    return formatIsoDatesDeep(validated.data)
   }
 
   /**
@@ -886,7 +887,7 @@ export class ActionEngine {
     const generatedAt = toVietnamIso(new Date()).iso
 
     if (input.kind === 'create_watchlist') {
-      return this.buildChecklistFallback(input, generatedAt)
+      return formatIsoDatesDeep(this.buildChecklistFallback(input, generatedAt))
     }
 
     const modeInstructions: Record<Exclude<ChecklistActionKind, 'create_watchlist'>, string> = {
@@ -983,7 +984,7 @@ export class ActionEngine {
       }
       const msg = error instanceof Error ? error.message : String(error)
       this.logger?.warn?.('generateChecklistAction fallback triggered:', msg)
-      return this.buildChecklistFallback(input, generatedAt, msg)
+      return formatIsoDatesDeep(this.buildChecklistFallback(input, generatedAt, msg))
     }
   }
 }

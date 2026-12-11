@@ -46,3 +46,7 @@ Sử dụng quy trình này khi người dùng yêu cầu kiểm tra rủi ro tr
 ## 4. Nhóm chủ đề chuẩn (`topic`)
 
 Ưu tiên dùng thống nhất các nhãn ngắn gọn: `hạ tầng APEC`, `du lịch dịch vụ`, `quy hoạch dự án`, `chính sách`, `môi trường`, `thương hiệu`, `an ninh trật tự`, `khác`.
+
+## Định dạng ngày trong câu trả lời
+
+Mọi ngày tháng trong câu trả lời, bản tin và bản nháp ghi theo định dạng Việt Nam `dd/MM/yyyy` (ví dụ 08/12/2026), không dùng `YYYY-MM-DD`. Chỉ tham số công cụ (`dateFrom`, `dateTo`) giữ định dạng `YYYY-MM-DD`; URL giữ nguyên.

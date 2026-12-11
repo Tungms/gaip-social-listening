@@ -19,12 +19,15 @@ import {
   saveLabelOverride,
   triggerFetchMentions,
 } from '../api.ts'
+import { formatIsoDatesInText } from '../../format-date.ts'
+import { DEFAULT_PAGE_SIZE, Pagination, resolvePage } from '../components/Pagination.tsx'
 import { DailyTrendChart, SentimentBreakdownBar } from '../components/Charts.tsx'
 import { AnimatedNumber, DashboardSkeleton, SpinnerIcon } from '../components/Motion.tsx'
 import type { ActionNavigationTarget, ClientContext } from '../types.ts'
 import {
   CRISIS_BADGE,
   formatNumber,
+  formatVnDate,
   formatVnDateTime,
   HANDLED_STATUS_LABEL,
   MENTION_SORT_LABELS,
@@ -162,6 +165,18 @@ export function OverviewTab({
   const [hotspotsCollapsed, setHotspotsCollapsed] = useState<boolean>(false)
   const [showAllClusters, setShowAllClusters] = useState<boolean>(false)
   const detailFeedRef = useRef<HTMLDivElement | null>(null)
+  const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE)
+  const feedKey = JSON.stringify([
+    channelFilter,
+    sentimentFilter,
+    minCrisisLevel,
+    excludeOldRecycled,
+    onlyRelevant,
+    search,
+    sortBy,
+    pageSize,
+  ])
+  const [pageState, setPageState] = useState({ feedKey, page: 1 })
 
   const currentQuery = useMemo<OverviewQuery>(
     () => ({
@@ -293,7 +308,7 @@ export function OverviewTab({
         clusterId: m.eventClusterId ?? undefined,
         mentionIds: [m.id],
         severity,
-        summary: m.summary ?? `Bài viết từ ${m.publisher} (${m.publishedDate}).`,
+        summary: m.summary ?? `Bài viết từ ${m.publisher} (${formatVnDate(m.publishedDate)}).`,
       })
       setNotice({ tone: 'ok', text: `Đã tạo Hồ sơ Khủng hoảng từ bài "${m.title}".` })
       await loadData()
@@ -393,6 +408,21 @@ export function OverviewTab({
       ),
     [mentions],
   )
+  const page = resolvePage(pageState, feedKey, data ? sortedMentions.length : null, pageSize)
+  // Persist resets and clamps so that a list that grows again does not jump back to an old page.
+  if (page !== pageState.page || feedKey !== pageState.feedKey) {
+    setPageState({ feedKey, page })
+  }
+  const pageStart = (page - 1) * pageSize
+  const pageMentions = sortedMentions.slice(pageStart, pageStart + pageSize)
+
+  const handlePageChange = (next: number) => {
+    setPageState({ feedKey, page: next })
+    if (typeof detailFeedRef.current?.scrollIntoView === 'function') {
+      detailFeedRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }
+  }
+
   const caseIdByMentionId = useMemo(() => {
     const map = new Map<string, string>()
     for (const cl of clusters) {
@@ -890,7 +920,7 @@ export function OverviewTab({
                     )}
 
                     {cluster.summary ? (
-                      <div style={{ fontSize: '12.5px', opacity: 0.85 }}>{cluster.summary}</div>
+                      <div style={{ fontSize: '12.5px', opacity: 0.85 }}>{formatIsoDatesInText(cluster.summary)}</div>
                     ) : null}
 
                     <div className="gaip-sl-actions-row">
@@ -1018,10 +1048,10 @@ export function OverviewTab({
           </div>
         ) : (
           <div
-            key={`${sortBy}-${channelFilter}-${sentimentFilter}-${minCrisisLevel}`}
+            key={`${sortBy}-${channelFilter}-${sentimentFilter}-${minCrisisLevel}-${page}`}
             className="gaip-sl-list"
           >
-            {sortedMentions.map((m, idx) => {
+            {pageMentions.map((m, idx) => {
               const cBadge = CRISIS_BADGE[m.crisisLevel] ?? CRISIS_BADGE[0]
               const sBadge = SENTIMENT_BADGE[m.sentiment ?? 'pending']
               const scBadge = m.socialCareTag ? SOCIAL_CARE_BADGE[m.socialCareTag] : null
@@ -1098,7 +1128,7 @@ export function OverviewTab({
                   )}
 
                   {m.summary ? (
-                    <div style={{ fontSize: '12.5px', opacity: 0.85 }}>{m.summary}</div>
+                    <div style={{ fontSize: '12.5px', opacity: 0.85 }}>{formatIsoDatesInText(m.summary)}</div>
                   ) : (() => {
                     const excerpt = buildContentExcerpt(m.content, m.title)
                     return excerpt ? (
@@ -1364,6 +1394,15 @@ export function OverviewTab({
             })}
           </div>
         )}
+        {sortedMentions.length > 0 ? (
+          <Pagination
+            page={page}
+            pageSize={pageSize}
+            total={sortedMentions.length}
+            onPageChange={handlePageChange}
+            onPageSizeChange={setPageSize}
+          />
+        ) : null}
       </div>
       ) : null}
     </div>

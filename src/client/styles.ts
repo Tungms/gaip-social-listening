@@ -632,6 +632,20 @@ html[data-sg-style-dark] .gaip-sl-root,
   transform: scale(0.98);
 }
 
+.gaip-sl-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.gaip-sl-pagination-gap {
+  color: var(--sl-muted);
+  padding: 0 2px;
+}
+
 .gaip-sl-btn:disabled {
   opacity: 0.55;
   cursor: not-allowed;

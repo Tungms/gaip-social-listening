@@ -153,7 +153,7 @@ export function ReportTab({
 
   const handleCopyMarkdown = async () => {
     if (!report) return
-    const md = report.markdown || buildFallbackMarkdown(report)
+    const md = formatIsoDatesInText(report.markdown || buildFallbackMarkdown(report))
     const ok = await copyToClipboard(md)
     if (ok) {
       setCopiedMd(true)
@@ -171,14 +171,14 @@ export function ReportTab({
 
   const handleDownloadMarkdown = () => {
     if (!report) return
-    const md = report.markdown || buildFallbackMarkdown(report)
+    const md = formatIsoDatesInText(report.markdown || buildFallbackMarkdown(report))
     downloadTextFile(`bao-cao-lanh-dao-${report.dateFrom}-${report.dateTo}.md`, md, 'text/markdown;charset=utf-8')
     setNotice({ tone: 'ok', text: 'Đã xuất file báo cáo Markdown (.md).' })
   }
 
   const handleDownloadHtml = () => {
     if (!report) return
-    const html = report.html || buildFallbackHtml(report)
+    const html = formatIsoDatesInText(report.html || buildFallbackHtml(report))
     downloadTextFile(`bao-cao-lanh-dao-${report.dateFrom}-${report.dateTo}.html`, html, 'text/html;charset=utf-8')
     setNotice({ tone: 'ok', text: 'Đã xuất file báo cáo HTML (.html).' })
   }
@@ -419,7 +419,7 @@ export function ReportTab({
                     <button
                       type="button"
                       className="gaip-sl-btn gaip-sl-btn-sm"
-                      onClick={() => void copyToClipboard(d.markdown)}
+                      onClick={() => void copyToClipboard(formatIsoDatesInText(d.markdown))}
                     >
                       Sao chép MD
                     </button>
@@ -429,7 +429,7 @@ export function ReportTab({
                       onClick={() =>
                         downloadTextFile(
                           `bao-cao-${d.dateFrom}-${d.dateTo}.md`,
-                          d.markdown,
+                          formatIsoDatesInText(d.markdown),
                           'text/markdown;charset=utf-8',
                         )
                       }

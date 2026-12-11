@@ -823,7 +823,7 @@ describe('lib/client.js bundle & slot registration tests', () => {
     const okRes = openInChat(ctxWithWorkspace, 'Phân tích sự vụ Phú Quốc')
     expect(okRes).toEqual({ ok: true })
     expect(startSession).toHaveBeenCalledWith(undefined, {
-      prompt: 'Phân tích sự vụ Phú Quốc',
+      prompt: expect.stringMatching(/^Phân tích sự vụ Phú Quốc\n- Ghi mọi ngày tháng .*dd\/MM\/yyyy/),
       whenDraftExists: 'replace',
     })
 

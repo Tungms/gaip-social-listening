@@ -1,3 +1,4 @@
+import { formatIsoDatesInText } from '../format-date.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { credentialRef, resolveCredentialRef } from '@deepseek-ai/dsh-credentials'
 import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
@@ -198,8 +199,8 @@ export function createSendAlertTool(runtime: ListeningRuntime): ToolDefinition {
         )
         if (existing) {
           const reason = existing.level > level
-            ? `Sự vụ (${clusterId}) đã được cảnh báo ở mức cao hơn (Cấp ${existing.level}) lúc ${existing.sentAt}; đã chặn gửi hạ cấp (Cấp ${level}).`
-            : `Sự vụ (${clusterId}) mức Cấp ${level} đã được cảnh báo lúc ${existing.sentAt}; đã chặn gửi trùng.`
+            ? `Sự vụ (${clusterId}) đã được cảnh báo ở mức cao hơn (Cấp ${existing.level}) lúc ${formatIsoDatesInText(existing.sentAt)}; đã chặn gửi hạ cấp (Cấp ${level}).`
+            : `Sự vụ (${clusterId}) mức Cấp ${level} đã được cảnh báo lúc ${formatIsoDatesInText(existing.sentAt)}; đã chặn gửi trùng.`
           return {
             alertId: existing.alertId,
             status: 'duplicate_suppressed' as const,
@@ -214,13 +215,13 @@ export function createSendAlertTool(runtime: ListeningRuntime): ToolDefinition {
       const levelLabel = level === 3 ? 'KHẨN CẤP (CẤP 3)' : level === 2 ? 'CẢNH BÁO SỚM (CẤP 2)' : 'LƯU Ý (CẤP 1)'
       const headline = `[${levelLabel}] ${title}`
       const topLinks = mentions.slice(0, 5).map(m => `- ${m.title} (${m.publisher}): ${m.url}`).join('\n')
-      const formattedText = [
+      const formattedText = formatIsoDatesInText([
         headline,
         `Thời gian: ${vn.iso}`,
         `Tóm tắt: ${summary}`,
         args.recommendedAction ? `Đề xuất xử lý: ${args.recommendedAction}` : '',
         topLinks ? `Nguồn tiêu biểu:\n${topLinks}` : '',
-      ].filter(Boolean).join('\n')
+      ].filter(Boolean).join('\n'))
 
       const alertId = `alt-${randomUUID().slice(0, 8)}`
 

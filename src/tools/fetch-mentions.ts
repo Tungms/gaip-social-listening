@@ -1,3 +1,4 @@
+import { formatIsoDatesInText } from '../format-date.ts'
 import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { assignEventClusters, normalizeMention, toVietnamIso } from '../pipeline/normalize.ts'
 import type { ListeningRuntime } from '../runtime.ts'
@@ -87,7 +88,7 @@ export function createFetchMentionsTool(runtime: ListeningRuntime): ToolDefiniti
         } else {
           lines.push('Không có bài mới nào đang chờ phân tích.')
         }
-        return [{ type: 'text', text: lines.join('\n') }]
+        return [{ type: 'text', text: formatIsoDatesInText(lines.join('\n')) }]
       },
       presentationMeta(_args, value) {
         return {

@@ -1,3 +1,4 @@
+import { formatIsoDatesInText } from '../format-date.ts'
 import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { toVietnamIso } from '../pipeline/normalize.ts'
 import type { ListeningRuntime } from '../runtime.ts'
@@ -191,7 +192,7 @@ export function createDailyPressReportTool(runtime: ListeningRuntime): ToolDefin
             )
           }
         }
-        return [{ type: 'text', text: lines.join('\n') }]
+        return [{ type: 'text', text: formatIsoDatesInText(lines.join('\n')) }]
       },
       presentationMeta(_args, value) {
         return {

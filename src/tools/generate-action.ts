@@ -1,3 +1,4 @@
+import { formatIsoDatesInText } from '../format-date.ts'
 import { randomUUID } from 'node:crypto'
 import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { toVietnamIso } from '../pipeline/normalize.ts'
@@ -181,7 +182,7 @@ export function createGenerateActionTool(runtime: ListeningRuntime): ToolDefinit
         const footer = value.savedToCaseId
           ? `\n\n---\nĐã lưu bản nháp \`${value.draftId}\` vào Hồ sơ sự vụ \`${value.savedToCaseId}\`.`
           : ''
-        return [{ type: 'text', text: `${value.renderedMarkdown}${footer}` }]
+        return [{ type: 'text', text: formatIsoDatesInText(`${value.renderedMarkdown}${footer}`) }]
       },
       presentationMeta(_args, value) {
         return {

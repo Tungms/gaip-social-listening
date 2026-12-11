@@ -206,7 +206,7 @@ describe('All 7 tools, skills provider & poller', () => {
     const renderedReport = reportTool.output.render({}, report)[0] as { text: string }
     expect(renderedReport.text).toBeTruthy()
     // Pipe characters inside table cells must be escaped so Markdown table does not break
-    const tableRows = renderedReport.text.split('\n').filter(line => line.startsWith(`| ${RECENT_DATE_VN} |`))
+    const tableRows = renderedReport.text.split('\n').filter(line => line.startsWith(`| ${RECENT_DATE_VN.split('-').reverse().join('/')} |`))
     expect(tableRows).toHaveLength(1)
     expect(tableRows[0]).toContain('\\|')
 

@@ -1,3 +1,4 @@
+import { formatIsoDatesInText } from '../../format-date.ts'
 import type React from 'react'
 import { useCallback, useEffect, useState } from 'react'
 import type { AlertHistoryRecord } from '../../types.ts'
@@ -94,7 +95,7 @@ export function CrisisAlertToast({
 
         <strong style={{ fontSize: '13px' }}>{safeText(activeAlert.title, 'Sự vụ cần xử lý ngay')}</strong>
         <div style={{ fontSize: '12px' }}>
-          {safeText(activeAlert.summary, 'Phát hiện cụm bài tiêu cực bất thường cần đội Marcom xác minh.')}
+          {formatIsoDatesInText(safeText(activeAlert.summary, 'Phát hiện cụm bài tiêu cực bất thường cần đội Marcom xác minh.'))}
         </div>
 
         <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end', marginTop: '2px' }}>

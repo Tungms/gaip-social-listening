@@ -623,7 +623,7 @@ function renderReportMarkdown(report: DailyPressReport): string {
       lines.push(`- [${formatIsoDatesInText(c.publishedDate)} · ${c.articleCount} bài] **${c.title}** — ${c.publisher} (Tier ${c.publisherTier})`)
     }
   }
-  return lines.join('\n')
+  return formatIsoDatesInText(lines.join('\n'))
 }
 
 function renderReportHtml(report: DailyPressReport): string {
@@ -2017,7 +2017,7 @@ export function createSocialListeningRoutes(runtime: ListeningRuntime): Connecti
       const levelLabel = level === 3 ? 'KHẨN CẤP (CẤP 3)' : level === 2 ? 'CẢNH BÁO SỚM (CẤP 2)' : 'LƯU Ý (CẤP 1)'
       const headline = `[${levelLabel}] ${title}`
       const topLinks = mentions.slice(0, 5).map((m) => `- ${m.title} (${m.publisher}): ${m.url}`).join('\n')
-      const formattedText = [
+      const formattedText = formatIsoDatesInText([
         headline,
         `Thời gian: ${vn.iso}`,
         `Tóm tắt: ${summary}`,
@@ -2025,7 +2025,7 @@ export function createSocialListeningRoutes(runtime: ListeningRuntime): Connecti
         topLinks ? `Nguồn tiêu biểu:\n${topLinks}` : '',
       ]
         .filter(Boolean)
-        .join('\n')
+        .join('\n'))
 
       const alertId = `alt-${randomUUID().slice(0, 8)}`
       const existingAlerts = await listAlerts()
@@ -2056,7 +2056,7 @@ export function createSocialListeningRoutes(runtime: ListeningRuntime): Connecti
           alertId: blocking.alertId,
           status: 'duplicate_suppressed',
           webhookSent: false,
-          message: `Sự vụ (${clusterId}) đã được cảnh báo lúc ${blocking.sentAt}; đã chặn gửi trùng.`,
+          message: `Sự vụ (${clusterId}) đã được cảnh báo lúc ${formatIsoDatesInText(blocking.sentAt)}; đã chặn gửi trùng.`,
         })
       }
 

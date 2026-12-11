@@ -33,3 +33,7 @@ Sử dụng quy trình này khi người dùng yêu cầu tổng hợp báo cáo
    - Mỗi cụm nêu rõ số lượng báo đưa tin, tóm tắt 2 câu ngắn gọn, link bài tiêu biểu (ưu tiên báo Tier 1).
 4. **Hồ sơ sự vụ đang theo dõi & Đề xuất hành động:**
    - Tóm tắt các Hồ sơ sự vụ Cấp 1–3 đang mở (trạng thái, người phụ trách, tiến độ checklist) và đề xuất hành động truyền thông tiếp theo (ứng phó khủng hoảng, Social Care, hoặc khai thác cơ hội PR/Video).
+
+## Định dạng ngày trong câu trả lời
+
+Mọi ngày tháng trong câu trả lời, bản tin và bản nháp ghi theo định dạng Việt Nam `dd/MM/yyyy` (ví dụ 08/12/2026), không dùng `YYYY-MM-DD`. Chỉ tham số công cụ (`dateFrom`, `dateTo`) giữ định dạng `YYYY-MM-DD`; URL giữ nguyên.

@@ -31,6 +31,7 @@ import {
   updateCase,
   type AttachMentionPayload,
 } from '../api.ts'
+import { formatIsoDatesDeep, formatIsoDatesInText } from '../../format-date.ts'
 import { RadarSweepSpinner, SpinnerIcon } from '../components/Motion.tsx'
 import type { ActionBranchId, ActionNavigationTarget, ClientContext } from '../types.ts'
 import {
@@ -216,7 +217,7 @@ export function ActionsTab({
   const [newCaseSeverity, setNewCaseSeverity] = useState<CrisisLevel>(2)
   const [newCaseSummary, setNewCaseSummary] = useState('')
   const [assigneeDraft, setAssigneeDraft] = useState('')
-  const [crisisPack, setCrisisPack] = useState<CrisisPackOutput | null>(null)
+  const [storedCrisisPack, setCrisisPack] = useState<CrisisPackOutput | null>(null)
   const [spreadRadarByCase, setSpreadRadarByCase] = useState<Record<string, SpreadRadarResult>>({})
   const [discoveredByCase, setDiscoveredByCase] = useState<Record<string, MentionRecord[]>>({})
   const [checklistOutputsByCase, setChecklistOutputsByCase] = useState<
@@ -244,13 +245,18 @@ export function ActionsTab({
     navigationTarget?.mentionId ?? null,
   )
   const [scChannel, setScChannel] = useState<SocialCareChannel>('facebook')
-  const [scOutput, setScOutput] = useState<SocialCareReplyOutput | null>(null)
+  const [storedScOutput, setScOutput] = useState<SocialCareReplyOutput | null>(null)
 
   // Branch C state
   const [selectedOppMentionId, setSelectedOppMentionId] = useState<string | null>(
     navigationTarget?.mentionId ?? null,
   )
-  const [oppOutput, setOppOutput] = useState<OpportunityBriefOutput | null>(null)
+  const [storedOppOutput, setOppOutput] = useState<OpportunityBriefOutput | null>(null)
+
+  // Drafts saved before v0.4.3 contain ISO dates; render, copy and chat use these views.
+  const crisisPack = useMemo(() => formatIsoDatesDeep(storedCrisisPack), [storedCrisisPack])
+  const scOutput = useMemo(() => formatIsoDatesDeep(storedScOutput), [storedScOutput])
+  const oppOutput = useMemo(() => formatIsoDatesDeep(storedOppOutput), [storedOppOutput])
 
   useEffect(() => {
     if (!navigationTarget) return
@@ -336,7 +342,7 @@ export function ActionsTab({
       }
     }
     const local = checklistOutputsByCase[selectedCase.id]
-    return local ? { ...hydrated, ...local } : hydrated
+    return formatIsoDatesDeep(local ? { ...hydrated, ...local } : hydrated)
   }, [selectedCase, checklistOutputsByCase])
 
   useEffect(() => {
@@ -1135,7 +1141,7 @@ export function ActionsTab({
                 <div className="gaip-sl-topbar">
                   <div>
                     <strong style={{ fontSize: 16 }}>{safeText(selectedCase.title)}</strong>
-                    <div className="gaip-sl-muted" style={{ fontSize: 12 }}>{safeText(selectedCase.summary)}</div>
+                    <div className="gaip-sl-muted" style={{ fontSize: 12 }}>{formatIsoDatesInText(safeText(selectedCase.summary))}</div>
                   </div>
                   <div className="gaip-sl-actions-row">
                     <button
@@ -1354,7 +1360,7 @@ export function ActionsTab({
                       </div>
                     </div>
 
-                    <div style={{ fontSize: 12.5 }}>{spreadRadar.trendReason}</div>
+                    <div style={{ fontSize: 12.5 }}>{formatIsoDatesInText(spreadRadar.trendReason)}</div>
 
                     {spreadRadar.keywordsUsed.length > 0 ? (
                       <div className="gaip-sl-meta-row">
@@ -1436,7 +1442,7 @@ export function ActionsTab({
                 {webhookPreview ? (
                   <div className="gaip-sl-draft-box gaip-drawer">
                     <strong>Xem trước nội dung cảnh báo Webhook (Chạy thử)</strong>
-                    <pre className="gaip-sl-pre">{webhookPreview}</pre>
+                    <pre className="gaip-sl-pre">{formatIsoDatesInText(webhookPreview)}</pre>
                   </div>
                 ) : null}
 
@@ -1520,7 +1526,7 @@ export function ActionsTab({
                                 </span>
                                 <span className="gaip-check-text" data-done={item.done}>
                                   <strong>{`[${safeText(item.window)} · ${safeText(item.department)}] `}</strong>
-                                  {safeText(item.action)}
+                                  {formatIsoDatesInText(safeText(item.action))}
                                 </span>
                               </label>
                               <button
@@ -1841,7 +1847,7 @@ export function ActionsTab({
                 </div>
 
                 <div style={{ fontSize: 12.5 }}>
-                  {safeText(selectedScMention.summary || selectedScMention.content)}
+                  {formatIsoDatesInText(safeText(selectedScMention.summary || selectedScMention.content))}
                 </div>
 
                 <div className="gaip-sl-actions-row">
@@ -2014,7 +2020,7 @@ export function ActionsTab({
                 </div>
 
                 <div style={{ fontSize: 12.5 }}>
-                  {safeText(selectedOppMention.summary || selectedOppMention.content)}
+                  {formatIsoDatesInText(safeText(selectedOppMention.summary || selectedOppMention.content))}
                 </div>
 
                 <div className="gaip-sl-actions-row">
