@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { fetchReport, generateAndSaveReport } from '../api.ts'
 import { formatIsoDatesInText } from '../../format-date.ts'
 import { SpinnerIcon } from '../components/Motion.tsx'
+import { CountTiles, Reveal, SlideIndicator } from '../components/Transitions.tsx'
 import type { ClientContext, ReportApiData } from '../types.ts'
 import {
   copyToClipboard,
@@ -190,9 +191,9 @@ export function ReportTab({
       : METRIC_SOURCE_LABEL.unavailable
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+    <div className="gaip-view" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
       <div className="gaip-sl-report-toolbar">
-        <div className="gaip-sl-report-toolbar-row">
+        <div className="gaip-sl-pillgroup">
           {(
             [
               ['24h', '24h'],
@@ -206,12 +207,14 @@ export function ReportTab({
               key={presetKey}
               type="button"
               className={`gaip-sl-btn gaip-sl-btn-sm${activePreset === presetKey ? ' gaip-sl-btn-active' : ''}`}
+              data-active={activePreset === presetKey}
               aria-pressed={activePreset === presetKey}
               onClick={() => applyPreset(presetKey)}
             >
               {label}
             </button>
           ))}
+          <SlideIndicator variant="pill" />
         </div>
 
         <div className="gaip-sl-report-toolbar-row">
@@ -261,14 +264,16 @@ export function ReportTab({
         </div>
       </div>
 
-      {notice ? (
-        <div className="gaip-sl-notice" data-tone={notice.tone}>
-          <span>{notice.text}</span>
-          <button type="button" className="gaip-sl-btn gaip-sl-btn-sm" onClick={() => setNotice(null)}>
-            Đóng
-          </button>
-        </div>
-      ) : null}
+      <Reveal open={notice !== null}>
+        {notice ? (
+          <div key={notice.text} className="gaip-sl-notice" data-tone={notice.tone}>
+            <span>{notice.text}</span>
+            <button type="button" className="gaip-sl-btn gaip-sl-btn-sm" onClick={() => setNotice(null)}>
+              Đóng
+            </button>
+          </div>
+        ) : null}
+      </Reveal>
 
       {error ? (
         <div className="gaip-sl-notice" data-tone="error" role="alert">
@@ -290,7 +295,11 @@ export function ReportTab({
       ) : null}
 
       {report ? (
-        <div className="gaip-sl-card gaip-tab-panel">
+        <div
+          key={`${report.dateFrom}-${report.dateTo}-${report.channelType}`}
+          className="gaip-sl-card gaip-tab-panel gaip-fade-busy"
+          data-loading={loading}
+        >
           <div className="gaip-sl-topbar">
             <div>
               <strong>{`Báo cáo Lãnh đạo theo Ngày đăng gốc (${formatVnDate(report.dateFrom)} → ${formatVnDate(report.dateTo)})`}</strong>
@@ -334,6 +343,15 @@ export function ReportTab({
               </button>
             </div>
           </div>
+
+          <CountTiles
+            tiles={[
+              { label: 'Tổng số bài', value: totals?.totalArticles ?? 0 },
+              { label: 'Tích cực', value: totals?.positive ?? 0, color: 'var(--sl-ok)' },
+              { label: 'Trung tính', value: totals?.neutral ?? 0 },
+              { label: 'Tiêu cực', value: totals?.negative ?? 0, color: 'var(--sl-danger)' },
+            ]}
+          />
 
           <div className="gaip-sl-table-wrap">
             <table className="gaip-sl-table">

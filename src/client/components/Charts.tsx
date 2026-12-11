@@ -70,6 +70,7 @@ export function DailyTrendChart({
       </div>
 
       <svg
+        key={linePoints}
         viewBox={`0 0 ${width} ${height}`}
         width="100%"
         height={height}
@@ -118,6 +119,7 @@ export function DailyTrendChart({
 
           return (
             <g key={pt.date || `day-${idx}`}>
+              <g className="gaip-chart-bar" style={barStyle}>
               <rect
                 x={x}
                 y={yPress}
@@ -126,8 +128,6 @@ export function DailyTrendChart({
                 rx={2}
                 fill="#2563eb"
                 fillOpacity={0.86}
-                className="gaip-chart-bar"
-                style={barStyle}
               >
                 <title>{`${fullDate}: Báo chí ${pt.press} bài, MXH ${pt.social} bài`}</title>
               </rect>
@@ -139,11 +139,10 @@ export function DailyTrendChart({
                 rx={2}
                 fill="#14b8a6"
                 fillOpacity={0.88}
-                className="gaip-chart-bar"
-                style={barStyle}
               >
                 <title>{`${fullDate}: MXH ${pt.social} bài (Tổng ${total})`}</title>
               </rect>
+              </g>
               {isSpike ? (
                 <g>
                   <circle

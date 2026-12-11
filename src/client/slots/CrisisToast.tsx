@@ -3,6 +3,7 @@ import type React from 'react'
 import { useCallback, useEffect, useState } from 'react'
 import type { AlertHistoryRecord } from '../../types.ts'
 import { fetchAlerts, postAlertAction } from '../api.ts'
+import { prefersReducedMotion } from '../components/Transitions.tsx'
 import type { ClientContext } from '../types.ts'
 import { CRISIS_BADGE, getLayoutService, PANEL_ID, safeText } from '../utils.ts'
 
@@ -12,6 +13,8 @@ export interface CrisisAlertToastProps {
   pollIntervalMs?: number
 }
 
+const TOAST_EXIT_MS = 260
+
 export function CrisisAlertToast({
   ctx,
   initialAlerts,
@@ -19,6 +22,17 @@ export function CrisisAlertToast({
 }: CrisisAlertToastProps): React.ReactElement | null {
   const [alerts, setAlerts] = useState<AlertHistoryRecord[]>(initialAlerts ?? [])
   const [dismissedIds, setDismissedIds] = useState<Record<string, boolean>>({})
+
+  const [leavingId, setLeavingId] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (leavingId === null) return undefined
+    const timer = setTimeout(
+      () => setDismissedIds((prev) => ({ ...prev, [leavingId]: true })),
+      prefersReducedMotion() ? 0 : TOAST_EXIT_MS,
+    )
+    return () => clearTimeout(timer)
+  }, [leavingId])
 
   const loadUnread = useCallback(async (signal?: AbortSignal) => {
     try {
@@ -52,7 +66,7 @@ export function CrisisAlertToast({
   const badge = CRISIS_BADGE[activeAlert.level] ?? CRISIS_BADGE[2]
 
   const dismissAlert = (alertId: string) => {
-    setDismissedIds((prev) => ({ ...prev, [alertId]: true }))
+    setLeavingId(alertId)
     void postAlertAction({ action: 'mark_read', alertId }).catch(() => {
       // Ignore network error when marking read
     })
@@ -71,6 +85,8 @@ export function CrisisAlertToast({
       data-gaip-sl-toast="host"
     >
       <div
+        key={activeAlert.alertId}
+        data-leaving={leavingId === activeAlert.alertId}
         className="gaip-sl-toast-box gaip-toast-card"
         style={{ pointerEvents: 'auto' }}
         role="alert"

@@ -21,6 +21,7 @@ import {
 } from '../api.ts'
 import { formatIsoDatesInText } from '../../format-date.ts'
 import { DEFAULT_PAGE_SIZE, Pagination, resolvePage } from '../components/Pagination.tsx'
+import { AiWorking, ChangeBadge, Reveal, slideDirection, type SlideDirection } from '../components/Transitions.tsx'
 import { DailyTrendChart, SentimentBreakdownBar } from '../components/Charts.tsx'
 import { AnimatedNumber, DashboardSkeleton, SpinnerIcon } from '../components/Motion.tsx'
 import type { ActionNavigationTarget, ClientContext } from '../types.ts'
@@ -177,6 +178,7 @@ export function OverviewTab({
     pageSize,
   ])
   const [pageState, setPageState] = useState({ feedKey, page: 1 })
+  const [pageDirection, setPageDirection] = useState<SlideDirection>('forward')
 
   const currentQuery = useMemo<OverviewQuery>(
     () => ({
@@ -417,6 +419,7 @@ export function OverviewTab({
   const pageMentions = sortedMentions.slice(pageStart, pageStart + pageSize)
 
   const handlePageChange = (next: number) => {
+    setPageDirection(slideDirection(page, next))
     setPageState({ feedKey, page: next })
     if (typeof detailFeedRef.current?.scrollIntoView === 'function') {
       detailFeedRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' })
@@ -554,7 +557,7 @@ export function OverviewTab({
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+    <div className="gaip-view" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
       <div className="gaip-sl-topbar">
         <div className="gaip-sl-actions-row">
           <span className="gaip-sl-storage-pill" data-storage-mode={data?.storageStatus.mode ?? 'local'}>
@@ -609,18 +612,24 @@ export function OverviewTab({
         </div>
       </div>
 
-      {notice ? (
-        <div className="gaip-sl-notice" data-tone={notice.tone}>
-          <span>{notice.text}</span>
-          <button
-            type="button"
-            className="gaip-sl-btn gaip-sl-btn-sm"
-            onClick={() => setNotice(null)}
-          >
-            Đóng
-          </button>
-        </div>
-      ) : null}
+      <Reveal open={notice !== null}>
+        {notice ? (
+          <div key={notice.text} className="gaip-sl-notice" data-tone={notice.tone}>
+            <span>{notice.text}</span>
+            <button
+              type="button"
+              className="gaip-sl-btn gaip-sl-btn-sm"
+              onClick={() => setNotice(null)}
+            >
+              Đóng
+            </button>
+          </div>
+        ) : null}
+      </Reveal>
+
+      <Reveal open={busyAction === 'triage'}>
+        {busyAction === 'triage' ? <AiWorking label="AI đang phân tích các bài mới" /> : null}
+      </Reveal>
 
       {error ? (
         <div className="gaip-sl-notice" data-tone="error" role="alert">
@@ -861,10 +870,9 @@ export function OverviewTab({
             ) : null}
           </div>
 
-          <div className="gaip-collapsible" data-open={!hotspotsCollapsed}>
-            <div className="gaip-collapsible-inner">
+          <Reveal open={!hotspotsCollapsed} className="gaip-collapsible">
               {!hotspotsCollapsed ? (
-                <div className="gaip-sl-list gaip-drawer">
+                <div className="gaip-sl-list">
                   {(showAllClusters ? unifiedClusters : unifiedClusters.slice(0, 3)).map((cluster, idx) => {
                     const cBadge = CRISIS_BADGE[cluster.crisisLevel] ?? CRISIS_BADGE[0]
                     const sBadge = SENTIMENT_BADGE[cluster.sentiment ?? 'pending']
@@ -1018,8 +1026,7 @@ export function OverviewTab({
               ) : null}
                 </div>
               ) : null}
-            </div>
-          </div>
+          </Reveal>
         </div>
       ) : null}
 
@@ -1049,7 +1056,8 @@ export function OverviewTab({
         ) : (
           <div
             key={`${sortBy}-${channelFilter}-${sentimentFilter}-${minCrisisLevel}-${page}`}
-            className="gaip-sl-list"
+            className="gaip-sl-list gaip-slide"
+            data-dir={pageDirection}
           >
             {pageMentions.map((m, idx) => {
               const cBadge = CRISIS_BADGE[m.crisisLevel] ?? CRISIS_BADGE[0]
@@ -1065,18 +1073,20 @@ export function OverviewTab({
                   style={idx < 10 ? ({ '--gaip-i': idx } as React.CSSProperties) : undefined}
                 >
                   <div className="gaip-sl-meta-row">
-                    <span
+                    <ChangeBadge
+                      value={cBadge.label}
                       className="gaip-sl-badge"
                       style={{ background: cBadge.bg, color: cBadge.fg, borderColor: cBadge.border }}
                     >
                       {cBadge.label}
-                    </span>
-                    <span
+                    </ChangeBadge>
+                    <ChangeBadge
+                      value={sBadge.label}
                       className="gaip-sl-badge"
                       style={{ background: sBadge.bg, color: sBadge.fg, borderColor: sBadge.border }}
                     >
                       {sBadge.label}
-                    </span>
+                    </ChangeBadge>
                     <span className="gaip-sl-badge" style={{ borderColor: 'var(--sl-border)' }}>
                       {`Tier ${safeText(m.publisherTier)}`}
                     </span>
@@ -1234,8 +1244,9 @@ export function OverviewTab({
                     </button>
                   </div>
 
+                  <Reveal open={isEditing}>
                   {isEditing && overrideDraft ? (
-                    <div className="gaip-sl-draft-box gaip-drawer" style={{ marginTop: 4 }}>
+                    <div className="gaip-sl-draft-box" style={{ marginTop: 4 }}>
                       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                         <select
                           aria-label="Sắc thái bài viết"
@@ -1389,6 +1400,7 @@ export function OverviewTab({
                       </div>
                     </div>
                   ) : null}
+                  </Reveal>
                 </div>
               )
             })}

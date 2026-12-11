@@ -2,30 +2,34 @@ import type React from 'react'
 import { useEffect, useRef, useState } from 'react'
 import { formatNumber } from '../utils.ts'
 
+function canCountUp(durationMs: number): boolean {
+  return (
+    durationMs > 0 &&
+    typeof window !== 'undefined' &&
+    typeof requestAnimationFrame === 'function' &&
+    !(
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    )
+  )
+}
+
 /**
  * SSR-safe count-up hook that renders the exact target value on SSR and
- * smoothly interpolates on client updates via requestAnimationFrame.
+ * counts up from zero on mount and between later values via requestAnimationFrame.
  */
-export function useCountUp(target: number, durationMs = 520): number {
+export function useCountUp(target: number, durationMs = 1100): number {
   const safeTarget = Number.isFinite(target) ? target : 0
-  const [display, setDisplay] = useState<number>(safeTarget)
-  const displayRef = useRef<number>(safeTarget)
+  // A browser that can animate starts at zero so the first display counts up too.
+  const [initial] = useState<number>(() => (canCountUp(durationMs) ? 0 : safeTarget))
+  const [display, setDisplay] = useState<number>(initial)
+  const displayRef = useRef<number>(initial)
 
   useEffect(() => {
     const from = displayRef.current
     if (from === safeTarget) return undefined
 
-    const reducedMotion =
-      typeof window !== 'undefined' &&
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches
-
-    if (
-      typeof window === 'undefined' ||
-      typeof requestAnimationFrame !== 'function' ||
-      reducedMotion ||
-      durationMs <= 0
-    ) {
+    if (!canCountUp(durationMs)) {
       displayRef.current = safeTarget
       setDisplay(safeTarget)
       return undefined
@@ -75,7 +79,7 @@ export function AnimatedNumber({
   suffix = '',
   className,
   flashOnChange = false,
-  durationMs = 520,
+  durationMs = 1100,
 }: AnimatedNumberProps): React.ReactElement {
   const animated = useCountUp(value, durationMs)
   const prevValueRef = useRef<number>(value)

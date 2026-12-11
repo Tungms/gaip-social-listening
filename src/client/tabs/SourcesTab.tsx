@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react'
 import type { BackupBundle, MentionSource, WatchlistRecord } from '../../types.ts'
 import { exportBackup, fetchWatchlists, importBackup, mutateWatchlist } from '../api.ts'
 import { SpinnerIcon } from '../components/Motion.tsx'
+import { ChangeBadge, Reveal } from '../components/Transitions.tsx'
 import { ConfigEditorView } from '../slots/ConfigForm.tsx'
 import type { ClientContext } from '../types.ts'
 import { downloadTextFile, formatNumber, safeText, SOURCE_LABEL } from '../utils.ts'
@@ -212,15 +213,17 @@ export function SourcesTab({
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-      {notice ? (
-        <div className="gaip-sl-notice" data-tone={notice.tone}>
-          <span>{notice.text}</span>
-          <button type="button" className="gaip-sl-btn gaip-sl-btn-sm" onClick={() => setNotice(null)}>
-            Đóng
-          </button>
-        </div>
-      ) : null}
+    <div className="gaip-view" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+      <Reveal open={notice !== null}>
+        {notice ? (
+          <div key={notice.text} className="gaip-sl-notice" data-tone={notice.tone}>
+            <span>{notice.text}</span>
+            <button type="button" className="gaip-sl-btn gaip-sl-btn-sm" onClick={() => setNotice(null)}>
+              Đóng
+            </button>
+          </div>
+        ) : null}
+      </Reveal>
 
       {error ? (
         <div className="gaip-sl-notice" data-tone="error" role="alert">
@@ -303,7 +306,9 @@ export function SourcesTab({
                       disabled={busy !== null}
                       onClick={() => void handleToggleWatchlist(wl)}
                     >
-                      {wl.enabled ? 'Đang bật' : 'Đang tắt'}
+                      <ChangeBadge value={wl.enabled}>
+                        {wl.enabled ? 'Đang bật' : 'Đang tắt'}
+                      </ChangeBadge>
                     </button>
                     <button
                       type="button"

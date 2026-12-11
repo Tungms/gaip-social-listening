@@ -1,3 +1,5 @@
+import { MOTION_CSS } from './motion-styles.ts'
+
 export const STYLE_ELEMENT_ID = 'gaip-social-listening-styles'
 
 export const DASHBOARD_CSS = `
@@ -1488,7 +1490,7 @@ html[data-sg-style-dark] .gaip-sl-root,
     transition-duration: 0.01ms !important;
   }
 }
-`
+${MOTION_CSS}`
 
 export function mountDashboardStyles(): () => void {
   if (typeof document === 'undefined' || !document.head) {

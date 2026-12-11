@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useState } from 'react'
 import { fetchCases } from './api.ts'
 import { createConfigComponent } from './slots/ConfigForm.tsx'
+import { ChangeBadge, slideDirection, SlideIndicator, type SlideDirection } from './components/Transitions.tsx'
 import { CrisisAlertToast } from './slots/CrisisToast.tsx'
 import { DailyPressReportCard, QueryMentionsCard } from './slots/ToolCards.tsx'
 import { mountDashboardStyles } from './styles.ts'
@@ -135,22 +136,7 @@ export function SocialListeningDashboard({
   const [activeTab, setActiveTab] = useState<DashboardTabId>(initialTab)
   const [actionTarget, setActionTarget] = useState<ActionNavigationTarget | null>(null)
   const [openCasesCount, setOpenCasesCount] = useState<number>(0)
-  const tabRefs = useRef<Partial<Record<DashboardTabId, HTMLButtonElement | null>>>({})
-  const [indicator, setIndicator] = useState<{ left: number; width: number } | null>(null)
-
-  useEffect(() => {
-    const updateIndicator = () => {
-      const btn = tabRefs.current[activeTab]
-      if (!btn) return
-      setIndicator({ left: btn.offsetLeft, width: btn.offsetWidth })
-    }
-    updateIndicator()
-    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-      window.addEventListener('resize', updateIndicator)
-      return () => window.removeEventListener('resize', updateIndicator)
-    }
-    return undefined
-  }, [activeTab, openCasesCount])
+  const [direction, setDirection] = useState<SlideDirection>('forward')
 
   const handleOpenCasesChange = useCallback((count: number) => {
     setOpenCasesCount(count)
@@ -159,6 +145,7 @@ export function SocialListeningDashboard({
 
   const handleNavigateAction = useCallback((target: ActionNavigationTarget) => {
     setActionTarget(target)
+    setDirection('forward')
     setActiveTab('actions')
   }, [])
 
@@ -172,6 +159,16 @@ export function SocialListeningDashboard({
     { id: 'report', label: 'Báo cáo Lãnh đạo & Quý' },
     { id: 'sources', label: 'Từ khóa, Nguồn & Khóa API' },
   ]
+
+  const selectTab = (next: DashboardTabId) => {
+    setDirection(
+      slideDirection(
+        tabs.findIndex((t) => t.id === activeTab),
+        tabs.findIndex((t) => t.id === next),
+      ),
+    )
+    setActiveTab(next)
+  }
 
   return (
     <div className="gaip-sl-root" data-gaip-sl-dashboard="root">
@@ -189,40 +186,29 @@ export function SocialListeningDashboard({
           className="gaip-sl-tabs"
           role="tablist"
           aria-label="Điều hướng Trung tâm Lắng nghe MXH"
-          data-has-indicator={indicator !== null}
         >
           {tabs.map((tab) => (
             <button
               key={tab.id}
-              ref={(el) => {
-                tabRefs.current[tab.id] = el
-              }}
               type="button"
               role="tab"
               className="gaip-sl-tab"
               aria-selected={activeTab === tab.id}
               data-active={activeTab === tab.id}
-              onClick={() => setActiveTab(tab.id)}
+              onClick={() => selectTab(tab.id)}
             >
               <span>{tab.label}</span>
               {tab.badge ? (
-                <span className="gaip-sl-sidebar-badge gaip-crisis-beacon">{tab.badge}</span>
+                <ChangeBadge value={tab.badge}>
+                  <span className="gaip-sl-sidebar-badge gaip-crisis-beacon">{tab.badge}</span>
+                </ChangeBadge>
               ) : null}
             </button>
           ))}
-          {indicator ? (
-            <span
-              className="gaip-tab-indicator"
-              aria-hidden="true"
-              style={{
-                width: `${indicator.width}px`,
-                transform: `translateX(${indicator.left}px)`,
-              }}
-            />
-          ) : null}
+          <SlideIndicator variant="line" />
         </div>
 
-        <div key={activeTab} className="gaip-tab-panel">
+        <div key={activeTab} className="gaip-tab-panel" data-dir={direction}>
           {activeTab === 'overview' ? (
             <OverviewTab
               ctx={ctx}

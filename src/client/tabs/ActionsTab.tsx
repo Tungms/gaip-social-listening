@@ -32,7 +32,16 @@ import {
   type AttachMentionPayload,
 } from '../api.ts'
 import { formatIsoDatesDeep, formatIsoDatesInText } from '../../format-date.ts'
-import { RadarSweepSpinner, SpinnerIcon } from '../components/Motion.tsx'
+import { AnimatedNumber, RadarSweepSpinner, SpinnerIcon } from '../components/Motion.tsx'
+import {
+  AiWorking,
+  ChangeBadge,
+  ProgressBar,
+  Reveal,
+  slideDirection,
+  SlideIndicator,
+  type SlideDirection,
+} from '../components/Transitions.tsx'
 import type { ActionBranchId, ActionNavigationTarget, ClientContext } from '../types.ts'
 import {
   CASE_STATUS_LABEL,
@@ -68,6 +77,8 @@ const CASE_STATUS_ORDER: readonly CaseStatus[] = [
   'mitigating',
   'resolved',
 ]
+
+const BRANCH_ORDER: readonly ActionBranchId[] = ['crisis', 'social_care', 'opportunity']
 
 const CHECKLIST_DEBOUNCE_MS = 400
 const CHECKLIST_SAVED_BADGE_MS = 2000
@@ -200,6 +211,11 @@ export function ActionsTab({
   const [branch, setBranch] = useState<ActionBranchId>(
     navigationTarget?.branch ?? initialBranch ?? 'crisis',
   )
+  const [direction, setDirection] = useState<SlideDirection>('forward')
+  const selectBranch = (next: ActionBranchId) => {
+    setDirection(slideDirection(BRANCH_ORDER.indexOf(branch), BRANCH_ORDER.indexOf(next)))
+    setBranch(next)
+  }
   const [cases, setCases] = useState<IncidentCase[]>(initialCases ?? [])
   const [mentions, setMentions] = useState<MentionWithOverride[]>(initialMentions ?? [])
   const [loading, setLoading] = useState<boolean>(
@@ -973,7 +989,7 @@ export function ActionsTab({
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+    <div className="gaip-view" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
       <div className="gaip-sl-topbar">
         <div className="gaip-sl-subtabs" role="tablist" aria-label="3 nhánh xử lý bài MXH">
           <button
@@ -981,7 +997,7 @@ export function ActionsTab({
             role="tab"
             className="gaip-sl-subtab"
             data-active={branch === 'crisis'}
-            onClick={() => setBranch('crisis')}
+            onClick={() => selectBranch('crisis')}
           >
             {`Nhánh A · Hồ sơ Khủng hoảng (${formatNumber(cases.length)})`}
           </button>
@@ -990,7 +1006,7 @@ export function ActionsTab({
             role="tab"
             className="gaip-sl-subtab"
             data-active={branch === 'social_care'}
-            onClick={() => setBranch('social_care')}
+            onClick={() => selectBranch('social_care')}
           >
             {`Nhánh B · Social Care MXH (${formatNumber(socialCareMentions.length)})`}
           </button>
@@ -999,10 +1015,11 @@ export function ActionsTab({
             role="tab"
             className="gaip-sl-subtab"
             data-active={branch === 'opportunity'}
-            onClick={() => setBranch('opportunity')}
+            onClick={() => selectBranch('opportunity')}
           >
             {`Nhánh C · Cơ hội PR & Video (${formatNumber(opportunityMentions.length)})`}
           </button>
+          <SlideIndicator variant="pill" />
         </div>
 
         <button
@@ -1018,18 +1035,20 @@ export function ActionsTab({
         </button>
       </div>
 
-      {notice ? (
-        <div className="gaip-sl-notice" data-tone={notice.tone}>
-          <span>{notice.text}</span>
-          <button
-            type="button"
-            className="gaip-sl-btn gaip-sl-btn-sm"
-            onClick={() => setNotice(null)}
-          >
-            Đóng
-          </button>
-        </div>
-      ) : null}
+      <Reveal open={notice !== null}>
+        {notice ? (
+          <div key={notice.text} className="gaip-sl-notice" data-tone={notice.tone}>
+            <span>{notice.text}</span>
+            <button
+              type="button"
+              className="gaip-sl-btn gaip-sl-btn-sm"
+              onClick={() => setNotice(null)}
+            >
+              Đóng
+            </button>
+          </div>
+        ) : null}
+      </Reveal>
 
       {error ? (
         <div className="gaip-sl-notice" data-tone="error" role="alert">
@@ -1046,7 +1065,7 @@ export function ActionsTab({
         </div>
       ) : null}
 
-      <div key={branch} className="gaip-tab-panel">
+      <div key={branch} className="gaip-tab-panel" data-dir={direction}>
       {branch === 'crisis' ? (
         <div className="gaip-sl-two-col">
           <div className="gaip-sl-card">
@@ -1116,14 +1135,23 @@ export function ActionsTab({
                         >
                           {badge.label}
                         </span>
-                        <span className="gaip-sl-badge" style={{ borderColor: 'var(--sl-border)' }}>
+                        <ChangeBadge
+                          value={c.status}
+                          className="gaip-sl-badge"
+                          style={{ borderColor: 'var(--sl-border)' }}
+                        >
                           {CASE_STATUS_LABEL[c.status]}
-                        </span>
+                        </ChangeBadge>
                       </div>
                       <strong>{safeText(c.title)}</strong>
                       <div className="gaip-sl-muted" style={{ fontSize: 11.5 }}>
                         {`${formatNumber(c.mentionIds.length)} bài liên kết · Checklist ${doneCount}/${c.checklist.length}`}
                       </div>
+                      <ProgressBar
+                        done={doneCount}
+                        total={c.checklist.length}
+                        label={`Tiến độ checklist ${safeText(c.title)}`}
+                      />
                     </div>
                   )
                 })}
@@ -1131,7 +1159,7 @@ export function ActionsTab({
             )}
           </div>
 
-          <div className="gaip-sl-card">
+          <div key={selectedCase?.id ?? 'none'} className="gaip-sl-card gaip-slide">
             {!selectedCase ? (
               <div className="gaip-sl-empty">
                 Chọn một Hồ sơ sự vụ bên trái hoặc tạo mới từ tab Tổng quan để bắt đầu xử lý.
@@ -1170,8 +1198,9 @@ export function ActionsTab({
                   </div>
                 </div>
 
+                <Reveal open={confirmDeleteCaseId === selectedCase.id}>
                 {confirmDeleteCaseId === selectedCase.id ? (
-                  <div className="gaip-sl-notice gaip-drawer" data-tone="error" role="alert">
+                  <div className="gaip-sl-notice" data-tone="error" role="alert">
                     <span>
                       {`Xác nhận xóa vĩnh viễn hồ sơ "${safeText(selectedCase.title)}"? Thao tác này không thể hoàn tác.`}
                     </span>
@@ -1197,6 +1226,7 @@ export function ActionsTab({
                     </div>
                   </div>
                 ) : null}
+                </Reveal>
 
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                   <select
@@ -1281,6 +1311,10 @@ export function ActionsTab({
                   </button>
                 </div>
 
+                <Reveal open={busy === 'crisis-pack'}>
+                  {busy === 'crisis-pack' ? <AiWorking label="AI đang soạn Holding Statement & Q&A" /> : null}
+                </Reveal>
+
                 {busy === 'spread-radar' ? (
                   <div className="gaip-sl-draft-box gaip-drawer gaip-ai-bar" data-spread-radar-loading="true">
                     <RadarSweepSpinner label="Đang quét độ lan truyền vụ việc..." />
@@ -1292,7 +1326,8 @@ export function ActionsTab({
                     <div className="gaip-sl-topbar">
                       <div className="gaip-sl-meta-row">
                         <strong>Radar Độ lan truyền vụ việc</strong>
-                        <span
+                        <ChangeBadge
+                          value={spreadRadar.trend}
                           className={`gaip-sl-badge${spreadRadar.trend === 'surging' ? ' gaip-crisis-beacon' : ''}`}
                           style={{
                             background: RADAR_TREND_BADGE[spreadRadar.trend].bg,
@@ -1301,7 +1336,7 @@ export function ActionsTab({
                           }}
                         >
                           {RADAR_TREND_BADGE[spreadRadar.trend].label}
-                        </span>
+                        </ChangeBadge>
                         <span className="gaip-sl-muted" style={{ fontSize: 11.5 }}>
                           {`Quét lúc ${formatVnDateTime(spreadRadar.scannedAt)}`}
                         </span>
@@ -1332,30 +1367,32 @@ export function ActionsTab({
                     >
                       <div className="gaip-sl-item gaip-pop-in" style={{ padding: '8px 10px', gap: 2 }}>
                         <span className="gaip-sl-muted" style={{ fontSize: 11 }}>Tổng bài liên quan</span>
-                        <strong style={{ fontSize: 16 }}>{formatNumber(spreadRadar.totalRelated)}</strong>
+                        <strong style={{ fontSize: 16 }}><AnimatedNumber value={spreadRadar.totalRelated} /></strong>
                       </div>
                       <div className="gaip-sl-item gaip-pop-in" style={{ padding: '8px 10px', gap: 2, animationDelay: '35ms' }}>
                         <span className="gaip-sl-muted" style={{ fontSize: 11 }}>Tier 1</span>
-                        <strong style={{ fontSize: 16 }}>{formatNumber(spreadRadar.tierBreakdown.tier1)}</strong>
+                        <strong style={{ fontSize: 16 }}><AnimatedNumber value={spreadRadar.tierBreakdown.tier1} /></strong>
                       </div>
                       <div className="gaip-sl-item gaip-pop-in" style={{ padding: '8px 10px', gap: 2, animationDelay: '70ms' }}>
                         <span className="gaip-sl-muted" style={{ fontSize: 11 }}>Tier 2</span>
-                        <strong style={{ fontSize: 16 }}>{formatNumber(spreadRadar.tierBreakdown.tier2)}</strong>
+                        <strong style={{ fontSize: 16 }}><AnimatedNumber value={spreadRadar.tierBreakdown.tier2} /></strong>
                       </div>
                       <div className="gaip-sl-item gaip-pop-in" style={{ padding: '8px 10px', gap: 2, animationDelay: '105ms' }}>
                         <span className="gaip-sl-muted" style={{ fontSize: 11 }}>Tier 3</span>
-                        <strong style={{ fontSize: 16 }}>{formatNumber(spreadRadar.tierBreakdown.tier3)}</strong>
+                        <strong style={{ fontSize: 16 }}><AnimatedNumber value={spreadRadar.tierBreakdown.tier3} /></strong>
                       </div>
                       <div className="gaip-sl-item gaip-pop-in" style={{ padding: '8px 10px', gap: 2, animationDelay: '140ms' }}>
                         <span className="gaip-sl-muted" style={{ fontSize: 11 }}>Báo chí / MXH</span>
                         <strong style={{ fontSize: 16 }}>
-                          {`${formatNumber(spreadRadar.channelBreakdown.press)} / ${formatNumber(spreadRadar.channelBreakdown.social)}`}
+                          <AnimatedNumber value={spreadRadar.channelBreakdown.press} />
+                          {' / '}
+                          <AnimatedNumber value={spreadRadar.channelBreakdown.social} />
                         </strong>
                       </div>
                       <div className="gaip-sl-item gaip-pop-in" style={{ padding: '8px 10px', gap: 2, animationDelay: '175ms' }}>
                         <span className="gaip-sl-muted" style={{ fontSize: 11 }}>Bài mới phát hiện</span>
                         <strong style={{ fontSize: 16, color: spreadRadar.newlyDiscoveredCount > 0 ? 'var(--sl-orange)' : undefined }}>
-                          {formatNumber(spreadRadar.newlyDiscoveredCount)}
+                          <AnimatedNumber value={spreadRadar.newlyDiscoveredCount} />
                         </strong>
                       </div>
                     </div>
@@ -1439,12 +1476,14 @@ export function ActionsTab({
                   </div>
                 ) : null}
 
+                <Reveal open={Boolean(webhookPreview)}>
                 {webhookPreview ? (
-                  <div className="gaip-sl-draft-box gaip-drawer">
+                  <div className="gaip-sl-draft-box">
                     <strong>Xem trước nội dung cảnh báo Webhook (Chạy thử)</strong>
                     <pre className="gaip-sl-pre">{formatIsoDatesInText(webhookPreview)}</pre>
                   </div>
                 ) : null}
+                </Reveal>
 
                 <div>
                   <div
@@ -1458,6 +1497,7 @@ export function ActionsTab({
                     <strong>Checklist hành động 0–24 giờ theo phòng ban</strong>
                     {checklistSyncStatus[selectedCase.id] === 'saving' ? (
                       <span
+                        key="saving"
                         data-checklist-sync="saving"
                         className="gaip-sl-muted"
                         style={{ fontSize: 11.5 }}
@@ -1466,6 +1506,8 @@ export function ActionsTab({
                       </span>
                     ) : checklistSyncStatus[selectedCase.id] === 'saved' ? (
                       <span
+                        key="saved"
+                        className="gaip-badge-swap"
                         data-checklist-sync="saved"
                         style={{ fontSize: 11.5, color: 'var(--sl-ok)' }}
                       >
@@ -1473,6 +1515,11 @@ export function ActionsTab({
                       </span>
                     ) : null}
                   </div>
+                  <ProgressBar
+                    done={selectedCase.checklist.filter((i) => i.done).length}
+                    total={selectedCase.checklist.length}
+                    label="Tiến độ checklist hành động"
+                  />
                   {selectedCase.checklist.length === 0 ? (
                     <div className="gaip-sl-muted" style={{ fontSize: 12, marginTop: 4 }}>
                       Chưa có hạng mục checklist. Nhấn &ldquo;Soạn Holding Statement &amp; Q&amp;A&rdquo; để AI khởi tạo checklist 0–24h.
@@ -1598,6 +1645,7 @@ export function ActionsTab({
                                   </div>
                                 </div>
 
+                                <Reveal open={!isCollapsed}>
                                 {!isCollapsed ? (
                                   <>
                                     {rowOutput.watchlistCreated ? (
@@ -1657,6 +1705,7 @@ export function ActionsTab({
                                     )}
                                   </>
                                 ) : null}
+                                </Reveal>
                               </div>
                             ) : null}
                           </div>
@@ -1822,7 +1871,7 @@ export function ActionsTab({
             )}
           </div>
 
-          <div className="gaip-sl-card">
+          <div key={selectedScMention?.id ?? 'none'} className="gaip-sl-card gaip-slide">
             {!selectedScMention ? (
               <div className="gaip-sl-empty">Chọn một bài viết bên trái để phân loại nguồn và soạn 3 phương án phản hồi MXH.</div>
             ) : (
@@ -1917,6 +1966,10 @@ export function ActionsTab({
                   </button>
                 </div>
 
+                <Reveal open={busy === 'social-reply'}>
+                  {busy === 'social-reply' ? <AiWorking label="AI đang phân loại nguồn và soạn phản hồi" /> : null}
+                </Reveal>
+
                 {scOutput ? (
                   <div className="gaip-sl-draft-box gaip-drawer">
                     <div className="gaip-sl-meta-row">
@@ -2005,7 +2058,7 @@ export function ActionsTab({
             )}
           </div>
 
-          <div className="gaip-sl-card">
+          <div key={selectedOppMention?.id ?? 'none'} className="gaip-sl-card gaip-slide">
             {!selectedOppMention ? (
               <div className="gaip-sl-empty">Chọn một bài tích cực bên trái để sinh gói Cơ hội PR &amp; Brief Video ngắn.</div>
             ) : (
@@ -2049,6 +2102,10 @@ export function ActionsTab({
                     Mở trong Chat
                   </button>
                 </div>
+
+                <Reveal open={busy === 'opportunity-brief'}>
+                  {busy === 'opportunity-brief' ? <AiWorking label="AI đang soạn gói PR và brief video" /> : null}
+                </Reveal>
 
                 {oppOutput ? (
                   <div className="gaip-sl-draft-box gaip-drawer">
