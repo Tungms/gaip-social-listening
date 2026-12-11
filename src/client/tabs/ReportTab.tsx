@@ -1,6 +1,7 @@
 import type React from 'react'
 import { useCallback, useEffect, useState } from 'react'
 import { fetchReport, generateAndSaveReport } from '../api.ts'
+import { formatIsoDatesInText } from '../../format-date.ts'
 import { SpinnerIcon } from '../components/Motion.tsx'
 import type { ClientContext, ReportApiData } from '../types.ts'
 import {
@@ -33,11 +34,11 @@ function buildFallbackMarkdown(report: ReportApiData): string {
       typeof r.readCountTotal === 'number' && Number.isFinite(r.readCountTotal)
         ? `${formatNumber(r.readCountTotal)} lượt đọc`
         : `${formatNumber(r.engagementTotal)} tương tác MXH`
-    return `| ${r.publishedDate} | ${r.totalArticles} | +${r.positive} / ${r.neutral} / -${r.negative} | ${metric} | ${r.tier1Count}/${r.tier2Count}/${r.tier3Count} |`
+    return `| ${formatVnDate(r.publishedDate)} | ${r.totalArticles} | +${r.positive} / ${r.neutral} / -${r.negative} | ${metric} | ${r.tier1Count}/${r.tier2Count}/${r.tier3Count} |`
   })
   return [
     `# Báo cáo Lãnh đạo theo Ngày đăng gốc (+07:00)`,
-    `Khoảng ngày: ${report.dateFrom} → ${report.dateTo}`,
+    `Khoảng ngày: ${formatVnDate(report.dateFrom)} → ${formatVnDate(report.dateTo)}`,
     `Tổng số bài: ${formatNumber(report.totals.totalArticles)} | Nguồn chỉ số: ${sourcesText}`,
     '',
     '| Ngày đăng | Số bài | Sắc thái (+/=/−) | Lượt đọc / Tương tác | Tier 1/2/3 |',
@@ -62,10 +63,10 @@ function buildFallbackHtml(report: ReportApiData): string {
         typeof r.readCountTotal === 'number' && Number.isFinite(r.readCountTotal)
           ? `${formatNumber(r.readCountTotal)} lượt đọc`
           : `${formatNumber(r.engagementTotal)} tương tác MXH`
-      return `<tr><td>${escapeHtml(r.publishedDate)}</td><td>${r.totalArticles}</td><td>+${r.positive} / ${r.neutral} / -${r.negative}</td><td>${escapeHtml(metric)}</td><td>${r.tier1Count}/${r.tier2Count}/${r.tier3Count}</td></tr>`
+      return `<tr><td>${escapeHtml(formatVnDate(r.publishedDate))}</td><td>${r.totalArticles}</td><td>+${r.positive} / ${r.neutral} / -${r.negative}</td><td>${escapeHtml(metric)}</td><td>${r.tier1Count}/${r.tier2Count}/${r.tier3Count}</td></tr>`
     })
     .join('')
-  return `<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>Báo cáo Lãnh đạo ${escapeHtml(report.dateFrom)} - ${escapeHtml(report.dateTo)}</title><style>body{font-family:system-ui,sans-serif;padding:24px;color:#111}table{border-collapse:collapse;width:100%}th,td{border:1px solid #d1d5db;padding:8px;text-align:left}</style></head><body><h1>Báo cáo Lãnh đạo (${escapeHtml(report.dateFrom)} → ${escapeHtml(report.dateTo)})</h1><p>Tổng số bài: ${formatNumber(report.totals.totalArticles)}</p><table><thead><tr><th>Ngày đăng (+07:00)</th><th>Số bài</th><th>Sắc thái (+/=/−)</th><th>Lượt đọc / Tương tác</th><th>Tier 1/2/3</th></tr></thead><tbody>${rows}</tbody></table></body></html>`
+  return `<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>Báo cáo Lãnh đạo ${escapeHtml(formatVnDate(report.dateFrom))} - ${escapeHtml(formatVnDate(report.dateTo))}</title><style>body{font-family:system-ui,sans-serif;padding:24px;color:#111}table{border-collapse:collapse;width:100%}th,td{border:1px solid #d1d5db;padding:8px;text-align:left}</style></head><body><h1>Báo cáo Lãnh đạo (${escapeHtml(formatVnDate(report.dateFrom))} → ${escapeHtml(formatVnDate(report.dateTo))})</h1><p>Tổng số bài: ${formatNumber(report.totals.totalArticles)}</p><table><thead><tr><th>Ngày đăng (+07:00)</th><th>Số bài</th><th>Sắc thái (+/=/−)</th><th>Lượt đọc / Tương tác</th><th>Tier 1/2/3</th></tr></thead><tbody>${rows}</tbody></table></body></html>`
 }
 
 export function ReportTab({
@@ -324,7 +325,7 @@ export function ReportTab({
                 onClick={() => {
                   const res = openInChat(
                     ctx,
-                    `Tóm tắt điều hành (Executive Summary) gửi Ban Lãnh đạo từ bảng Báo cáo Báo chí ngày ${report.dateFrom} đến ${report.dateTo}:\n\n${report.markdown || buildFallbackMarkdown(report)}`,
+                    `Tóm tắt điều hành (Executive Summary) gửi Ban Lãnh đạo từ bảng Báo cáo Báo chí ngày ${formatVnDate(report.dateFrom)} đến ${formatVnDate(report.dateTo)}:\n\n${report.markdown || buildFallbackMarkdown(report)}`,
                   )
                   if (!res.ok) setNotice({ tone: 'error', text: res.message })
                 }}
@@ -358,7 +359,7 @@ export function ReportTab({
                       typeof row.readCountTotal === 'number' && Number.isFinite(row.readCountTotal)
                     return (
                       <tr key={safeText(row.publishedDate, `r-${idx}`)}>
-                        <td style={{ fontWeight: 600 }}>{formatVnDate(row.publishedDate)}</td>
+                        <td style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>{formatVnDate(row.publishedDate)}</td>
                         <td className="gaip-sl-num">{formatNumber(row.totalArticles)}</td>
                         <td>{`+${formatNumber(row.positive)} / ${formatNumber(row.neutral)} / -${formatNumber(row.negative)}`}</td>
                         <td className="gaip-sl-num">
@@ -409,7 +410,7 @@ export function ReportTab({
               <div key={d.id} className="gaip-sl-item">
                 <div className="gaip-sl-topbar">
                   <div>
-                    <strong>{safeText(d.title)}</strong>
+                    <strong>{formatIsoDatesInText(safeText(d.title))}</strong>
                     <div className="gaip-sl-muted" style={{ fontSize: 12 }}>
                       {`${formatVnDate(d.dateFrom)} → ${formatVnDate(d.dateTo)} · ${formatNumber(d.totalArticles)} bài`}
                     </div>

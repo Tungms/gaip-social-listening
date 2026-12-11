@@ -1,5 +1,6 @@
 import type React from 'react'
 import type { DailyTrendPoint } from '../../types.ts'
+import { formatIsoDatesInText } from '../../format-date.ts'
 import { formatNumber, safeText } from '../utils.ts'
 
 export interface DailyTrendChartProps {
@@ -110,7 +111,8 @@ export function DailyTrendChart({
           const yPress = padTop + plotH - pressH
           const ySocial = yPress - socialH
           const isSpike = total >= spikeThreshold
-          const shortDate = safeText(pt.date, '').slice(5)
+          const fullDate = formatIsoDatesInText(safeText(pt.date, ''))
+          const shortDate = fullDate.slice(0, 5)
 
           const barStyle = { '--gaip-i': idx } as React.CSSProperties
 
@@ -127,7 +129,7 @@ export function DailyTrendChart({
                 className="gaip-chart-bar"
                 style={barStyle}
               >
-                <title>{`${pt.date}: Báo chí ${pt.press} bài, MXH ${pt.social} bài`}</title>
+                <title>{`${fullDate}: Báo chí ${pt.press} bài, MXH ${pt.social} bài`}</title>
               </rect>
               <rect
                 x={x}
@@ -140,7 +142,7 @@ export function DailyTrendChart({
                 className="gaip-chart-bar"
                 style={barStyle}
               >
-                <title>{`${pt.date}: MXH ${pt.social} bài (Tổng ${total})`}</title>
+                <title>{`${fullDate}: MXH ${pt.social} bài (Tổng ${total})`}</title>
               </rect>
               {isSpike ? (
                 <g>
@@ -159,7 +161,7 @@ export function DailyTrendChart({
                     r={4}
                     fill="#ef4444"
                   >
-                    <title>{`Đột biến ngày ${pt.date}: ${total} bài`}</title>
+                    <title>{`Đột biến ngày ${fullDate}: ${total} bài`}</title>
                   </circle>
                 </g>
               ) : null}

@@ -3,6 +3,7 @@ import { credentialRef, resolveCredentialRef } from '@deepseek-ai/dsh-credential
 import { z } from 'zod'
 import { ActionEngineError } from '../ai/action-engine.ts'
 import { extractCaseKeywords, runSpreadRadar } from '../ai/spread-radar.ts'
+import { formatIsoDatesInText } from '../format-date.ts'
 import { assertSafePublicUrl } from '../pipeline/media.ts'
 import { assignEventClusters, normalizeMention, toVietnamIso } from '../pipeline/normalize.ts'
 import type { ListeningRuntime } from '../runtime.ts'
@@ -602,7 +603,7 @@ function renderReportMarkdown(report: DailyPressReport): string {
   const sourcesText = t.metricSources.length > 0 ? t.metricSources.join(', ') : 'unavailable'
   const lines = [
     `# Báo cáo Báo chí & MXH theo Ngày đăng gốc (+07:00)`,
-    `Khoảng ngày: ${report.dateFrom} → ${report.dateTo}`,
+    `Khoảng ngày: ${formatIsoDatesInText(report.dateFrom)} → ${formatIsoDatesInText(report.dateTo)}`,
     `Tổng cộng: ${t.totalArticles} bài (Báo chí: ${t.pressArticles}, MXH: ${t.socialMentions}) | Sắc thái: +${t.positive} tích cực / ${t.neutral} trung tính / -${t.negative} tiêu cực`,
     `Hạng đầu báo: Tier 1 (${t.tier1Count}), Tier 2 (${t.tier2Count}), Tier 3 (${t.tier3Count}) | Nguồn chỉ số: ${sourcesText}`,
     '',
@@ -613,13 +614,13 @@ function renderReportMarkdown(report: DailyPressReport): string {
         r.readCountTotal !== null
           ? `${r.readCountTotal.toLocaleString('vi-VN')} lượt đọc`
           : `${r.engagementTotal.toLocaleString('vi-VN')} tương tác MXH`
-      return `| ${r.publishedDate} | ${r.totalArticles} | +${r.positive} / ${r.neutral} / -${r.negative} | ${metric} | ${r.tier1Count}/${r.tier2Count}/${r.tier3Count} |`
+      return `| ${formatIsoDatesInText(r.publishedDate)} | ${r.totalArticles} | +${r.positive} / ${r.neutral} / -${r.negative} | ${metric} | ${r.tier1Count}/${r.tier2Count}/${r.tier3Count} |`
     }),
   ]
   if (report.topClusters.length > 0) {
     lines.push('', '## Cụm sự kiện nổi bật')
     for (const c of report.topClusters.slice(0, 8)) {
-      lines.push(`- [${c.publishedDate} · ${c.articleCount} bài] **${c.title}** — ${c.publisher} (Tier ${c.publisherTier})`)
+      lines.push(`- [${formatIsoDatesInText(c.publishedDate)} · ${c.articleCount} bài] **${c.title}** — ${c.publisher} (Tier ${c.publisherTier})`)
     }
   }
   return lines.join('\n')
@@ -632,14 +633,14 @@ function renderReportHtml(report: DailyPressReport): string {
         r.readCountTotal !== null
           ? `${r.readCountTotal.toLocaleString('vi-VN')} lượt đọc`
           : `${r.engagementTotal.toLocaleString('vi-VN')} tương tác MXH`
-      return `<tr><td>${escapeHtml(r.publishedDate)}</td><td>${r.totalArticles}</td><td>+${r.positive} / ${r.neutral} / -${r.negative}</td><td>${escapeHtml(metric)}</td><td>${r.tier1Count}/${r.tier2Count}/${r.tier3Count}</td></tr>`
+      return `<tr><td>${escapeHtml(formatIsoDatesInText(r.publishedDate))}</td><td>${r.totalArticles}</td><td>+${r.positive} / ${r.neutral} / -${r.negative}</td><td>${escapeHtml(metric)}</td><td>${r.tier1Count}/${r.tier2Count}/${r.tier3Count}</td></tr>`
     })
     .join('')
   return [
     '<!doctype html><html lang="vi"><head><meta charset="utf-8">',
-    `<title>Báo cáo Lãnh đạo ${escapeHtml(report.dateFrom)} - ${escapeHtml(report.dateTo)}</title>`,
+    `<title>Báo cáo Lãnh đạo ${escapeHtml(formatIsoDatesInText(report.dateFrom))} - ${escapeHtml(formatIsoDatesInText(report.dateTo))}</title>`,
     '<style>body{font-family:system-ui,sans-serif;padding:24px;color:#111}table{border-collapse:collapse;width:100%}th,td{border:1px solid #d1d5db;padding:8px;text-align:left}</style>',
-    `</head><body><h1>Báo cáo Lãnh đạo (${escapeHtml(report.dateFrom)} → ${escapeHtml(report.dateTo)})</h1>`,
+    `</head><body><h1>Báo cáo Lãnh đạo (${escapeHtml(formatIsoDatesInText(report.dateFrom))} → ${escapeHtml(formatIsoDatesInText(report.dateTo))})</h1>`,
     `<p>Tổng số bài: ${report.totals.totalArticles} | Nguồn chỉ số: ${escapeHtml(report.totals.metricSources.join(', ') || 'unavailable')}</p>`,
     '<table><thead><tr><th>Ngày đăng (+07:00)</th><th>Số bài</th><th>Sắc thái (+/=/−)</th><th>Lượt đọc / Tương tác</th><th>Tier 1/2/3</th></tr></thead>',
     `<tbody>${rows}</tbody></table></body></html>`,
@@ -1859,7 +1860,7 @@ export function createSocialListeningRoutes(runtime: ListeningRuntime): Connecti
       if (req.method === 'POST' && saveDigest && runtime.workflow) {
         const digest: PressDigestRecord = {
           id: `digest-${randomUUID().slice(0, 8)}`,
-          title: customTitle ?? `Báo cáo Lãnh đạo (${dateFrom} → ${dateTo})`,
+          title: customTitle ?? formatIsoDatesInText(`Báo cáo Lãnh đạo (${dateFrom} → ${dateTo})`),
           dateFrom,
           dateTo,
           generatedAt: toVietnamIso(now).iso,

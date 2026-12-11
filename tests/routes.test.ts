@@ -334,6 +334,10 @@ describe('Host API Routes (/api/social-listening/*)', () => {
     })
     expect(repPostRes.status).toBe(200)
     expect((repPostRes.json.data as { savedDigest?: { id: string } }).savedDigest?.id).toMatch(/^digest-/)
+    const saved = (repPostRes.json.data as { savedDigest: { title: string; markdown: string; html: string } }).savedDigest
+    expect(saved.title).toBe('Báo cáo Lãnh đạo (01/12/2026 → 10/12/2026)')
+    expect(saved.markdown).toContain('Khoảng ngày: 01/12/2026 → 10/12/2026')
+    expect(saved.html).not.toMatch(/\d{4}-\d{2}-\d{2}/)
 
     // 7. GET + POST /watchlists
     const wlGetRes = await harness.callRoute('/api/social-listening/watchlists', { method: 'GET' })

@@ -1614,4 +1614,83 @@ describe('lib/client.js bundle & slot registration tests', () => {
     expect(repHtml).toContain('gaip-sl-btn-active')
     expect(repHtml).toContain('gaip-sl-num')
   })
+
+  it('keeps small coloured text at WCAG AA 4.5:1 on tinted light and dark surfaces', () => {
+    type Rgba = [number, number, number, number]
+    const parse = (value: string): Rgba => {
+      if (value.startsWith('#')) {
+        const hex = value.slice(1)
+        return [0, 2, 4].map((i) => Number.parseInt(hex.slice(i, i + 2), 16)).concat(1) as Rgba
+      }
+      return value.slice(value.indexOf('(') + 1, -1).split(',').map(Number) as Rgba
+    }
+    const over = (top: Rgba, base: Rgba): Rgba =>
+      [0, 1, 2].map((i) => top[i]! * top[3] + base[i]! * (1 - top[3])).concat(1) as Rgba
+    const luminance = (c: Rgba): number => {
+      const [r, g, b] = [0, 1, 2].map((i) => {
+        const v = c[i]! / 255
+        return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4
+      })
+      return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!
+    }
+    const ratio = (a: Rgba, b: Rgba): number => {
+      const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x)
+      return (hi! + 0.05) / (lo! + 0.05)
+    }
+    const darkStart = DASHBOARD_CSS.indexOf('body[data-ds-dark-theme],')
+    const themes = [
+      // Light page base is deliberately darker than any shipped light theme.
+      { css: DASHBOARD_CSS.slice(0, darkStart), base: '#e8e6e1' },
+      { css: DASHBOARD_CSS.slice(darkStart, DASHBOARD_CSS.indexOf('.gaip-sl-root {\n  box-sizing')), base: '#191714' },
+    ]
+    for (const theme of themes) {
+      const token = (name: string): Rgba => {
+        const found = new RegExp(`--sl-${name}: (#[0-9a-f]{6}|rgba\\([^)]*\\));`).exec(theme.css)
+        expect(found, name).not.toBeNull()
+        return parse(found![1]!)
+      }
+      // card surface, then a hovered nested row
+      const surface = over(token('surface-hover'), over(token('surface'), parse(theme.base)))
+      for (const tone of ['ok', 'warn', 'orange', 'danger', 'info', 'sky', 'purple', 'neutral', 'accent']) {
+        const tint = over(token(`${tone}-bg`), surface)
+        expect(ratio(token(tone), tint), `${theme.base} ${tone}`).toBeGreaterThanOrEqual(4.5)
+      }
+      const selected = over(token('accent-bg'), surface)
+      expect(ratio(token('link'), selected), `${theme.base} link`).toBeGreaterThanOrEqual(4.5)
+    }
+    expect(DASHBOARD_CSS).toContain('color: var(--sl-link) !important;')
+  })
+
+  it('shows dd/MM/yyyy for stored report titles and dd/MM on the trend axis, with a wrapping report table', () => {
+    const h = React.createElement
+    const html = renderToStaticMarkup(
+      h(ReportTab, {
+        initialReport: {
+          ...SAMPLE_REPORT,
+          digests: [
+            {
+              id: 'digest-old',
+              title: 'Báo cáo Lãnh đạo (2026-12-04 → 2026-12-10)',
+              dateFrom: '2026-12-04',
+              dateTo: '2026-12-10',
+              generatedAt: '2026-12-10T09:00:00+07:00',
+              totalArticles: 3,
+              markdown: '# stored',
+              html: '',
+              reportMeta: {},
+            },
+          ],
+        },
+      }),
+    )
+    expect(html).toContain('Báo cáo Lãnh đạo (04/12/2026 → 10/12/2026)')
+    expect(html).not.toContain('(2026-12-04')
+
+    const ovHtml = renderToStaticMarkup(h(OverviewTab, { initialData: SAMPLE_OVERVIEW }))
+    expect(ovHtml).not.toMatch(/>\d{2}-\d{2}</)
+    expect(ovHtml).toMatch(/>\d{2}\/\d{2}</)
+
+    const headerRule = /\.gaip-sl-table th \{[^}]*\}/.exec(DASHBOARD_CSS)![0]
+    expect(headerRule).not.toContain('nowrap')
+  })
 })

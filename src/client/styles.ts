@@ -21,7 +21,8 @@ export const DASHBOARD_CSS = `
   --sl-fg: var(--sl-text);
   --sl-muted: rgba(15, 23, 42, 0.64);
   --sl-fg-muted: var(--sl-muted);
-  --sl-accent: #2563eb;
+  --sl-accent: #1e40af;
+  --sl-link: #1e3a8a;
   --sl-accent-solid: #2563eb;
   --sl-accent-bg: rgba(37, 99, 235, 0.1);
   --sl-accent-soft: var(--sl-accent-bg);
@@ -29,35 +30,35 @@ export const DASHBOARD_CSS = `
   --sl-focus-ring: rgba(37, 99, 235, 0.22);
 
   /* Semantic badge & status tokens — Light */
-  --sl-ok: #047857;
+  --sl-ok: #065f46;
   --sl-ok-bg: rgba(16, 185, 129, 0.12);
   --sl-ok-border: rgba(16, 185, 129, 0.3);
 
-  --sl-warn: #b45309;
+  --sl-warn: #7c4a03;
   --sl-warn-bg: rgba(245, 158, 11, 0.14);
   --sl-warn-border: rgba(245, 158, 11, 0.32);
 
-  --sl-orange: #c2410c;
+  --sl-orange: #9a3412;
   --sl-orange-bg: rgba(249, 115, 22, 0.14);
   --sl-orange-border: rgba(249, 115, 22, 0.32);
 
-  --sl-danger: #b91c1c;
+  --sl-danger: #991b1b;
   --sl-danger-bg: rgba(239, 68, 68, 0.12);
   --sl-danger-border: rgba(239, 68, 68, 0.32);
 
-  --sl-info: #1d4ed8;
+  --sl-info: #1e40af;
   --sl-info-bg: rgba(59, 130, 246, 0.12);
   --sl-info-border: rgba(59, 130, 246, 0.3);
 
-  --sl-sky: #0369a1;
+  --sl-sky: #075985;
   --sl-sky-bg: rgba(14, 165, 233, 0.12);
   --sl-sky-border: rgba(14, 165, 233, 0.3);
 
-  --sl-purple: #7e22ce;
+  --sl-purple: #6b21a8;
   --sl-purple-bg: rgba(168, 85, 247, 0.14);
   --sl-purple-border: rgba(168, 85, 247, 0.34);
 
-  --sl-neutral: #475569;
+  --sl-neutral: #334155;
   --sl-neutral-bg: rgba(100, 116, 139, 0.12);
   --sl-neutral-border: rgba(100, 116, 139, 0.28);
 
@@ -88,7 +89,8 @@ html[data-sg-style-dark] .gaip-sl-root,
   --sl-fg: var(--sl-text);
   --sl-muted: rgba(255, 252, 245, 0.68);
   --sl-fg-muted: var(--sl-muted);
-  --sl-accent: #60a5fa;
+  --sl-accent: #93c5fd;
+  --sl-link: #93c5fd;
   --sl-accent-solid: #2563eb;
   --sl-accent-bg: rgba(96, 165, 250, 0.16);
   --sl-accent-soft: var(--sl-accent-bg);
@@ -108,7 +110,7 @@ html[data-sg-style-dark] .gaip-sl-root,
   --sl-orange-bg: rgba(249, 115, 22, 0.18);
   --sl-orange-border: rgba(251, 146, 60, 0.38);
 
-  --sl-danger: #f87171;
+  --sl-danger: #fca5a5;
   --sl-danger-bg: rgba(239, 68, 68, 0.18);
   --sl-danger-border: rgba(248, 113, 113, 0.4);
 
@@ -120,7 +122,7 @@ html[data-sg-style-dark] .gaip-sl-root,
   --sl-sky-bg: rgba(14, 165, 233, 0.18);
   --sl-sky-border: rgba(56, 189, 248, 0.36);
 
-  --sl-purple: #c084fc;
+  --sl-purple: #d8b4fe;
   --sl-purple-bg: rgba(168, 85, 247, 0.2);
   --sl-purple-border: rgba(192, 132, 252, 0.4);
 
@@ -920,15 +922,20 @@ html[data-sg-style-dark] .gaip-sl-root,
 }
 
 .gaip-sl-link {
-  color: inherit;
   font-weight: 600;
   text-decoration: underline;
   text-underline-offset: 2px;
   overflow-wrap: anywhere;
 }
 
-.gaip-sl-link:hover {
-  color: var(--sl-accent);
+/* Host themes colour anchors themselves, below AA on light surfaces. */
+.gaip-sl-root a.gaip-sl-link,
+.gaip-sl-root a.gaip-sl-link:visited {
+  color: var(--sl-link) !important;
+}
+
+.gaip-sl-root a.gaip-sl-link:hover {
+  color: var(--sl-accent) !important;
 }
 
 .gaip-sl-table-wrap {
@@ -947,7 +954,7 @@ html[data-sg-style-dark] .gaip-sl-root,
 
 .gaip-sl-table th,
 .gaip-sl-table td {
-  padding: 9px 12px;
+  padding: 9px 8px;
   text-align: left;
   border-bottom: 1px solid var(--sl-border);
 }
@@ -960,7 +967,7 @@ html[data-sg-style-dark] .gaip-sl-root,
   font-weight: 600;
   color: var(--sl-muted);
   background: var(--sl-surface);
-  white-space: nowrap;
+  vertical-align: bottom;
 }
 
 .gaip-sl-table tbody tr:hover {
