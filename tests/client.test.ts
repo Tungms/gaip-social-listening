@@ -1190,9 +1190,31 @@ describe('lib/client.js bundle & slot registration tests', () => {
     expect(html).toContain('<option value="newest" selected="">Mới nhất trước</option>')
     expect(html).toContain('Đang xếp: Mới nhất trước')
     expect(html).toContain('Tin cần chú ý / Rủi ro (1)')
-    expect(html).toContain('Lọc toàn bộ tin rủi ro')
+    // With only 1 risk item (<= 3), all items are already visible so the filter button is hidden
+    expect(html).not.toContain('Xem đủ')
+    expect(html).not.toContain('Lọc toàn bộ tin rủi ro')
     expect(html).toContain('11/12/2026 · 08:45')
     expect(html).toContain('08/12/2026 · 10:00')
+
+    // With 4 risk items (> 3), "Xem đủ 4 tin rủi ro" button MUST render
+    const fourRiskMentions: MentionWithOverride[] = [1, 2, 3, 4].map((idx) => ({
+      ...olderCrisis,
+      id: `m-risk-${idx}`,
+      title: `Sự vụ rủi ro số ${idx}`,
+      crisisLevel: 2,
+      sentiment: 'negative',
+    }))
+    const htmlFourRisks = renderToStaticMarkup(
+      h(OverviewTab, {
+        initialData: {
+          ...SAMPLE_OVERVIEW,
+          clusters: [],
+          mentions: [...fourRiskMentions, newerNormal],
+        },
+      }),
+    )
+    expect(htmlFourRisks).toContain('Tin cần chú ý / Rủi ro (4)')
+    expect(htmlFourRisks).toContain('Xem đủ 4 tin rủi ro')
 
     // Inside "Luồng tin bài chi tiết", the newer Cấp 0 article appears strictly before the older Cấp 1 article
     const feedSection = html.slice(html.indexOf('Luồng tin bài chi tiết'))

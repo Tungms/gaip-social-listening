@@ -18,6 +18,7 @@ export interface ExtractedCaseKeywords {
   distinctiveTerms: string[]
   searchQueries: string[]
   displayKeywords: string[]
+  watchlistKeywords: string[]
 }
 
 export interface RunSpreadRadarInput {
@@ -38,6 +39,7 @@ const MULTIWORD_ANCHORS: ReadonlyArray<{ norm: string; display: string }> = [
   { norm: 'phú quốc', display: 'Phú Quốc' },
   { norm: 'apec 2027', display: 'APEC 2027' },
   { norm: 'sun group', display: 'Sun Group' },
+  { norm: 'sun world', display: 'Sun World' },
   { norm: 'kiên giang', display: 'Kiên Giang' },
   { norm: 'an giang', display: 'An Giang' },
   { norm: 'việt nam', display: 'Việt Nam' },
@@ -52,27 +54,36 @@ const SINGLEWORD_ANCHORS = new Map<string, string>([
 ])
 
 const ANCHOR_SUBWORDS = new Set([
-  'phú', 'quốc', 'kiên', 'giang', 'an', 'việt', 'nam', 'sun', 'group', 'apec', 'đảo', 'ngọc', 'du', 'lịch',
+  'phú', 'quốc', 'kiên', 'giang', 'an', 'việt', 'nam', 'sun', 'group', 'world', 'apec', 'đảo', 'ngọc', 'du', 'lịch',
 ])
 
 const VIETNAMESE_STOPWORDS = new Set([
-  'và', 'của', 'cho', 'với', 'tại', 'các', 'những', 'một', 'được', 'trong', 'trên',
-  'khi', 'này', 'đã', 'đang', 'sẽ', 'từ', 'về', 'đến', 'theo', 'sau', 'trước', 'bị',
-  'là', 'có', 'không', 'nhiều', 'người', 'ngày', 'tháng', 'năm', 'tin', 'bài', 'mới',
-  'cũng', 'nhưng', 'nên', 'vì', 'do', 'bởi', 'như', 'hay', 'hoặc', 'còn', 'rất',
-  'quá', 'lại', 'để', 'vào', 'ra', 'lên', 'xuống', 'tới', 'qua', 'ở', 'vụ', 'việc',
-  'sự', 'hiện', 'đây', 'đó', 'nào', 'gì', 'ai', 'sao', 'thế', 'nhất', 'hơn', 'cùng',
-  'giữa', 'ngoài', 'dưới', 'mọi', 'toàn', 'bộ', 'chỉ', 'vẫn', 'vừa', 'ngay', 'rồi',
-  'lúc', 'nơi', 'chỗ', 'cách', 'về', 'bên', 'đối', 'tượng', 'nhóm', 'công', 'dân',
-  'tỉnh', 'thành', 'phố', 'huyện', 'xã', 'phường', 'khu', 'vực', 'địa', 'bàn',
-  'hồ', 'sơ', 'khủng', 'hoảng', 'truyền', 'thông', 'mạng', 'xã', 'hội', 'báo', 'chí',
+  'và', 'của', 'cho', 'với', 'tại', 'các', 'những', 'một', 'hai', 'ba', 'bốn', 'sáu', 'bảy', 'tám', 'chín', 'mười',
+  'trăm', 'nghìn', 'triệu', 'được', 'trong', 'trên', 'khi', 'này', 'đã', 'đang', 'sẽ', 'từ', 'về', 'đến', 'theo',
+  'sau', 'trước', 'bị', 'là', 'có', 'không', 'nhiều', 'người', 'ngày', 'tháng', 'năm', 'tin', 'bài', 'mới',
+  'cũng', 'nhưng', 'nên', 'vì', 'do', 'bởi', 'như', 'hay', 'hoặc', 'còn', 'rất', 'quá', 'lại', 'để', 'vào', 'ra',
+  'lên', 'xuống', 'tới', 'qua', 'ở', 'vụ', 'việc', 'sự', 'hiện', 'nay', 'đây', 'đó', 'nào', 'gì', 'ai', 'sao',
+  'thế', 'nhất', 'hơn', 'cùng', 'giữa', 'ngoài', 'dưới', 'mọi', 'toàn', 'bộ', 'chỉ', 'vẫn', 'vừa', 'ngay', 'rồi',
+  'lúc', 'nơi', 'chỗ', 'cách', 'bên', 'đối', 'tượng', 'nhóm', 'công', 'dân', 'tỉnh', 'thành', 'phố', 'huyện', 'xã',
+  'phường', 'khu', 'vực', 'địa', 'bàn', 'hồ', 'sơ', 'khủng', 'hoảng', 'truyền', 'thông', 'mạng', 'hội', 'báo', 'chí',
+  // Generic Vietnamese syllables that must never become standalone tokens/keywords
+  'chức', 'tổ', 'cơ', 'quan', 'hành', 'vi', 'phụ', 'nữ', 'liên', 'năng', 'lực', 'trách', 'nhiệm', 'thời', 'gian',
+  'báo', 'xác', 'minh', 'điều', 'tra', 'xử', 'lý', 'khách', 'ban', 'ngành', 'cục', 'sở', 'chính', 'phủ', 'thủ',
+  'tướng', 'chủ', 'tịch', 'phó', 'trưởng', 'phòng', 'giám', 'đốc', 'bổ', 'nhậm', 'giữ', 'đầu', 'cuối', 'lần',
   'the', 'and', 'for', 'with', 'from', 'that', 'this', 'into', 'over', 'after', 'about',
 ])
 
-/** Known Vietnamese incident & hospitality 2-word compounds worth preserving intact. */
+/** Generic multi-word Vietnamese administrative/filler compounds consumed atomically without becoming incident keywords. */
+const GENERIC_COMPOUNDS = new Set([
+  'tổ chức', 'cơ quan', 'chức năng', 'phụ nữ', 'công dân', 'hành vi', 'xử lý', 'điều tra',
+  'thông báo', 'xác minh', 'trách nhiệm', 'thời gian', 'liên quan', 'đối tượng', 'địa bàn',
+  'cơ quan chức năng', 'người phụ nữ', 'nhóm người',
+])
+
+/** Known Vietnamese incident & hospitality multi-word compounds worth preserving intact. */
 const INCIDENT_COMPOUNDS = new Set([
-  'khởi tố', 'trái phép', 'lưu trú', 'cư trú', 'quá hạn', 'tạm giữ', 'bắt giữ',
-  'trục xuất', 'nhập cảnh', 'xuất cảnh', 'cáp treo', 'hòn thơm', 'xếp hàng',
+  'xuất nhập cảnh', 'khởi tố', 'trái phép', 'lưu trú', 'cư trú', 'quá hạn', 'tạm giữ', 'bắt giữ',
+  'trục xuất', 'nhập cảnh', 'xuất cảnh', 'an ninh', 'cáp treo', 'hòn thơm', 'xếp hàng',
   'chặt chém', 'hét giá', 'tăng giá', 'cúp điện', 'mất điện', 'mất nước',
   'tai nạn', 'cháy nổ', 'ô nhiễm', 'rác thải', 'ngập úng', 'sạt lở', 'sự cố',
   'quá tải', 'kẹt xe', 'ùn tắc', 'hủy chuyến', 'trễ chuyến', 'ngộ độc',
@@ -182,6 +193,7 @@ export function extractCaseKeywords(
     if (!norm || norm.length < 3) return
     if (anchorNormSet.has(norm)) return
     if (VIETNAMESE_STOPWORDS.has(norm)) return
+    if (GENERIC_COMPOUNDS.has(norm)) return
     if (/^\d+$/.test(norm)) return
 
     const parts = norm.split(' ')
@@ -214,14 +226,34 @@ export function extractCaseKeywords(
       bump(proper, src.weight * (isCompound ? 2.6 : 2.4), isCompound, true)
     }
 
-    // 2b. Known incident 2-word Vietnamese compounds & content tokens
+    // 2b. Known Vietnamese 3-word and 2-word compounds & content tokens
     const normSrc = normalizeNfcLower(src.text)
     const tokens = normSrc.split(' ').filter(Boolean)
     const usedInCompound = new Set<number>()
 
+    // First pass: 3-word compounds (e.g. "xuất nhập cảnh", "người phụ nữ")
+    for (let i = 0; i < tokens.length - 2; i += 1) {
+      if (usedInCompound.has(i) || usedInCompound.has(i + 1) || usedInCompound.has(i + 2)) continue
+      const triple = `${tokens[i]} ${tokens[i + 1]} ${tokens[i + 2]}`
+      if (GENERIC_COMPOUNDS.has(triple)) {
+        usedInCompound.add(i)
+        usedInCompound.add(i + 1)
+        usedInCompound.add(i + 2)
+        continue
+      }
+      if (INCIDENT_COMPOUNDS.has(triple)) {
+        bump(triple, src.weight * 2.7, true, false)
+        usedInCompound.add(i)
+        usedInCompound.add(i + 1)
+        usedInCompound.add(i + 2)
+      }
+    }
+
+    // Second pass: 2-word compounds (anchors, generic fillers, incident compounds)
     for (let i = 0; i < tokens.length - 1; i += 1) {
+      if (usedInCompound.has(i) || usedInCompound.has(i + 1)) continue
       const pair = `${tokens[i]} ${tokens[i + 1]}`
-      if (anchorNormSet.has(pair)) {
+      if (anchorNormSet.has(pair) || GENERIC_COMPOUNDS.has(pair)) {
         usedInCompound.add(i)
         usedInCompound.add(i + 1)
         continue
@@ -287,7 +319,7 @@ export function extractCaseKeywords(
     searchQueries.push(`${shortTitle} when:14d`)
   }
 
-  // Display keywords (3–6 concise keywords for UI pills and Watchlist creation)
+  // Display keywords (3–6 concise keywords for UI pills)
   const displayKeywords: string[] = []
   const seenDisplay = new Set<string>()
   for (const term of [...distinctiveTerms.slice(0, 4), ...anchorTerms.slice(0, 2)]) {
@@ -298,11 +330,76 @@ export function extractCaseKeywords(
     if (displayKeywords.length >= 6) break
   }
 
+  // Contextual multi-word Watchlist keywords (2–4 phrases combining anchor + incident terms).
+  // Invariant: NEVER emit single-word/generic syllables, bare anchors, or bare single incident compounds.
+  const watchlistKeywords: string[] = []
+  const seenWatchlistBag = new Set<string>()
+
+  const tryAddWatchlistPhrase = (parts: readonly string[]) => {
+    if (watchlistKeywords.length >= 4) return
+    const cleanedParts = parts.map((p) => p.trim()).filter(Boolean)
+    if (cleanedParts.length < 2) return
+    const phrase = cleanedParts.join(' ').replace(/\s+/g, ' ').trim()
+    const normPhrase = normalizeNfcLower(phrase)
+    if (!normPhrase) return
+    const words = normPhrase.split(' ').filter(Boolean)
+    if (words.length < 2) return
+    if (anchorNormSet.has(normPhrase)) return
+    if (INCIDENT_COMPOUNDS.has(normPhrase) || GENERIC_COMPOUNDS.has(normPhrase)) return
+    if (words.every((w) => VIETNAMESE_STOPWORDS.has(w))) return
+
+    const bagKey = [...new Set(words)].sort().join(' ')
+    if (seenWatchlistBag.has(bagKey)) return
+    seenWatchlistBag.add(bagKey)
+    watchlistKeywords.push(phrase)
+  }
+
+  const topForWatchlist = distinctiveTerms.slice(0, 4)
+  if (primaryAnchor && topForWatchlist.length > 0) {
+    // 1. Anchor + top distinctive term (e.g. "Phú Quốc Bangladesh")
+    tryAddWatchlistPhrase([primaryAnchor, topForWatchlist[0]!])
+    // 2. Top distinctive + 2nd/3rd distinctive (e.g. "Bangladesh trái phép" / "Bangladesh khởi tố")
+    if (topForWatchlist.length >= 3) {
+      tryAddWatchlistPhrase([topForWatchlist[0]!, topForWatchlist[2]!])
+    }
+    if (topForWatchlist.length >= 2) {
+      tryAddWatchlistPhrase([topForWatchlist[1]!, topForWatchlist[0]!, primaryAnchor])
+      tryAddWatchlistPhrase([primaryAnchor, topForWatchlist[1]!])
+    }
+    if (topForWatchlist.length >= 3) {
+      tryAddWatchlistPhrase([primaryAnchor, topForWatchlist[2]!])
+    }
+  } else if (topForWatchlist.length >= 2) {
+    tryAddWatchlistPhrase([topForWatchlist[0]!, topForWatchlist[1]!])
+    if (topForWatchlist.length >= 3) {
+      tryAddWatchlistPhrase([topForWatchlist[0]!, topForWatchlist[2]!])
+      tryAddWatchlistPhrase([topForWatchlist[1]!, topForWatchlist[2]!])
+    }
+  }
+
+  // Fallback when case has very sparse text: compose a contextual multi-word phrase from meaningful title words
+  if (watchlistKeywords.length === 0 && incidentCase.title.trim()) {
+    const titleWords = incidentCase.title
+      .normalize('NFC')
+      .trim()
+      .split(/\s+/)
+      .map((w) => w.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ''))
+      .filter((w) => w.length >= 2 && !VIETNAMESE_STOPWORDS.has(normalizeNfcLower(w)))
+    if (titleWords.length >= 2) {
+      const fallbackPhrase = titleWords.slice(0, 4).join(' ')
+      const normFallback = normalizeNfcLower(fallbackPhrase)
+      if (!anchorNormSet.has(normFallback) && !INCIDENT_COMPOUNDS.has(normFallback)) {
+        watchlistKeywords.push(fallbackPhrase)
+      }
+    }
+  }
+
   return {
     anchorTerms,
     distinctiveTerms,
     searchQueries,
     displayKeywords,
+    watchlistKeywords,
   }
 }
 

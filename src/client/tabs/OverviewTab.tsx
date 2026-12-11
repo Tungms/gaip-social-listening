@@ -1,5 +1,5 @@
 import type React from 'react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   ChannelType,
   CrisisLevel,
@@ -12,6 +12,7 @@ import type {
   SocialCareTag,
 } from '../../types.ts'
 import {
+  deleteMentions,
   fetchOverview,
   mutateCase,
   runAiAction,
@@ -135,6 +136,8 @@ export function OverviewTab({
 
   const [editingMentionId, setEditingMentionId] = useState<string | null>(null)
   const [overrideDraft, setOverrideDraft] = useState<OverrideDraft | null>(null)
+  const [confirmDeleteMentionId, setConfirmDeleteMentionId] = useState<string | null>(null)
+  const detailFeedRef = useRef<HTMLDivElement | null>(null)
 
   const currentQuery = useMemo<OverviewQuery>(
     () => ({
@@ -283,6 +286,7 @@ export function OverviewTab({
 
   const openInlineEditor = (m: MentionWithOverride) => {
     setEditingMentionId(m.id)
+    setConfirmDeleteMentionId(null)
     setOverrideDraft({
       isRelevant: m.isRelevant !== false,
       isOldRecycled: Boolean(m.isOldRecycled),
@@ -312,12 +316,33 @@ export function OverviewTab({
       })
       setEditingMentionId(null)
       setOverrideDraft(null)
+      setConfirmDeleteMentionId(null)
       setNotice({ tone: 'ok', text: 'Đã lưu nhãn kiểm duyệt và cập nhật KPI tức thì.' })
       await loadData()
     } catch (err) {
       setNotice({
         tone: 'error',
         text: err instanceof Error ? err.message : 'Lưu nhãn chỉnh tay thất bại.',
+      })
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
+  const handleDeleteMention = async (mentionId: string) => {
+    setBusyAction(`delete-${mentionId}`)
+    setNotice(null)
+    try {
+      await deleteMentions([mentionId])
+      setEditingMentionId(null)
+      setOverrideDraft(null)
+      setConfirmDeleteMentionId(null)
+      setNotice({ tone: 'ok', text: 'Đã xóa bài viết không liên quan khỏi kho dữ liệu.' })
+      await loadData()
+    } catch (err) {
+      setNotice({
+        tone: 'error',
+        text: err instanceof Error ? err.message : 'Xóa bài viết thất bại.',
       })
     } finally {
       setBusyAction(null)
@@ -387,6 +412,9 @@ export function OverviewTab({
     } else {
       setMinCrisisLevel(0)
       setSentimentFilter('negative')
+    }
+    if (typeof detailFeedRef.current?.scrollIntoView === 'function') {
+      detailFeedRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' })
     }
   }
 
@@ -635,13 +663,15 @@ export function OverviewTab({
             <strong style={{ color: riskSpotlight.some((m) => m.crisisLevel >= 2) ? '#b91c1c' : '#b45309' }}>
               {`Tin cần chú ý / Rủi ro (${formatNumber(riskSpotlight.length)})`}
             </strong>
-            <button
-              type="button"
-              className="gaip-sl-btn gaip-sl-btn-sm"
-              onClick={handleFilterAllRisks}
-            >
-              Lọc toàn bộ tin rủi ro
-            </button>
+            {riskSpotlight.length > 3 ? (
+              <button
+                type="button"
+                className="gaip-sl-btn gaip-sl-btn-sm"
+                onClick={handleFilterAllRisks}
+              >
+                {`Xem đủ ${formatNumber(riskSpotlight.length)} tin rủi ro`}
+              </button>
+            ) : null}
           </div>
           <div className="gaip-sl-list" style={{ gap: '8px' }}>
             {riskSpotlight.slice(0, 3).map((m) => {
@@ -854,7 +884,7 @@ export function OverviewTab({
         </div>
       ) : null}
 
-      <div className="gaip-sl-card">
+      <div ref={detailFeedRef} className="gaip-sl-card">
         <div className="gaip-sl-meta-row" style={{ justifyContent: 'space-between' }}>
           <div className="gaip-sl-meta-row">
             <strong>{`Luồng tin bài chi tiết (${formatNumber(sortedMentions.length)})`}</strong>
@@ -958,7 +988,14 @@ export function OverviewTab({
                     <button
                       type="button"
                       className="gaip-sl-btn gaip-sl-btn-sm"
-                      onClick={() => (isEditing ? setEditingMentionId(null) : openInlineEditor(m))}
+                      onClick={() => {
+                        if (isEditing) {
+                          setEditingMentionId(null)
+                          setConfirmDeleteMentionId(null)
+                        } else {
+                          openInlineEditor(m)
+                        }
+                      }}
                     >
                       {isEditing ? 'Đóng chỉnh nhãn' : 'Chỉnh nhãn AI'}
                     </button>
@@ -1152,6 +1189,38 @@ export function OverviewTab({
                         >
                           {busyAction === `override-${m.id}` ? 'Đang lưu...' : 'Lưu nhãn'}
                         </button>
+                        {confirmDeleteMentionId === m.id ? (
+                          <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
+                            <button
+                              type="button"
+                              className="gaip-sl-btn gaip-sl-btn-danger gaip-sl-btn-sm"
+                              disabled={busyAction !== null}
+                              onClick={() => {
+                                void handleDeleteMention(m.id)
+                              }}
+                            >
+                              {busyAction === `delete-${m.id}` ? 'Đang xóa...' : 'Xác nhận xóa'}
+                            </button>
+                            <button
+                              type="button"
+                              className="gaip-sl-btn gaip-sl-btn-sm"
+                              disabled={busyAction !== null}
+                              onClick={() => setConfirmDeleteMentionId(null)}
+                            >
+                              Hủy
+                            </button>
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            className="gaip-sl-btn gaip-sl-btn-sm"
+                            style={{ color: '#b91c1c', borderColor: 'rgba(220, 38, 38, 0.35)' }}
+                            disabled={busyAction !== null}
+                            onClick={() => setConfirmDeleteMentionId(m.id)}
+                          >
+                            Xóa bài không liên quan
+                          </button>
+                        )}
                       </div>
                     </div>
                   ) : null}

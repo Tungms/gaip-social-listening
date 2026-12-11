@@ -759,7 +759,12 @@ describe('Host API Routes (/api/social-listening/*)', () => {
     }
     expect(wlActionData.checklistOutput.kind).toBe('create_watchlist')
     expect(wlActionData.checklistOutput.watchlistCreated?.id).toMatch(/^case-wl-/)
-    expect(wlActionData.checklistOutput.watchlistCreated?.keywords.length).toBeGreaterThan(0)
+    const createdKeywords = wlActionData.checklistOutput.watchlistCreated?.keywords ?? []
+    expect(createdKeywords.length).toBeGreaterThanOrEqual(2)
+    for (const kw of createdKeywords) {
+      expect(kw.trim().split(/\s+/).length).toBeGreaterThanOrEqual(2)
+      expect(kw.toLowerCase()).not.toBe('chức')
+    }
     expect(wlActionData.case.drafts.some((d) => d.kind === 'checklist_action' && d.checklistItemId === 'chk-pr')).toBe(true)
 
     const allWatchlists = await harness.storage.workflow.listWatchlists()
@@ -828,6 +833,44 @@ describe('Host API Routes (/api/social-listening/*)', () => {
     expect(attachData.case.mentionIds).toHaveLength(2)
     const savedRadarDraft = attachData.case.drafts.find((d) => d.kind === 'spread_radar')
     expect(savedRadarDraft?.data.newlyDiscoveredCount).toBe(0)
+
+    // 5. POST /override with action='delete_mentions'
+    const badDeleteRes = await harness.callRoute('/api/social-listening/override', {
+      method: 'POST',
+      body: { action: 'delete_mentions', mentionIds: [] },
+    })
+    expect(badDeleteRes.status).toBe(400)
+    expect(badDeleteRes.json.error?.code).toBe('INVALID_INPUT')
+
+    const junkMention = normalizeMention({
+      source: 'rss_news',
+      channelType: 'press',
+      publisher: 'VnExpress',
+      url: 'https://vnexpress.net/thu-tuong-israel-nham-chuc.html',
+      title: 'Thủ tướng Israel nhậm chức',
+      content: 'Tin quốc tế không liên quan.',
+      publishedAtRaw: '2026-12-10T10:00:00+07:00',
+    })
+    await harness.storage.mentions.upsertMany([junkMention])
+    await harness.storage.workflow.upsertOverride({
+      mentionId: junkMention.id,
+      isRelevant: false,
+      userOverridden: true,
+      updatedAt: '2026-12-10T10:05:00+07:00',
+    })
+
+    const deleteRes = await harness.callRoute('/api/social-listening/override', {
+      method: 'POST',
+      body: { action: 'delete_mentions', mentionIds: [junkMention.id] },
+    })
+    expect(deleteRes.status).toBe(200)
+    expect(deleteRes.json.ok).toBe(true)
+    expect(deleteRes.json.data).toEqual({
+      deletedCount: 1,
+      mentionIds: [junkMention.id],
+    })
+    expect(await harness.storage.mentions.getByIds([junkMention.id])).toHaveLength(0)
+    expect(await harness.storage.workflow.getOverride(junkMention.id)).toBeUndefined()
 
     await harness.storage.close()
   })

@@ -1303,4 +1303,94 @@ describe('LocalWorkflowStore & hybrid-factory (Tasks 2.3 & 2.4)', () => {
       await target.close()
     }
   })
+
+  it('deletes mentions by IDs on BigQuery (parameterized DML DELETE) and SQLite + cleans up orphaned overrides', async () => {
+    // 1. BigQuery parameterized DML DELETE
+    const executedQueries: Array<{ query: string; queryParameters: unknown[] }> = []
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const url = String(input)
+      if (url.endsWith('/tables')) {
+        return new Response(JSON.stringify({ id: 'table' }), { status: 200 })
+      }
+      if (url.endsWith('/queries')) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as {
+          query: string
+          queryParameters?: unknown[]
+        }
+        executedQueries.push({ query: body.query, queryParameters: body.queryParameters ?? [] })
+        return new Response(
+          JSON.stringify({ jobComplete: true, numDmlAffectedRows: '2' }),
+          { status: 200 },
+        )
+      }
+      return new Response('{}', { status: 404 })
+    })
+
+    const tokenProvider = new AccessTokenProvider({
+      env: { GCP_ACCESS_TOKEN: 'test-token' },
+      fetchImpl: fetchMock,
+      allowGcloudFallback: false,
+    })
+    const bqRepo = new BigQueryMentionRepository({
+      projectId: 'sgr-hack-agentcore',
+      datasetId: 'marcom_social_listening',
+      tokenProvider,
+      fetchImpl: fetchMock,
+    })
+
+    const bqDeleted = await bqRepo.deleteByIds(['rss_news:junk-1', 'rss_news:junk-2', 'rss_news:junk-1'])
+    expect(bqDeleted).toBe(2)
+    expect(executedQueries).toHaveLength(1)
+    expect(executedQueries[0]!.query).toContain(`DELETE FROM \`sgr-hack-agentcore.marcom_social_listening.${BQ_MENTIONS_TABLE}\``)
+    expect(executedQueries[0]!.query).toContain('WHERE id IN UNNEST(@ids)')
+    expect(executedQueries[0]!.queryParameters).toEqual([
+      {
+        name: 'ids',
+        parameterType: { type: 'ARRAY', arrayType: { type: 'STRING' } },
+        parameterValue: { arrayValues: [{ value: 'rss_news:junk-1' }, { value: 'rss_news:junk-2' }] },
+      },
+    ])
+    expect(await bqRepo.deleteByIds([])).toBe(0)
+
+    // 2. SQLite + HybridStorage.deleteMentions (removes from mentions, FTS5, and orphaned overrides)
+    const hybrid = await createHybridStorage({
+      config: makeBaseConfig({ storageMode: 'local' }),
+      watchlists: new MemoryWatchlistStore(false),
+      dbPath: ':memory:',
+    })
+    try {
+      const mKeep = makeSampleMention({
+        id: 'm-keep',
+        url: 'https://vnexpress.net/keep.html',
+        title: 'Phú Quốc đón khách du lịch quốc tế',
+      })
+      const mJunk = makeSampleMention({
+        id: 'm-junk',
+        url: 'https://vnexpress.net/junk-israel.html',
+        title: 'Thủ tướng Israel nhậm chức',
+      })
+      await hybrid.mentions.upsertMany([mKeep, mJunk])
+      await hybrid.workflow.upsertOverride({
+        mentionId: 'm-junk',
+        isRelevant: false,
+        userOverridden: true,
+        updatedAt: '2026-12-11T09:00:00Z',
+      })
+
+      const deletedCount = await hybrid.deleteMentions(['m-junk'])
+      expect(deletedCount).toBe(1)
+
+      const remaining = await hybrid.mentions.getByIds(['m-keep', 'm-junk'])
+      expect(remaining.map((m) => m.id)).toEqual(['m-keep'])
+
+      // FTS5 index must also be cleaned
+      const ftsHit = await hybrid.mentions.query({ search: 'Israel', limit: 10 })
+      expect(ftsHit.items).toHaveLength(0)
+
+      // Orphaned override must be removed
+      expect(await hybrid.workflow.getOverride('m-junk')).toBeUndefined()
+    } finally {
+      await hybrid.close()
+    }
+  })
 })

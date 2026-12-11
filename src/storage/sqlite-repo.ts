@@ -354,6 +354,27 @@ export class SqliteMentionRepository implements MentionRepository {
     return rows.map(mapRow)
   }
 
+  deleteByIds(ids: readonly string[]): number {
+    const cleanIds = [...new Set(ids.map((id) => id.trim()).filter(Boolean))]
+    if (cleanIds.length === 0) return 0
+    const placeholders = cleanIds.map(() => '?').join(', ')
+
+    this.db.exec('BEGIN')
+    try {
+      this.db
+        .prepare(`DELETE FROM mentions_fts WHERE mention_id IN (${placeholders})`)
+        .run(...cleanIds)
+      const res = this.db
+        .prepare(`DELETE FROM mentions WHERE id IN (${placeholders})`)
+        .run(...cleanIds)
+      this.db.exec('COMMIT')
+      return Number(res.changes ?? 0)
+    } catch (error) {
+      this.db.exec('ROLLBACK')
+      throw error
+    }
+  }
+
   updateMediaText(id: string, mediaText: string, contentIfEmpty?: string): boolean {
     const stmt = this.db.prepare(`
       UPDATE mentions

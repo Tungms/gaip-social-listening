@@ -417,6 +417,7 @@ export interface WorkflowStateStore {
   getOverride(mentionId: string): Promise<LabelOverride | undefined> | LabelOverride | undefined
   listOverrides(mentionIds?: readonly string[]): Promise<LabelOverride[]> | LabelOverride[]
   upsertOverride(override: LabelOverride): Promise<LabelOverride>
+  deleteOverrides?(mentionIds: readonly string[]): Promise<number> | number
 
   listDigests(limit?: number): Promise<PressDigestRecord[]> | PressDigestRecord[]
   saveDigest(digest: PressDigestRecord): Promise<PressDigestRecord>

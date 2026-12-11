@@ -168,6 +168,37 @@ function normalizeForMatch(text: string): string {
   return text.toLowerCase().normalize('NFC')
 }
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function containsWholeToken(normalizedHaystack: string, token: string): boolean {
+  if (!token) return false
+  const re = new RegExp(`(?:^|[^\\p{L}\\p{N}])${escapeRegExp(token)}(?=$|[^\\p{L}\\p{N}])`, 'u')
+  return re.test(normalizedHaystack)
+}
+
+/**
+ * Matches a single keyword or multi-word contextual phrase against normalized text.
+ * - Single-word or exact substring match: `haystack.includes(needle)`.
+ * - Multi-word phrase (e.g. `"Phú Quốc Bangladesh"`): matches if EITHER the exact phrase
+ *   appears OR all meaningful tokens of the phrase appear in any order as whole words.
+ */
+export function matchesKeywordPhrase(normalizedHaystack: string, rawKeyword: string): boolean {
+  const cleaned = rawKeyword.replace(/\bwhen:\d+[dhmy]\b/gi, '').trim()
+  const needle = normalizeForMatch(cleaned)
+  if (!needle) return false
+  if (normalizedHaystack.includes(needle)) return true
+
+  const tokens = needle
+    .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
+    .split(/\s+/)
+    .filter((t) => t.length >= 2)
+  if (tokens.length < 2) return false
+
+  return tokens.every((tok) => containsWholeToken(normalizedHaystack, tok))
+}
+
 function matchesKeywords(
   item: RawMentionInput,
   keywords: readonly string[],
@@ -179,10 +210,7 @@ function matchesKeywords(
     if (needle.length > 0 && haystack.includes(needle)) return false
   }
   if (keywords.length === 0) return true
-  return keywords.some(kw => {
-    const needle = normalizeForMatch(kw.trim())
-    return needle.length > 0 && haystack.includes(needle)
-  })
+  return keywords.some((kw) => matchesKeywordPhrase(haystack, kw))
 }
 
 export function buildGoogleNewsRssUrl(keyword: string): string {

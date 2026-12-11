@@ -121,6 +121,14 @@ const overrideRequestSchema = z.object({
   note: z.string().optional(),
 })
 
+const deleteMentionsRequestSchema = z.object({
+  action: z.literal('delete_mentions'),
+  mentionIds: z
+    .array(z.string().min(1, 'mentionId không được rỗng'))
+    .min(1, 'Cần ít nhất 1 mentionId để xóa')
+    .max(100, 'Chỉ được xóa tối đa 100 bài mỗi lần'),
+})
+
 const checklistInputSchema = z.object({
   id: z.string().min(1).optional(),
   window: z.string().min(1),
@@ -950,7 +958,59 @@ export function createSocialListeningRoutes(runtime: ListeningRuntime): Connecti
     const bodyRes = await readJsonBody(req)
     if (!bodyRes.ok) return bodyRes.response
 
-    const parsed = overrideRequestSchema.safeParse(bodyRes.value)
+    const rawBody = bodyRes.value
+    if (
+      rawBody &&
+      typeof rawBody === 'object' &&
+      !Array.isArray(rawBody) &&
+      (rawBody as Record<string, unknown>).action === 'delete_mentions'
+    ) {
+      const parsedDelete = deleteMentionsRequestSchema.safeParse(rawBody)
+      if (!parsedDelete.success) {
+        return jsonError(
+          400,
+          'INVALID_INPUT',
+          'Danh sách bài viết cần xóa không hợp lệ.',
+          formatZodIssues(parsedDelete.error),
+        )
+      }
+
+      try {
+        const aborted = checkAborted(req.signal)
+        if (aborted) return aborted
+
+        const mentionIds = dedupeStrings(parsedDelete.data.mentionIds)
+        let deletedCount = 0
+        if (runtime.storage) {
+          deletedCount = await runtime.storage.deleteMentions(mentionIds)
+        } else if (runtime.mentionsAsync?.deleteByIds) {
+          deletedCount = await runtime.mentionsAsync.deleteByIds(mentionIds)
+          if (runtime.workflow?.deleteOverrides) {
+            await runtime.workflow.deleteOverrides(mentionIds)
+          }
+        } else if (runtime.repo.deleteByIds) {
+          deletedCount = runtime.repo.deleteByIds(mentionIds)
+          if (runtime.workflow?.deleteOverrides) {
+            await runtime.workflow.deleteOverrides(mentionIds)
+          }
+        } else {
+          return jsonError(501, 'NOT_SUPPORTED', 'Backend lưu trữ hiện tại chưa hỗ trợ xóa bài viết.')
+        }
+
+        return jsonOk({ deletedCount, mentionIds })
+      } catch (error) {
+        if (isAbortError(error, req.signal)) {
+          return jsonError(499, 'ABORTED', 'Đã hủy thao tác xóa bài viết.')
+        }
+        return jsonError(
+          500,
+          'DELETE_MENTIONS_ERROR',
+          error instanceof Error ? error.message : 'Không thể xóa bài viết.',
+        )
+      }
+    }
+
+    const parsed = overrideRequestSchema.safeParse(rawBody)
     if (!parsed.success) {
       return jsonError(400, 'INVALID_INPUT', 'Dữ liệu chỉnh sửa nhãn không hợp lệ.', formatZodIssues(parsed.error))
     }
@@ -1358,9 +1418,11 @@ export function createSocialListeningRoutes(runtime: ListeningRuntime): Connecti
         if (args.kind === 'create_watchlist') {
           const extracted = extractCaseKeywords(targetCase, linkedMentions)
           const keywords =
-            extracted.displayKeywords.length > 0
-              ? extracted.displayKeywords
-              : [targetCase.title.trim().slice(0, 60)]
+            extracted.watchlistKeywords.length > 0
+              ? extracted.watchlistKeywords
+              : extracted.displayKeywords.length > 0
+                ? extracted.displayKeywords
+                : [targetCase.title.trim().slice(0, 60)]
           const shortId =
             targetCase.id.replace(/^case-/, '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 12) ||
             randomUUID().slice(0, 8)
@@ -1387,7 +1449,7 @@ export function createSocialListeningRoutes(runtime: ListeningRuntime): Connecti
           if (rssAdapter) {
             try {
               const fetchRes = await rssAdapter.fetch({
-                keywords: extracted.searchQueries.length > 0 ? extracted.searchQueries : keywords,
+                keywords,
                 excludeKeywords: [],
                 sinceHours: 168,
                 limit: 30,

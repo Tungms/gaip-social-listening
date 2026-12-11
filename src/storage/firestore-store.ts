@@ -352,6 +352,18 @@ export class FirestoreWorkflowStore implements WorkflowStateStore {
     return parsed
   }
 
+  async deleteOverrides(mentionIds: readonly string[]): Promise<number> {
+    const cleanIds = [...new Set(mentionIds.map((id) => id.trim()).filter(Boolean))]
+    if (cleanIds.length === 0) return 0
+    let deleted = 0
+    for (const id of cleanIds) {
+      if (await this.deleteDocument(FIRESTORE_COLLECTIONS.overrides, id)) {
+        deleted += 1
+      }
+    }
+    return deleted
+  }
+
   // --- Digests ---
 
   async listDigests(limit = 50): Promise<PressDigestRecord[]> {

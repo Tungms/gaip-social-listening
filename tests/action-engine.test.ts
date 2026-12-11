@@ -9,6 +9,7 @@ import {
   type ToolRunContext,
 } from '@deepseek-ai/dsh-tools'
 import { afterEach, describe, expect, it } from 'vitest'
+import { matchesKeywordPhrase } from '../src/adapters/rss-news.ts'
 import type { AdapterFetchResult, MentionSourceAdapter } from '../src/adapters/types.ts'
 import { ActionEngine, ActionEngineError, extractJsonFromText } from '../src/ai/action-engine.ts'
 import {
@@ -1047,5 +1048,56 @@ describe('listening_manage_case & listening_generate_action tools (schema + E2E)
     expect(faqFallback.kind).toBe('cskh_faq')
     expect(faqFallback.faqItems?.length).toBeGreaterThanOrEqual(5)
     expect(faqFallback.faqItems?.[0]?.answer).toContain('rút ngắn thời gian chờ')
+  })
+
+  it('extracts contextual multi-word watchlistKeywords without generic Vietnamese syllables like "chức" and rejects unrelated national news', () => {
+    const incidentCase: IncidentCase = {
+      id: 'case-bd-v032',
+      title: 'Khởi tố người phụ nữ tổ chức cho 7 công dân Bangladesh ở lại Phú Quốc trái phép',
+      mentionIds: ['rss_news:bd-v032'],
+      status: 'new',
+      severity: 2,
+      summary: 'Cơ quan chức năng tỉnh Kiên Giang khởi tố vụ tổ chức cho 7 công dân Bangladesh lưu trú trái phép tại Phú Quốc.',
+      checklist: [],
+      drafts: [],
+      alertIds: [],
+      createdAt: '2026-12-11T08:00:00+07:00',
+      updatedAt: '2026-12-11T08:00:00+07:00',
+    }
+
+    const extracted = extractCaseKeywords(incidentCase)
+
+    // Generic Vietnamese syllables must NEVER leak into distinctiveTerms or watchlistKeywords
+    const lowerDistinctive = extracted.distinctiveTerms.map((t) => t.toLowerCase())
+    const lowerWatchlist = extracted.watchlistKeywords.map((t) => t.toLowerCase())
+    for (const forbidden of ['chức', 'tổ', 'phụ', 'nữ', 'người', 'công', 'dân']) {
+      expect(lowerDistinctive).not.toContain(forbidden)
+      expect(lowerWatchlist).not.toContain(forbidden)
+    }
+
+    // Watchlist keywords must be 2–4 contextual multi-word phrases, never bare anchor or bare incident compound
+    expect(extracted.watchlistKeywords.length).toBeGreaterThanOrEqual(2)
+    expect(extracted.watchlistKeywords.length).toBeLessThanOrEqual(4)
+    for (const kw of extracted.watchlistKeywords) {
+      expect(kw.trim().split(/\s+/).length).toBeGreaterThanOrEqual(2)
+      expect(kw.toLowerCase()).not.toBe('phú quốc')
+      expect(kw.toLowerCase()).not.toBe('khởi tố')
+      expect(kw.toLowerCase()).not.toBe('trái phép')
+    }
+
+    const matchesAnyWatchlist = (headline: string) => {
+      const norm = headline.toLowerCase().normalize('NFC')
+      return extracted.watchlistKeywords.some((kw) => matchesKeywordPhrase(norm, kw))
+    }
+
+    // Relevant incident headlines MUST match (even when words are non-contiguous)
+    expect(matchesAnyWatchlist('7 công dân Bangladesh ở lại Phú Quốc trái phép')).toBe(true)
+    expect(matchesAnyWatchlist('Khởi tố vụ tổ chức cho người Bangladesh trái phép tại Phú Quốc')).toBe(true)
+
+    // Unrelated national news that previously polluted on "chức" MUST NOT match
+    expect(matchesAnyWatchlist('Thủ tướng Israel nhậm chức trong bối cảnh mới')).toBe(false)
+    expect(matchesAnyWatchlist('MB bổ nhiệm ông Nguyễn Văn A giữ chức vụ Phó Tổng giám đốc')).toBe(false)
+    expect(matchesAnyWatchlist('Giải Mai Vàng lần thứ 30 công bố danh sách đề cử')).toBe(false)
+    expect(matchesAnyWatchlist('Phú Quốc đẩy nhanh hạ tầng đón APEC 2027')).toBe(false)
   })
 })

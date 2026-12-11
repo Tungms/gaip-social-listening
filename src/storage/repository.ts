@@ -133,6 +133,7 @@ export interface RecentClusterCandidate {
 export interface MentionRepository {
   upsertMany(mentions: readonly MentionRecord[]): UpsertSummary
   getByIds(ids: readonly string[]): MentionRecord[]
+  deleteByIds?(ids: readonly string[]): number
   updateMediaText(id: string, mediaText: string, contentIfEmpty?: string): boolean
   saveAnalysis(items: readonly AnalysisUpdate[]): { updated: number; highCrisisIds: string[] }
   query(filter: MentionQueryFilter): MentionQueryResult
@@ -145,6 +146,7 @@ export interface MentionRepository {
 export interface AsyncMentionRepository {
   upsertMany(mentions: readonly MentionRecord[]): Promise<UpsertSummary> | UpsertSummary
   getByIds(ids: readonly string[]): Promise<MentionRecord[]> | MentionRecord[]
+  deleteByIds?(ids: readonly string[]): Promise<number> | number
   updateMediaText(id: string, mediaText: string, contentIfEmpty?: string): Promise<boolean> | boolean
   saveAnalysis(
     items: readonly AnalysisUpdate[],

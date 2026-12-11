@@ -151,6 +151,17 @@ export async function saveLabelOverride(
   return data as LabelOverride
 }
 
+export async function deleteMentions(
+  mentionIds: readonly string[],
+  signal?: AbortSignal,
+): Promise<{ deletedCount: number; mentionIds: string[] }> {
+  return requestJson<{ deletedCount: number; mentionIds: string[] }>('override', {
+    method: 'POST',
+    body: { action: 'delete_mentions', mentionIds: [...mentionIds] },
+    signal,
+  })
+}
+
 export async function fetchCases(signal?: AbortSignal): Promise<IncidentCase[]> {
   const data = await requestJson<CasesApiData | IncidentCase[]>('cases', { method: 'GET', signal })
   if (Array.isArray(data)) return data

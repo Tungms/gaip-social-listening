@@ -479,6 +479,17 @@ export class BigQueryWorkflowStore implements WorkflowStateStore {
     return parsed
   }
 
+  async deleteOverrides(mentionIds: readonly string[]): Promise<number> {
+    const cleanIds = [...new Set(mentionIds.map((id) => id.trim()).filter(Boolean))]
+    if (cleanIds.length === 0) return 0
+    await this.runQuery(
+      `DELETE FROM ${this.tableFqn(BQ_WORKFLOW_TABLES.overrides)}
+       WHERE mention_id IN UNNEST(@mentionIds)`,
+      [strArrayParam('mentionIds', cleanIds)],
+    )
+    return cleanIds.length
+  }
+
   // --- Digests (shared `gaip_sl_digests` table with BigQueryMentionRepository) ---
 
   async listDigests(limit = 50): Promise<PressDigestRecord[]> {

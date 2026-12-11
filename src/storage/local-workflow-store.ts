@@ -199,6 +199,16 @@ export class LocalWorkflowStore implements WorkflowStateStore {
     return parsed
   }
 
+  async deleteOverrides(mentionIds: readonly string[]): Promise<number> {
+    const cleanIds = [...new Set(mentionIds.map((id) => id.trim()).filter(Boolean))]
+    if (cleanIds.length === 0) return 0
+    const placeholders = cleanIds.map(() => '?').join(', ')
+    const res = this.db
+      .prepare(`DELETE FROM overrides WHERE mention_id IN (${placeholders})`)
+      .run(...cleanIds)
+    return Number(res.changes ?? 0)
+  }
+
   // --- Digests ---
 
   listDigests(limit = 50): PressDigestRecord[] {

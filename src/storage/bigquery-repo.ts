@@ -59,6 +59,7 @@ interface BqQueryResponse {
   schema?: { fields?: Array<{ name: string; type: string }> }
   rows?: Array<{ f: Array<{ v: unknown }> }>
   totalRows?: string
+  numDmlAffectedRows?: string
   errors?: Array<{ message?: string; reason?: string }>
 }
 
@@ -616,10 +617,10 @@ export class BigQueryMentionRepository implements AsyncMentionRepository {
     })
   }
 
-  private async runQuery(
+  private async runQueryRaw(
     query: string,
     queryParameters: readonly BqQueryParameter[] = [],
-  ): Promise<Array<Record<string, unknown>>> {
+  ): Promise<BqQueryResponse> {
     await this.ensureTables()
     const url = `${BQ_API_BASE}/projects/${encodeURIComponent(this.projectId)}/queries`
     const res = await this.authorizedFetch(url, {
@@ -641,6 +642,14 @@ export class BigQueryMentionRepository implements AsyncMentionRepository {
     if (payload.errors && payload.errors.length > 0) {
       throw new Error(`BigQuery query error: ${payload.errors.map((e) => e.message).join('; ')}`)
     }
+    return payload
+  }
+
+  private async runQuery(
+    query: string,
+    queryParameters: readonly BqQueryParameter[] = [],
+  ): Promise<Array<Record<string, unknown>>> {
+    const payload = await this.runQueryRaw(query, queryParameters)
     return parseBqRows(payload)
   }
 
@@ -836,6 +845,20 @@ export class BigQueryMentionRepository implements AsyncMentionRepository {
       [strArrayParam('ids', [...new Set(ids)])],
     )
     return rows.map(rowToMention)
+  }
+
+  async deleteByIds(ids: readonly string[]): Promise<number> {
+    const cleanIds = [...new Set(ids.map((id) => id.trim()).filter(Boolean))]
+    if (cleanIds.length === 0) return 0
+    const payload = await this.runQueryRaw(
+      `DELETE FROM ${this.mentionsTableFqn}
+       WHERE id IN UNNEST(@ids)`,
+      [strArrayParam('ids', cleanIds)],
+    )
+    if (payload.numDmlAffectedRows !== undefined) {
+      return toNumber(payload.numDmlAffectedRows, 0)
+    }
+    return cleanIds.length
   }
 
   async updateMediaText(id: string, mediaText: string, contentIfEmpty?: string): Promise<boolean> {

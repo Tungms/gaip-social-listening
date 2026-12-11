@@ -91,6 +91,7 @@ export interface HybridStorageBundle {
   workflow: WorkflowStateStore
   status: StorageBackendStatus
   applyOverride: typeof applyOverride
+  deleteMentions(ids: readonly string[]): Promise<number>
   getEffectiveMentions(filter?: MentionQueryFilter): Promise<EffectiveMentionsResult>
   getEffectiveDailyPressReport(options: DailyPressReportOptions): Promise<DailyPressReport>
   exportBackup(options?: ExportBackupOptions): Promise<BackupBundle>
@@ -152,6 +153,13 @@ export function wrapSyncMentionRepository(repo: MentionRepository): AsyncMention
     async getByIds(ids: readonly string[]): Promise<MentionRecord[]> {
       return repo.getByIds(ids)
     },
+    ...(repo.deleteByIds
+      ? {
+          async deleteByIds(ids: readonly string[]): Promise<number> {
+            return repo.deleteByIds!(ids)
+          },
+        }
+      : {}),
     async updateMediaText(id: string, mediaText: string, contentIfEmpty?: string): Promise<boolean> {
       return repo.updateMediaText(id, mediaText, contentIfEmpty)
     },
@@ -372,6 +380,19 @@ export async function createHybridStorage(
   const activeWorkflow = workflow!
   const activeStatus = status!
 
+  async function deleteMentions(ids: readonly string[]): Promise<number> {
+    const cleanIds = [...new Set(ids.map((id) => id.trim()).filter(Boolean))]
+    if (cleanIds.length === 0) return 0
+    if (!activeMentions.deleteByIds) {
+      throw new Error('Backend lưu trữ hiện tại không hỗ trợ xóa bài viết.')
+    }
+    const deletedCount = await activeMentions.deleteByIds(cleanIds)
+    if (activeWorkflow.deleteOverrides) {
+      await activeWorkflow.deleteOverrides(cleanIds)
+    }
+    return deletedCount
+  }
+
   async function getEffectiveMentions(
     filter: MentionQueryFilter = {},
   ): Promise<EffectiveMentionsResult> {
@@ -562,6 +583,7 @@ export async function createHybridStorage(
     workflow: activeWorkflow,
     status: activeStatus,
     applyOverride,
+    deleteMentions,
     getEffectiveMentions,
     getEffectiveDailyPressReport,
     exportBackup,
