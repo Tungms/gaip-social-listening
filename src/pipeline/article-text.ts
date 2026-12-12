@@ -25,6 +25,15 @@ const GOOGLE_DECODE_RETRY_MS = [2000, 5000]
 const defaultSleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 /** Tail of the queue that serialises Google News decodes so parallel workers do not trip its rate limit. */
 let googleDecodeQueue: Promise<unknown> = Promise.resolve()
+const GOOGLE_BLOCK_MS = 90_000
+/** Epoch ms until which decodes fail at once because Google kept answering HTTP 429. */
+let googleBlockedUntil = 0
+
+/** Clears the rate-limit pause and the decode queue; tests call it between cases. */
+export function resetGoogleDecodeState(): void {
+  googleBlockedUntil = 0
+  googleDecodeQueue = Promise.resolve()
+}
 
 export interface FetchedArticle {
   /** Address the text was read from (after decoding a Google News link and following redirects). */
@@ -94,12 +103,19 @@ async function fetchHtml(
 export function decodeGoogleNewsUrl(url: string, options: ArticleFetchOptions): Promise<string> {
   const sleep = options.sleep ?? defaultSleep
   const run = googleDecodeQueue.then(async () => {
+    if (Date.now() < googleBlockedUntil) {
+      throw new Error('Google News đang giới hạn tốc độ (HTTP 429); thử lại sau ít phút.')
+    }
     for (let attempt = 0; ; attempt += 1) {
       try {
         return await decodeGoogleNewsUrlOnce(url, options)
       } catch (error) {
         const retryMs = GOOGLE_DECODE_RETRY_MS[attempt]
-        if (!(error instanceof GoogleRateLimitError) || retryMs === undefined) throw error
+        if (!(error instanceof GoogleRateLimitError)) throw error
+        if (retryMs === undefined) {
+          googleBlockedUntil = Date.now() + GOOGLE_BLOCK_MS
+          throw error
+        }
         await sleep(retryMs)
       }
     }

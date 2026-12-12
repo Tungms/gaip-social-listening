@@ -1,6 +1,7 @@
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   decodeGoogleNewsUrl,
+  resetGoogleDecodeState,
   extractArticle,
   fetchArticle,
   fullTextOf,
@@ -42,6 +43,7 @@ describe('article text extraction', () => {
 })
 
 const instant = async (): Promise<void> => {}
+beforeEach(resetGoogleDecodeState)
 
 describe('Google News link decoding', () => {
   it('retries a rate-limited decode after a pause and then succeeds', async () => {
@@ -73,6 +75,12 @@ describe('Google News link decoding', () => {
     await expect(
       decodeGoogleNewsUrl('https://news.google.com/rss/articles/CBMilimit', { fetchImpl, sleep: instant }),
     ).rejects.toThrow('HTTP 429')
+    // The pause now fails later decodes at once, without another request to Google.
+    const calls = (fetchImpl as unknown as { mock: { calls: unknown[] } }).mock.calls.length
+    await expect(
+      decodeGoogleNewsUrl('https://news.google.com/rss/articles/CBMinext', { fetchImpl, sleep: instant }),
+    ).rejects.toThrow('HTTP 429')
+    expect((fetchImpl as unknown as { mock: { calls: unknown[] } }).mock.calls.length).toBe(calls)
   })
 
   it('recognizes only news.google.com article links', () => {

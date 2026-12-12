@@ -882,6 +882,7 @@ export function CaseFlowPane(props: CaseFlowPaneProps): React.ReactElement {
         ))}
       </div>
 
+      <div className="gaip-flow-gridbox">
       <div className="gaip-flow-grid">
         <div className="gaip-flow-main" role="tabpanel">
           {views[viewStep]}
@@ -896,12 +897,13 @@ export function CaseFlowPane(props: CaseFlowPaneProps): React.ReactElement {
               <h3 className="gaip-flow-h">Lưu ý dữ liệu</h3>
               <p className="gaip-sl-muted">
                 {withText === 0
-                  ? `Hệ thống mới lưu tiêu đề và tên báo của ${total} bài. Muốn có tóm tắt đáng tin phải đọc được toàn văn: bấm "Tạo tóm tắt" ở bước 2.`
+                  ? `Hệ thống mới lưu tiêu đề và tên báo của ${total} bài. Muốn có tóm tắt đáng tin phải đọc được toàn văn: bấm "Tải toàn văn" ở bước 2.`
                   : `Đã có toàn văn ${withText}/${total} bài. ${total - withText} bài còn lại chỉ có tiêu đề và tên báo.`}
               </p>
             </div>
           ) : null}
         </aside>
+      </div>
       </div>
     </div>
   )

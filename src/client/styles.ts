@@ -1518,6 +1518,7 @@ html[data-sg-style-dark] .gaip-sl-root,
 .gaip-flow-step[aria-selected='true'] { background: var(--sl-accent-bg); border-color: var(--sl-accent-border); border-top-color: var(--sl-accent-solid); color: var(--sl-accent); }
 .gaip-flow-step:focus-visible { outline: 2px solid var(--sl-accent-solid); outline-offset: 2px; }
 
+.gaip-flow-gridbox { container: gaip-flow / inline-size; min-width: 0; }
 .gaip-flow-grid { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 12px; align-items: start; }
 .gaip-flow-main { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .gaip-flow-side { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
@@ -1562,6 +1563,9 @@ html[data-sg-style-dark] .gaip-sl-root,
 .gaip-flow-picker { max-height: 170px; overflow-y: auto; border: 1px solid var(--sl-border); border-radius: var(--sl-radius-sm); padding: 4px 8px; display: flex; flex-direction: column; gap: 4px; }
 .gaip-flow-pick { display: flex; gap: 8px; align-items: flex-start; font-size: 12.5px; cursor: pointer; overflow-wrap: anywhere; }
 
+@container gaip-flow (max-width: 640px) {
+  .gaip-flow-grid { grid-template-columns: minmax(0, 1fr); }
+}
 @container sl-panel (max-width: 740px) {
   .gaip-flow-grid { grid-template-columns: minmax(0, 1fr); }
   .gaip-flow-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
