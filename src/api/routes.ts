@@ -2062,6 +2062,7 @@ export function createSocialListeningRoutes(runtime: ListeningRuntime): Connecti
           status: 'dry_run',
           preview: formattedText,
           webhookSent: false,
+          webhookConfigured: Boolean(webhookUrl),
           message: 'Đã tạo bản xem trước cảnh báo (chế độ chạy thử, chưa gửi thật).',
         })
       }

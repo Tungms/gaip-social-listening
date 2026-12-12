@@ -32,7 +32,7 @@ export const CREDENTIAL_FIELDS: readonly CredentialFieldDef[] = [
   },
   {
     ref: 'CRISIS_WEBHOOK_URL',
-    label: 'Webhook Cảnh báo Khủng hoảng (Slack / Teams / Zalo)',
+    label: 'Webhook cảnh báo dư luận (Slack / Teams / Zalo)',
     placeholder: 'https://hooks.slack.com/services/...',
     hint: 'Tùy chọn: gửi cảnh báo Cấp 2–3 ra nhóm Marcom bên cạnh thông báo trong GenAI Platform.',
   },
@@ -41,7 +41,7 @@ export const CREDENTIAL_FIELDS: readonly CredentialFieldDef[] = [
 export function ConfigSummaryView(): React.ReactElement {
   return (
     <span>
-      Cấu hình khóa API (Apify, SMCC, SocialHeat) và Webhook cảnh báo khủng hoảng.
+      Cấu hình Webhook cảnh báo dư luận và khóa API (Apify, SMCC, SocialHeat).
     </span>
   )
 }

@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Trung tâm Lắng nghe Mạng xã hội & Báo chí",
-    "description": "Dashboard 4 tab trực quan theo dõi dư luận Phú Quốc & APEC, quản trị Hồ sơ sự vụ khủng hoảng, Social Care, cơ hội PR/Video và báo cáo lãnh đạo theo ngày trên GenAI Platform.",
+    "description": "Tổng hợp, lọc nhiễu, báo cáo và cảnh báo dư luận Phú Quốc & APEC: 3 tab trực quan, khung xem nhanh cụm sự vụ và báo cáo lãnh đạo theo ngày trên GenAI Platform.",
     "detail": "docs/DETAIL.md"
   },
   "nav": {
@@ -9,15 +9,14 @@
   },
   "tabs": {
     "overview": "Tổng quan & Luồng tin",
-    "actions": "Xử lý Sự vụ & Tương tác MXH",
-    "report": "Báo cáo Lãnh đạo & Quý",
-    "sources": "Từ khóa, Nguồn & Khóa API"
+    "report": "Báo cáo Lãnh đạo & Định kỳ",
+    "sources": "Từ khóa, Nguồn & Cảnh báo"
   },
   "actions": {
     "scanNow": "Quét tin ngay",
     "triageAi": "Phân tích AI bài mới",
     "openInChat": "Mở trong Chat",
-    "createCase": "Tạo Hồ sơ sự vụ",
-    "editLabel": "Chỉnh nhãn AI"
+    "editLabel": "Chỉnh nhãn AI",
+    "quickView": "Xem nhanh"
   }
 }

@@ -21,25 +21,6 @@ import type {
 export const PKG_NAME = '@sungroup/gaip-social-listening'
 export const PANEL_ID = 'social-listening'
 
-const openCasesListeners = new Set<(count: number) => void>()
-
-export function subscribeOpenCasesCount(listener: (count: number) => void): () => void {
-  openCasesListeners.add(listener)
-  return () => {
-    openCasesListeners.delete(listener)
-  }
-}
-
-export function notifyOpenCasesCount(count: number): void {
-  for (const listener of openCasesListeners) {
-    try {
-      listener(count)
-    } catch (_err) {
-      // Ignore individual sidebar badge listener errors
-    }
-  }
-}
-
 export const CRISIS_BADGE: Record<CrisisLevel, BadgeTone> = {
   0: {
     label: 'Cấp 0 · Bình thường',
@@ -131,29 +112,6 @@ export const SOCIAL_CARE_BADGE: Record<SocialCareTag, BadgeTone> = {
     fg: 'var(--sl-orange)',
     border: 'var(--sl-orange-border)',
   },
-}
-
-export const CASE_STATUS_LABEL: Record<CaseStatus, string> = {
-  new: 'Mới',
-  verifying: 'Xác minh',
-  // Kept so cases stored with this status still open; the flow no longer sets it.
-  pending_approval: 'Đang xác minh',
-  mitigating: 'Đang xử lý',
-  resolved: 'Đã xong',
-}
-
-export const HANDLED_STATUS_LABEL: Record<HandledStatus, string> = {
-  new: 'Chưa xử lý',
-  in_progress: 'Đang theo dõi',
-  handled: 'Đã xử lý',
-  ignored: 'Bỏ qua',
-}
-
-export const CHANNEL_LABEL: Record<SocialCareChannel, string> = {
-  facebook: 'Facebook',
-  tiktok: 'TikTok',
-  youtube: 'YouTube',
-  press: 'Báo chí',
 }
 
 export const SOURCE_LABEL: Record<MentionSource, string> = {

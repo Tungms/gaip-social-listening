@@ -4,7 +4,7 @@ import vm from 'node:vm'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import { ActionsTab, ReportTab, SocialListeningDashboard, SourcesTab } from '../src/client/index.tsx'
+import { ReportTab, SocialListeningDashboard, SourcesTab } from '../src/client/index.tsx'
 
 /**
  * Drives the built tab components with a minimal hook runtime and a fetch that
@@ -187,58 +187,6 @@ function mount(name: string, props: Record<string, unknown> = {}) {
   }
 }
 
-const EMPTY_STATES = [
-  'Chưa có Hồ sơ sự vụ nào.',
-  'Chọn một Hồ sơ sự vụ bên trái',
-  'Chưa có bài phản ánh MXH',
-  'Chọn một bài viết bên trái',
-  'Chưa có bài viết tích cực',
-  'Chọn một bài tích cực bên trái',
-  'Chưa có Watchlist nào',
-  'Chưa có bài viết đúng chủ đề',
-  'Chưa cấu hình',
-]
-
-function mention(id: string, sentiment: 'positive' | 'negative') {
-  return {
-    id,
-    title: `Bài ${id}`,
-    publisher: 'VnExpress',
-    sentiment,
-    channelType: 'social',
-    publishedDate: '2026-12-09',
-    publishedAt: '2026-12-09T09:00:00+07:00',
-    url: 'https://vnexpress.net/a',
-    content: 'Nội dung',
-    crisisLevel: 0,
-  }
-}
-
-const CASE = {
-  id: 'case-1',
-  title: 'Vụ A',
-  summary: 'Tóm tắt',
-  status: 'verifying',
-  severity: 2,
-  mentionIds: [],
-  checklist: [{ id: 'chk-1', window: '0–2h', department: 'Vận hành', action: 'Xác minh', done: false }],
-  drafts: [],
-  alertIds: [],
-  flow: {
-    step: 'decision',
-    rejectedMentionIds: [],
-    tasks: [],
-    log: [],
-    decision: {
-      option: 'respond',
-      suggested: 'respond',
-      suggestedReason: 'Thử nghiệm',
-      decidedAt: '2026-12-10T09:00:00+07:00',
-      decidedBy: 'Người dùng',
-    },
-  },
-}
-
 const REPORT = {
   dateFrom: '2026-12-03',
   dateTo: '2026-12-09',
@@ -249,26 +197,6 @@ const REPORT = {
 }
 
 describe('loading placeholders', () => {
-  it.each(['crisis', 'social_care', 'opportunity'])(
-    'ActionsTab %s branch shows list and detail skeletons instead of empty states while loading',
-    async (branch) => {
-      const tab = mount('ActionsTab', { initialBranch: branch })
-      expect(tab.skeletons()).toEqual(['ListSkeleton', 'DetailSkeleton'])
-      for (const message of EMPTY_STATES) expect(tab.text()).not.toContain(message)
-      expect(tab.text()).toContain('(…)')
-
-      await tab.reply('cases', { cases: [] })
-      await tab.reply('overview', { mentions: [] })
-      expect(tab.skeletons()).toEqual([])
-      expect(tab.text()).toContain('(0)')
-      expect(EMPTY_STATES.some((message) => tab.text().includes(message))).toBe(true)
-
-      // Refreshing an empty workspace is loading again.
-      tab.click('Làm mới')
-      expect(tab.skeletons()).toEqual(['ListSkeleton', 'DetailSkeleton'])
-    },
-  )
-
   it('ReportTab shows a report skeleton on first load and on every range change', async () => {
     const tab = mount('ReportTab')
     expect(tab.skeletons()).toEqual(['ReportSkeleton'])
@@ -307,95 +235,11 @@ describe('loading placeholders', () => {
 
   it('OverviewTab shows a feed skeleton, not "no matches", while an empty feed reloads', async () => {
     const tab = mount('OverviewTab')
-    await tab.reply('overview', { mentions: [], clusters: [], dailySeries: [], openCasesCount: 0, kpis: {}, storageStatus: { mode: 'local' } })
+    await tab.reply('overview', { mentions: [], clusters: [], dailySeries: [], kpis: {}, storageStatus: { mode: 'local' } })
     expect(tab.text()).toContain('Chưa có bài viết nào khớp')
     tab.click('Làm mới')
     expect(tab.skeletons()).toContain('ListSkeleton')
     expect(tab.text()).not.toContain('Chưa có bài viết nào khớp')
-  })
-
-  it('marks where each crisis-case output will appear while it is generated', async () => {
-    const tab = mount('ActionsTab', { initialCases: [CASE], initialMentions: [] })
-    expect(tab.skeletons()).toEqual([])
-
-    tab.select('Vụ A')
-    tab.click('AI soạn nháp từ bước 2 và 3')
-    expect(tab.skeletons()).toEqual(['DraftSkeleton'])
-    await tab.reply('cases', { case: CASE, articles: [] })
-    // The draft skeleton is gone once the server answers.
-    expect(tab.skeletons()).toEqual([])
-
-    tab.click('Xem trước Webhook')
-    expect(tab.skeletons()).toEqual(['DraftSkeleton'])
-    await tab.reply('alert', { preview: 'xem trước' })
-    expect(tab.skeletons()).toEqual([])
-
-    tab.click('3. Báo chíLan tới đâu?')
-    tab.click('Quét độ lan truyền')
-    expect(tab.has('data-spread-radar-loading')).toBe(true)
-  })
-
-  it.each([
-    ['social_care', 'negative', 'Phân loại & Soạn 3 Reply MXH'],
-    ['opportunity', 'positive', 'Sinh gói Cơ hội PR & Brief Video'],
-  ] as const)('%s drafting skeleton stays with the article being drafted', async (branch, tone, button) => {
-    const tab = mount('ActionsTab', {
-      initialBranch: branch,
-      initialCases: [],
-      initialMentions: [mention('m1', tone), mention('m2', tone)],
-    })
-    tab.click(button)
-    expect(tab.skeletons()).toEqual(['DraftSkeleton'])
-    tab.select('Bài m2')
-    expect(tab.skeletons()).toEqual([])
-    tab.select('Bài m1')
-    expect(tab.skeletons()).toEqual(['DraftSkeleton'])
-    await tab.reply('ai-action', {})
-    expect(tab.skeletons()).toEqual([])
-  })
-
-  it.each([
-    [
-      'social_care',
-      'negative',
-      'Phân loại & Soạn 3 Reply MXH',
-      {
-        socialCareReply: {
-          sourceAssessment: { tag: 'normal', confidence: 0.9, rationale: 'Bản nháp riêng', recommendedHandling: 'Phản hồi' },
-          replies: [],
-        },
-      },
-    ],
-    [
-      'opportunity',
-      'positive',
-      'Sinh gói Cơ hội PR & Brief Video',
-      {
-        opportunityBrief: {
-          facebookPostDraft: 'Bản nháp riêng',
-          prAngles: [],
-          videoBrief: { title: 'V', durationSec: 30, hook3s: 'h', scenes: [], keyMessage: 'k', cta: 'c' },
-        },
-      },
-    ],
-  ] as const)('a slow %s draft stays with the article it was requested for', async (branch, tone, button, answer) => {
-    const tab = mount('ActionsTab', {
-      initialBranch: branch,
-      initialCases: [],
-      initialMentions: [mention('m1', tone), mention('m2', tone)],
-    })
-    tab.click(button)
-    tab.select('Bài m2')
-    await tab.reply('ai-action', answer)
-    expect(tab.requests.at(-1)!.body.mentionIds).toEqual(['m1'])
-    expect(tab.text()).not.toContain('Bản nháp riêng')
-    tab.select('Bài m1')
-    expect(tab.text()).toContain('Bản nháp riêng')
-    // Moving away and back keeps it.
-    tab.select('Bài m2')
-    expect(tab.text()).not.toContain('Bản nháp riêng')
-    tab.select('Bài m1')
-    expect(tab.text()).toContain('Bản nháp riêng')
   })
 
   it('server-renders each tab with shimmer placeholders and does not report API keys early', () => {
@@ -407,10 +251,6 @@ describe('loading placeholders', () => {
     }
     expect(sources).not.toContain('Chưa cấu hình')
     expect(renderToStaticMarkup(h(ReportTab))).toContain('data-gaip-skeleton="report"')
-    const actions = renderToStaticMarkup(h(ActionsTab))
-    expect(actions).toContain('data-gaip-skeleton="list"')
-    expect(actions).toContain('data-gaip-skeleton="detail"')
-    expect(actions).toContain('gaip-skeleton')
     expect(renderToStaticMarkup(h(SocialListeningDashboard, { initialTab: 'report' }))).toContain(
       'data-gaip-skeleton="report"',
     )

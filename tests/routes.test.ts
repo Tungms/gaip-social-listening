@@ -397,6 +397,7 @@ describe('Host API Routes (/api/social-listening/*)', () => {
     })
     expect(dryAlertRes.status).toBe(200)
     expect((dryAlertRes.json.data as { preview: string }).preview).toContain('CẢNH BÁO SỚM')
+    expect((dryAlertRes.json.data as { webhookConfigured: boolean }).webhookConfigured).toBe(true)
     expect(webhookFetch).not.toHaveBeenCalled()
 
     const sendAlertRes = await harness.callRoute('/api/social-listening/alert', {

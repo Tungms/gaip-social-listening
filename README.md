@@ -1,6 +1,6 @@
 # @sungroup/gaip-social-listening
 
-Plugin **Trung tâm Lắng nghe Mạng xã hội & Báo chí** dành cho **GenAI Platform** — tích hợp Dashboard 4 tab trực quan, động cơ AI 3 nhánh (Hồ sơ khủng hoảng, Social Care MXH, Cơ hội PR & Video) và báo cáo báo chí lãnh đạo theo ngày đăng gốc (ưu tiên từ khóa Phú Quốc & APEC).
+Plugin **Trung tâm Lắng nghe Mạng xã hội & Báo chí** dành cho **GenAI Platform** — tổng hợp, lọc nhiễu, báo cáo và cảnh báo dư luận trên báo chí và mạng xã hội (ưu tiên từ khóa Phú Quốc & APEC) với Dashboard 3 tab, khung xem nhanh cụm sự vụ (chỉ đọc) và báo cáo lãnh đạo theo ngày đăng gốc.
 
 ## Cài đặt vào GenAI Platform
 
@@ -18,12 +18,13 @@ Plugin **Trung tâm Lắng nghe Mạng xã hội & Báo chí** dành cho **GenAI
 1. Trên **GenAI Platform**, mở mục **Plugin**, gỡ phiên bản cũ của `@sungroup/gaip-social-listening`.
 2. Cài lại từ kho nguồn mới nhất và bật lại plugin.
 
-## Kiến trúc 4 tab Dashboard
+## Kiến trúc 3 tab Dashboard
 
-- **Tổng quan & Luồng tin:** 4 KPI tổng quan, biểu đồ SVG xu hướng ngày (`+07:00`) Báo chí vs MXH, phân bổ sắc thái, bộ lọc đa chiều, chỉnh nhãn AI tại chỗ (Human-in-the-loop) và nút **Mở trong Chat**.
-- **Xử lý Sự vụ & Tương tác MXH:** Quản trị Hồ sơ sự vụ Khủng hoảng (Nhánh A) theo **5 bước** (Sàng lọc → Vấn đề → Báo chí → Quyết định → Thực hiện & đóng, không có bước phê duyệt) kèm **Checklist thực thi 1 chạm ("AI làm giúp")** theo phòng ban và **Radar Quét độ lan truyền** trực tiếp từ kho tin + Google News VN, Social Care & phát hiện Seeding (Nhánh B), và Khai thác cơ hội PR & Brief Video (Nhánh C).
-- **Báo cáo Lãnh đạo & Quý:** Tổng hợp theo ngày đăng gốc `+07:00`, minh bạch nguồn chỉ số & Tier 1/2/3, xuất Markdown / HTML 1 chạm.
-- **Từ khóa, Nguồn & Khóa API:** Quản lý Watchlists, bật/tắt nguồn, cấu hình khóa bảo mật trên GenAI Platform và Sao lưu / Khôi phục JSON.
+- **Tổng quan & Luồng tin:** 4 KPI (Tổng tin đề cập, Điểm sức khỏe thương hiệu, **Điểm nóng cần lưu ý**, Tỷ lệ đột biến 24h), biểu đồ xu hướng ngày (`+07:00`), phân bổ sắc thái / cấp độ, khối **Điểm nóng & Cụm sự vụ nổi bật** với nút **Xem nhanh** mở khung xem nhanh cụm sự vụ (chỉ đọc: tóm tắt, biểu đồ số bài theo ngày, dòng thời gian bài gốc; bàn giao qua **Mở trong Chat**, **Gửi cảnh báo Webhook** có xem trước, **Sao chép tóm tắt**) và Luồng tin chi tiết với bộ lọc đa chiều, lọc nhanh Rủi ro / Phản hồi khách / Tích cực, chỉnh nhãn AI tại chỗ.
+- **Báo cáo Lãnh đạo & Định kỳ:** Tổng hợp theo ngày đăng gốc `+07:00`, minh bạch nguồn chỉ số & Tier 1/2/3, xuất Markdown / HTML 1 chạm.
+- **Từ khóa, Nguồn & Cảnh báo:** Quản lý Watchlists, bật/tắt nguồn, cấu hình Webhook cảnh báo (`CRISIS_WEBHOOK_URL`) và khóa API, Sao lưu / Khôi phục JSON.
+
+Từ v0.6.0 plugin không còn tab quản lý hồ sơ sự vụ; dữ liệu cũ trong BigQuery `gaip_sl_*` được giữ nguyên.
 
 ## Phát triển & Kiểm thử
 

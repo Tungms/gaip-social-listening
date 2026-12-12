@@ -6,27 +6,27 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import * as jsxRuntime from 'react/jsx-runtime'
 import { describe, expect, it, vi } from 'vitest'
 import {
-  ActionsTab,
   AnimatedNumber,
   CrisisAlertToast,
   DASHBOARD_CSS,
   DashboardSkeleton,
   MENTION_SORT_LABELS,
-  OpenCasesBadge,
   OverviewTab,
   RadarSweepSpinner,
   ReportTab,
   SocialListeningDashboard,
   SourcesTab,
   SpinnerIcon,
+  buildClusterQuickView,
+  buildQuickViewChatPrompt,
+  buildQuickViewDigest,
+  ClusterQuickView,
   formatVnDateTime,
   openInChat,
-  resolveChecklistAction,
   sortMentions,
 } from '../src/client/index.tsx'
 import type {
   AlertHistoryRecord,
-  IncidentCase,
   MentionWithOverride,
   OverviewResponse,
   WatchlistRecord,
@@ -248,30 +248,6 @@ const SAMPLE_OVERVIEW: OverviewResponse = {
   generatedAt: '2026-12-09T10:00:00+07:00',
 }
 
-const SAMPLE_CASE: IncidentCase = {
-  id: 'case-1',
-  title: 'Phản ánh giá dịch vụ dịp cao điểm Phú Quốc',
-  clusterId: 'cl-crisis',
-  mentionIds: ['m2'],
-  status: 'verifying',
-  severity: 2,
-  assignee: 'Đội Marcom Phú Quốc',
-  summary: 'Xuất hiện 3 bài phản ánh trên mạng xã hội về thời gian chờ cáp treo.',
-  checklist: [
-    {
-      id: 'chk-1',
-      window: '0–2h',
-      department: 'Vận hành',
-      action: 'Xác minh thời gian chờ thực tế tại nhà ga',
-      done: true,
-    },
-  ],
-  drafts: [],
-  alertIds: [],
-  createdAt: '2026-12-09T08:00:00+07:00',
-  updatedAt: '2026-12-09T09:00:00+07:00',
-}
-
 const SAMPLE_REPORT: ReportApiData = {
   dateFrom: '2026-12-03',
   dateTo: '2026-12-09',
@@ -325,7 +301,7 @@ const SAMPLE_WATCHLIST: WatchlistRecord = {
 }
 
 describe('lib/client.js bundle & slot registration tests', () => {
-  it('loads cleanly via window.__ModuleLoader__.load without bundling React, registers all 6 slot types, and injects remote.credentials', () => {
+  it('loads cleanly via window.__ModuleLoader__.load without bundling React, registers all 5 slot types, and injects remote.credentials', () => {
     const { plugin, clientSource } = loadBuiltClientBundle()
 
     // Ensure React is externalized and NOT bundled inline
@@ -344,17 +320,15 @@ describe('lib/client.js bundle & slot registration tests', () => {
       unset: async () => ({ ok: true, value: undefined }),
     })
 
-    // 7 registrations across 6 slot names
-    expect(registered).toHaveLength(7)
+    // 6 registrations across 5 slot names
+    expect(registered).toHaveLength(6)
     expect(registered.find((r) => r.name === 'main' && r.key === 'social-listening')).toBeDefined()
     const navSlot = registered.find((r) => r.name === 'sidebar.panellist' && r.id === 'social-listening')
     expect(navSlot).toBeDefined()
     expect(navSlot!.order).toBe(26)
     expect(typeof navSlot!.label).toBe('function')
     expect((navSlot!.label as () => string)()).toBe('Lắng nghe MXH')
-    expect(
-      registered.find((r) => r.name === 'sidebar.panellist.trailing' && r.id === 'social-listening'),
-    ).toBeDefined()
+    expect(registered.find((r) => r.name === 'sidebar.panellist.trailing')).toBeUndefined()
     expect(
       registered.find((r) => r.name === 'shell.overlay' && r.id === 'social-listening.crisis-toast'),
     ).toBeDefined()
@@ -653,7 +627,7 @@ describe('lib/client.js bundle & slot registration tests', () => {
     expect(rHtml).not.toContain('null')
   })
 
-  it('renders all 4 Dashboard tabs across populated, empty, and error states plus CrisisAlertToast with pointer-events:auto', () => {
+  it('renders all 3 Dashboard tabs across populated, empty, and error states plus CrisisAlertToast with pointer-events:auto', () => {
     const h = React.createElement
 
     // 1. OverviewTab: populated, empty, error
@@ -700,60 +674,7 @@ describe('lib/client.js bundle & slot registration tests', () => {
     )
     expect(ovErrHtml).toContain('Không kết nối được BigQuery')
 
-    // 2. ActionsTab: populated (3 branches), empty, error
-    const actCrisisHtml = renderToStaticMarkup(
-      h(ActionsTab, {
-        initialBranch: 'crisis',
-        initialStep: 'decision',
-        initialCases: [SAMPLE_CASE],
-        initialMentions: [SAMPLE_MENTION],
-      }),
-    )
-    expect(actCrisisHtml).toContain('Phản ánh giá dịch vụ dịp cao điểm Phú Quốc')
-    expect(actCrisisHtml).toContain('AI soạn nháp từ bước 2 và 3')
-
-    const actScHtml = renderToStaticMarkup(
-      h(ActionsTab, {
-        initialBranch: 'social_care',
-        initialCases: [],
-        initialMentions: [
-          {
-            ...SAMPLE_MENTION,
-            id: 'm-sc',
-            channelType: 'social',
-            sentiment: 'negative',
-            socialCareTag: 'real_customer',
-          },
-        ],
-      }),
-    )
-    expect(actScHtml).toContain('Phân loại &amp; Soạn 3 Reply MXH')
-    expect(actScHtml).toContain('Khách thật')
-
-    const actOppHtml = renderToStaticMarkup(
-      h(ActionsTab, {
-        initialBranch: 'opportunity',
-        initialCases: [],
-        initialMentions: [SAMPLE_MENTION],
-      }),
-    )
-    expect(actOppHtml).toContain('Sinh gói Cơ hội PR &amp; Brief Video')
-
-    const actEmptyHtml = renderToStaticMarkup(
-      h(ActionsTab, { initialBranch: 'crisis', initialCases: [], initialMentions: [] }),
-    )
-    expect(actEmptyHtml).toContain('Chưa có Hồ sơ sự vụ nào')
-
-    const actErrHtml = renderToStaticMarkup(
-      h(ActionsTab, {
-        initialCases: [],
-        initialMentions: [],
-        initialError: 'Dịch vụ AI tạm gián đoạn',
-      }),
-    )
-    expect(actErrHtml).toContain('Dịch vụ AI tạm gián đoạn')
-
-    // 3. ReportTab: populated, empty, error
+    // 2. ReportTab: populated, empty, error
     const repDataHtml = renderToStaticMarkup(h(ReportTab, { initialReport: SAMPLE_REPORT }))
     expect(repDataHtml).toContain('03/12/2026 → 09/12/2026')
     expect(repDataHtml).toContain('dateUncertain')
@@ -776,7 +697,7 @@ describe('lib/client.js bundle & slot registration tests', () => {
     )
     expect(repErrHtml).toContain('Lỗi tải báo cáo quý')
 
-    // 4. SourcesTab: populated, empty, error
+    // 3. SourcesTab: populated, empty, error
     const srcDataHtml = renderToStaticMarkup(
       h(SourcesTab, {
         initialWatchlists: [SAMPLE_WATCHLIST],
@@ -797,7 +718,7 @@ describe('lib/client.js bundle & slot registration tests', () => {
     )
     expect(srcErrHtml).toContain('Không đọc được cấu hình nguồn')
 
-    // 5. CrisisAlertToast: pointer-events:none on outer host, pointer-events:auto on box
+    // 4. CrisisAlertToast: pointer-events:none on outer host, pointer-events:auto on box
     const sampleAlert: AlertHistoryRecord = {
       alertId: 'al-1',
       clusterId: 'cl-crisis',
@@ -812,7 +733,7 @@ describe('lib/client.js bundle & slot registration tests', () => {
     const toastHtml = renderToStaticMarkup(h(CrisisAlertToast, { initialAlerts: [sampleAlert] }))
     expect(toastHtml).toContain('pointer-events:none')
     expect(toastHtml).toContain('pointer-events:auto')
-    expect(toastHtml).toContain('Mở Hồ sơ sự vụ')
+    expect(toastHtml).toContain('Mở Tổng quan')
     expect(toastHtml).toContain('Cảnh báo khẩn cấp sự vụ Phú Quốc')
   })
 
@@ -837,57 +758,8 @@ describe('lib/client.js bundle & slot registration tests', () => {
     }
   })
 
-  it('routes Tab 1 actions smartly by sentiment/crisis/channel and renders Xóa hồ sơ button in ActionsTab Nhánh A', () => {
+  it('Tab 1 has no case-management buttons; hotspots open the read-only quick view', () => {
     const h = React.createElement
-
-    // Positive Cấp 0 press mention & cluster -> shows "Sinh gói PR & Video", does NOT show "Tạo Hồ sơ Khủng hoảng"
-    const positiveOverview: OverviewResponse = {
-      ...SAMPLE_OVERVIEW,
-      clusters: [
-        {
-          ...SAMPLE_OVERVIEW.clusters[0]!,
-          channels: ['press'],
-          sentiment: 'positive',
-          crisisLevel: 0,
-        },
-      ],
-      mentions: [
-        {
-          ...SAMPLE_MENTION,
-          channelType: 'press',
-          sentiment: 'positive',
-          crisisLevel: 0,
-          socialCareTag: 'normal',
-        },
-      ],
-    }
-    const posHtml = renderToStaticMarkup(h(OverviewTab, { initialData: positiveOverview }))
-    expect(posHtml).toContain('Sinh gói PR &amp; Video')
-    expect(posHtml).not.toContain('Tạo Hồ sơ Khủng hoảng')
-
-    // Neutral Cấp 0 press mention -> shows "Chỉnh nhãn AI" & "Mở trong Chat", no crisis/PR/reply buttons
-    const neutralOverview: OverviewResponse = {
-      ...SAMPLE_OVERVIEW,
-      clusters: [],
-      mentions: [
-        {
-          ...SAMPLE_MENTION,
-          id: 'm-neutral',
-          channelType: 'press',
-          sentiment: 'neutral',
-          crisisLevel: 0,
-          socialCareTag: 'normal',
-        },
-      ],
-    }
-    const neuHtml = renderToStaticMarkup(h(OverviewTab, { initialData: neutralOverview }))
-    expect(neuHtml).toContain('Chỉnh nhãn AI')
-    expect(neuHtml).toContain('Mở trong Chat')
-    expect(neuHtml).not.toContain('Tạo Hồ sơ Khủng hoảng')
-    expect(neuHtml).not.toContain('Sinh gói PR &amp; Video')
-    expect(neuHtml).not.toContain('Soạn Reply MXH')
-
-    // Negative / Cấp 2 mention & cluster -> shows "Tạo Hồ sơ Khủng hoảng"
     const crisisOverview: OverviewResponse = {
       ...SAMPLE_OVERVIEW,
       clusters: [
@@ -897,6 +769,8 @@ describe('lib/client.js bundle & slot registration tests', () => {
           channels: ['press', 'social'],
           sentiment: 'negative',
           crisisLevel: 2,
+          mentionIds: ['m-crisis'],
+          caseId: 'case-legacy',
         },
       ],
       mentions: [
@@ -910,220 +784,73 @@ describe('lib/client.js bundle & slot registration tests', () => {
         },
       ],
     }
-    const crisisHtml = renderToStaticMarkup(h(OverviewTab, { initialData: crisisOverview }))
-    expect(crisisHtml).toContain('Tạo Hồ sơ Khủng hoảng')
-    expect(crisisHtml).toContain('Soạn Reply MXH')
-    expect(crisisHtml).not.toContain('Sinh gói PR &amp; Video')
-
-    // Linked existing case -> shows "Xem Hồ sơ"
-    const linkedOverview: OverviewResponse = {
-      ...crisisOverview,
-      clusters: [{ ...crisisOverview.clusters[0]!, caseId: 'case-1', mentionIds: ['m-crisis'] }],
+    const html = renderToStaticMarkup(h(OverviewTab, { initialData: crisisOverview }))
+    expect(html).toContain('Xem nhanh')
+    expect(html).toContain('Mở trong Chat')
+    expect(html).toContain('Chỉnh nhãn AI')
+    expect(html).toContain('Điểm nóng cần lưu ý')
+    expect(html).not.toContain('Sự vụ cấp cao đang mở')
+    for (const gone of [
+      'Xem Hồ sơ',
+      'Tạo Hồ sơ Khủng hoảng',
+      'Sinh gói PR',
+      'Soạn Reply MXH',
+      'Trạng thái xử lý',
+    ]) {
+      expect(html).not.toContain(gone)
     }
-    const linkedHtml = renderToStaticMarkup(h(OverviewTab, { initialData: linkedOverview }))
-    expect(linkedHtml).toContain('Xem Hồ sơ')
-    expect(linkedHtml).not.toContain('Tạo Hồ sơ Khủng hoảng')
-
-    // ActionsTab Nhánh A -> renders "Xóa hồ sơ", enabled checklist checkboxes, and "Checklist X/Y"
-    const multiChecklistCase: IncidentCase = {
-      ...SAMPLE_CASE,
-      checklist: [
-        ...SAMPLE_CASE.checklist,
-        {
-          id: 'chk-2',
-          window: '2–6h',
-          department: 'Marcom',
-          action: 'Chuẩn bị thông cáo phản hồi ngắn',
-          done: false,
-        },
-      ],
-    }
-    const actCrisisHtml = renderToStaticMarkup(
-      h(ActionsTab, {
-        initialBranch: 'crisis',
-        initialStep: 'close',
-        initialCases: [multiChecklistCase],
-        initialMentions: [SAMPLE_MENTION],
-      }),
-    )
-    expect(actCrisisHtml).toContain('Xóa hồ sơ')
-    expect(actCrisisHtml).toContain('Checklist 1/2')
-    const checkboxMatches = actCrisisHtml.match(/<input[^>]*type="checkbox"[^>]*gaip-check-input[^>]*>|<input[^>]*gaip-check-input[^>]*type="checkbox"[^>]*>/g) ?? []
-    expect(checkboxMatches).toHaveLength(2)
-    for (const inputTag of checkboxMatches) {
-      expect(inputTag).not.toContain('disabled')
+    for (const chip of ['Rủi ro', 'Phản hồi khách', 'Tích cực']) {
+      expect(html).toContain(`>${chip}</button>`)
     }
   })
 
-  it('resolves role-matched checklist actions and renders Spread Radar + Executable Checklist cards safely', () => {
-    expect(resolveChecklistAction({ department: 'Truyền thông PR', action: 'Theo dõi báo chí' })).toEqual({
-      kind: 'create_watchlist',
-      label: '+ Bám từ khóa vụ này',
-    })
-    expect(resolveChecklistAction({ department: 'Ban Lãnh đạo', action: 'Phê duyệt phương án' })).toEqual({
-      kind: 'exec_brief',
-      label: 'Soạn tin nhanh 30s',
-    })
-    expect(resolveChecklistAction({ department: 'Pháp chế', action: 'Rà soát pháp lý' })).toEqual({
-      kind: 'verify_email',
-      label: 'Soạn Email xác minh',
-    })
-    expect(resolveChecklistAction({ department: 'Vận hành', action: 'Kiểm tra hiện trường' })).toEqual({
-      kind: 'verify_email',
-      label: 'Soạn Email xác minh',
-    })
-    expect(resolveChecklistAction({ department: 'CSKH / Social Care', action: 'Hỗ trợ khách hàng' })).toEqual({
-      kind: 'cskh_faq',
-      label: 'Sinh FAQ tổng đài',
-    })
-    expect(resolveChecklistAction({ department: 'Bộ phận khác', action: 'Tổng hợp hồ sơ lưu trữ' })).toEqual({
-      kind: 'generic_task',
-      label: 'AI làm giúp',
-    })
-
+  it('renders the read-only cluster quick view with hand-off actions and no workflow controls', () => {
     const h = React.createElement
-    const hydratedCase: IncidentCase = {
-      ...SAMPLE_CASE,
-      checklist: [
-        {
-          id: 'chk-pr',
-          window: '0–1 giờ',
-          department: 'Truyền thông PR',
-          action: 'Bám sát từ khóa vụ việc',
-          done: false,
-        },
-        {
-          id: 'chk-cs',
-          window: '1–4 giờ',
-          department: 'CSKH / Social Care',
-          action: 'Chuẩn bị FAQ tổng đài',
-          done: false,
-        },
-      ],
-      drafts: [
-        {
-          id: 'draft-radar-1',
-          kind: 'spread_radar',
-          createdAt: '2026-12-10T09:30:00+07:00',
-          data: {
-            caseId: SAMPLE_CASE.id,
-            scannedAt: '2026-12-10T09:30:00+07:00',
-            keywordsUsed: ['Cáp treo', 'Hòn Thơm', 'Phú Quốc'],
-            totalRelated: 3,
-            alreadyLinkedCount: 1,
-            newlyDiscoveredCount: 2,
-            tierBreakdown: { tier1: 2, tier2: 1, tier3: 0 },
-            channelBreakdown: { press: 2, social: 1 },
-            trend: 'surging',
-            trendReason: 'Phát hiện 3 bài liên quan (Tier 1: 2) — đang bùng phát.',
-            matchedMentions: [
-              {
-                id: 'm2',
-                title: 'Bài đã gắn',
-                url: 'https://vnexpress.net/bai-da-gan.html',
-                sourceName: 'VnExpress',
-                channel: 'press',
-                tier: 1,
-                sentiment: 'negative',
-                publishedDate: '2026-12-10',
-                alreadyLinked: true,
-              },
-              {
-                id: 'm-new-safe',
-                title: 'Bài mới an toàn',
-                url: 'https://tuoitre.vn/bai-moi-an-toan.htm',
-                sourceName: 'Tuổi Trẻ',
-                channel: 'press',
-                tier: 1,
-                sentiment: 'negative',
-                publishedDate: '2026-12-10',
-                alreadyLinked: false,
-              },
-              {
-                id: 'm-new-xss',
-                title: 'Bài chứa URL độc hại',
-                url: 'javascript:alert(1)',
-                sourceName: 'Unknown',
-                channel: 'social',
-                tier: 2,
-                sentiment: null,
-                publishedDate: '2026-12-10',
-                alreadyLinked: false,
-              },
-            ],
-          },
-        },
-        {
-          id: 'draft-chk-pr',
-          kind: 'checklist_action',
-          checklistItemId: 'chk-pr',
-          createdAt: '2026-12-10T09:31:00+07:00',
-          data: {
-            kind: 'create_watchlist',
-            checklistItemId: 'chk-pr',
-            dept: 'Truyền thông PR',
-            title: 'Đã kích hoạt Watchlist: Bám sát Cáp treo',
-            summary: 'Đã tạo bộ từ khóa bám sát.',
-            contentMarkdown: 'Watchlist active',
-            copyText: 'Watchlist active',
-            watchlistCreated: {
-              id: 'case-wl-1',
-              name: 'Bám sát: Cáp treo',
-              keywords: ['Cáp treo', 'Hòn Thơm'],
-              fetchedCount: 5,
-              insertedCount: 2,
-            },
-            generatedAt: '2026-12-10T09:31:00+07:00',
-          },
-        },
-        {
-          id: 'draft-chk-cs',
-          kind: 'checklist_action',
-          checklistItemId: 'chk-cs',
-          createdAt: '2026-12-10T09:32:00+07:00',
-          data: {
-            kind: 'cskh_faq',
-            checklistItemId: 'chk-cs',
-            dept: 'CSKH / Social Care',
-            title: 'Bộ FAQ tổng đài',
-            summary: '5 câu hỏi nhanh cho tổng đài.',
-            contentMarkdown: 'Q1: Hỏi?\nA1: Đáp.',
-            copyText: 'Q1: Hỏi?\nA1: Đáp.',
-            faqItems: [{ question: 'Thời gian chờ bao lâu?', answer: 'Đang tối ưu điều phối tại nhà ga.' }],
-            generatedAt: '2026-12-10T09:32:00+07:00',
-          },
-        },
-      ],
-    }
+    const cluster = SAMPLE_OVERVIEW.clusters[0]!
+    const mentions = [
+      { ...SAMPLE_MENTION, id: 'm-a', publishedAt: '2026-12-08T09:00:00+07:00', publishedDate: '2026-12-08' },
+      { ...SAMPLE_MENTION, id: 'm-b', publishedAt: '2026-12-09T10:30:00+07:00', publishedDate: '2026-12-09' },
+    ]
+    const withIds = { ...cluster, mentionIds: ['m-a', 'm-b'], articleCount: 2 }
+    const model = buildClusterQuickView(withIds, mentions)
+    expect(model.articles.map((m) => m.id)).toEqual(['m-b', 'm-a'])
+    expect(model.byDay.map((d) => d.date)).toEqual(['2026-12-08', '2026-12-09'])
+    expect(model.firstAt).toBe('2026-12-08T09:00:00+07:00')
+    expect(model.latestAt).toBe('2026-12-09T10:30:00+07:00')
 
     const html = renderToStaticMarkup(
-      h(ActionsTab, {
-        initialBranch: 'crisis',
-        initialStep: 'press',
-        initialCases: [hydratedCase],
-        initialMentions: [SAMPLE_MENTION],
-      }),
+      h(ClusterQuickView, { cluster: withIds, mentions, onClose: () => {} }),
     )
+    expect(html).toContain('role="dialog"')
+    expect(html).toContain('Xem nhanh cụm sự vụ')
+    expect(html).toContain('Tóm tắt diễn biến')
+    expect(html).toContain('gaip-qv-bars')
+    expect(html).toContain('gaip-qv-timeline')
+    expect(html).toContain('target="_blank"')
+    for (const btn of ['Mở trong Chat', 'Sao chép tóm tắt', 'Xem trước Webhook', 'Gửi cảnh báo Webhook']) {
+      expect(html).toContain(btn)
+    }
+    for (const gone of ['<select', 'Người phụ trách', 'Checklist', 'Xóa hồ sơ', 'Đóng hồ sơ', 'Tạo Hồ sơ', 'Chốt quyết định']) {
+      expect(html).not.toContain(gone)
+    }
 
-    expect(html).toContain('Quét độ lan truyền')
-    expect(html).toContain('Radar Độ lan truyền vụ việc')
-    expect(html).toContain('Đang bùng phát')
-    expect(html).toContain('+ Gắn 2 bài mới vào Hồ sơ này')
-    expect(html).toContain('https://tuoitre.vn/bai-moi-an-toan.htm')
-    // Must never render javascript: hrefs
-    expect(html).not.toContain('javascript:alert(1)')
+    const digest = buildQuickViewDigest(model)
+    expect(digest).toContain(model.title)
+    expect(digest).toContain('Bài báo gốc:')
+    const prompt = buildQuickViewChatPrompt(model)
+    expect(prompt).toContain('Tóm tắt:')
+    expect(prompt).toContain('Bài báo gốc:')
+    expect(prompt).toContain('phát ngôn')
+  })
 
-    // The checklist actions (watchlist, FAQ) live in step 5.
-    const closeHtml = renderToStaticMarkup(
-      h(ActionsTab, {
-        initialBranch: 'crisis',
-        initialStep: 'close',
-        initialCases: [hydratedCase],
-        initialMentions: [SAMPLE_MENTION],
-      }),
-    )
-    expect(closeHtml).toContain('+ Bám từ khóa vụ này')
-    expect(closeHtml).toContain('Sinh FAQ tổng đài')
+  it('shows exactly 3 dashboard tabs and no legacy actions tab', () => {
+    const html = renderToStaticMarkup(React.createElement(SocialListeningDashboard, { initialTab: 'overview' }))
+    expect(html.match(/role="tab"/g)).toHaveLength(3)
+    for (const label of ['Tổng quan &amp; Luồng tin', 'Báo cáo Lãnh đạo &amp; Định kỳ', 'Từ khóa, Nguồn &amp; Cảnh báo']) {
+      expect(html).toContain(label)
+    }
+    expect(html).not.toContain('Xử lý Sự vụ')
+    expect(html).not.toContain('Social Care')
   })
 
   it('formats Vietnam date+time deterministically under TZ=UTC and sorts mentions cleanly across all 4 modes', () => {
@@ -1505,21 +1232,7 @@ describe('lib/client.js bundle & slot registration tests', () => {
     expect(ovPopulatedHtml).toContain('gaip-stagger-item')
     expect(ovPopulatedHtml).toContain('82/100')
 
-    // 4. ActionsTab animated checklist, branch transition, and CrisisAlertToast / OpenCasesBadge
-    const actHtml = renderToStaticMarkup(
-      h(ActionsTab, {
-        initialBranch: 'crisis',
-        initialStep: 'close',
-        initialCases: [SAMPLE_CASE],
-        initialMentions: [SAMPLE_MENTION],
-      }),
-    )
-    expect(actHtml).toContain('gaip-tab-panel')
-    expect(actHtml).toContain('gaip-checklist-item')
-    expect(actHtml).toContain('gaip-check-box')
-    expect(actHtml).toContain('gaip-check-tick')
-    expect(actHtml).toContain('gaip-check-text')
-
+    // 4. Tab panels and CrisisAlertToast
     const repHtml = renderToStaticMarkup(h(ReportTab, { initialReport: SAMPLE_REPORT }))
     expect(repHtml).toContain('gaip-tab-panel')
 
@@ -1527,10 +1240,6 @@ describe('lib/client.js bundle & slot registration tests', () => {
       h(SourcesTab, { initialWatchlists: [SAMPLE_WATCHLIST] }),
     )
     expect(srcHtml).toContain('Phú Quốc &amp; APEC 2027')
-
-    const badgeHtml = renderToStaticMarkup(h(OpenCasesBadge, { initialCount: 3 }))
-    expect(badgeHtml).toContain('gaip-crisis-beacon')
-    expect(badgeHtml).toContain('3')
 
     const dashboardHtml = renderToStaticMarkup(h(SocialListeningDashboard, { initialTab: 'overview' }))
     expect(dashboardHtml).toContain('gaip-tab-panel')
@@ -1570,45 +1279,8 @@ describe('lib/client.js bundle & slot registration tests', () => {
     expect(ovHtml).toContain('gaip-sl-sentiment-bar')
     expect(ovHtml).toContain('gaip-sentiment-seg')
 
-    // 3. ActionsTab Spread Radar formats scannedAt via formatVnDateTime and avoids hardcoded Light-only hex colors
-    const radarCase: IncidentCase = {
-      ...SAMPLE_CASE,
-      drafts: [
-        {
-          id: 'draft-radar-v041',
-          kind: 'spread_radar',
-          createdAt: '2026-12-11T08:27:00.000Z',
-          data: {
-            caseId: SAMPLE_CASE.id,
-            scannedAt: '2026-12-11T08:27:00.000Z',
-            keywordsUsed: ['Phú Quốc'],
-            totalRelated: 2,
-            alreadyLinkedCount: 1,
-            newlyDiscoveredCount: 1,
-            tierBreakdown: { tier1: 1, tier2: 1, tier3: 0 },
-            channelBreakdown: { press: 2, social: 0 },
-            trend: 'rising',
-            trendReason: 'Tăng nhẹ trên báo chí.',
-            matchedMentions: [],
-          },
-        },
-      ],
-    }
-    const actRadarHtml = renderToStaticMarkup(
-      h(ActionsTab, {
-        initialBranch: 'crisis',
-        initialStep: 'press',
-        initialCases: [radarCase],
-        initialMentions: [SAMPLE_MENTION],
-      }),
-    )
-    expect(actRadarHtml).toContain('Quét lúc 11/12/2026 · 15:27')
-    expect(actRadarHtml).not.toContain('2026-12-11T08:27')
-
-    const actionsSrc = readFileSync(resolve(import.meta.dirname, '../src/client/tabs/ActionsTab.tsx'), 'utf8')
-    const configSrc = readFileSync(resolve(import.meta.dirname, '../src/client/slots/ConfigForm.tsx'), 'utf8')
+        const configSrc = readFileSync(resolve(import.meta.dirname, '../src/client/slots/ConfigForm.tsx'), 'utf8')
     for (const hex of ['#b45309', '#b91c1c', '#047857', '#c2410c', '#475569']) {
-      expect(actionsSrc).not.toContain(hex)
       expect(configSrc).not.toContain(hex)
     }
 

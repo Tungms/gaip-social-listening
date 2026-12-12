@@ -14,7 +14,6 @@ import type {
 import {
   deleteMentions,
   fetchOverview,
-  mutateCase,
   runAiAction,
   saveLabelOverride,
   triggerFetchMentions,
@@ -25,13 +24,17 @@ import { AiWorking, ChangeBadge, Reveal, slideDirection, type SlideDirection } f
 import { DailyTrendChart, SentimentBreakdownBar } from '../components/Charts.tsx'
 import { AnimatedNumber, DashboardSkeleton, SpinnerIcon } from '../components/Motion.tsx'
 import { ListSkeleton } from '../components/Skeletons.tsx'
-import type { ActionNavigationTarget, ClientContext } from '../types.ts'
+import {
+  buildClusterQuickView,
+  buildQuickViewChatPrompt,
+  ClusterQuickView,
+} from '../components/ClusterQuickView.tsx'
+import type { ClientContext } from '../types.ts'
 import {
   CRISIS_BADGE,
   formatNumber,
   formatVnDate,
   formatVnDateTime,
-  HANDLED_STATUS_LABEL,
   MENTION_SORT_LABELS,
   openInChat,
   safeHttpUrl,
@@ -46,8 +49,6 @@ export interface OverviewTabProps {
   ctx?: ClientContext
   initialData?: OverviewResponse | null
   initialError?: string | null
-  onNavigateAction?: (target: ActionNavigationTarget) => void
-  onOpenCasesChange?: (count: number) => void
 }
 
 interface OverrideDraft {
@@ -60,35 +61,30 @@ interface OverrideDraft {
   note: string
 }
 
-export interface ActionRoutingInput {
-  sentiment?: Sentiment | null
-  crisisLevel: CrisisLevel
-  channel?: ChannelType
-  channels?: readonly ChannelType[]
-  socialCareTag?: SocialCareTag
+export type QuickGroup = 'all' | 'risk' | 'customer' | 'positive'
+
+export const QUICK_GROUP_LABEL: Record<QuickGroup, string> = {
+  all: 'Tất cả',
+  risk: 'Rủi ro',
+  customer: 'Phản hồi khách',
+  positive: 'Tích cực',
 }
 
-export function isCrisisCandidate(item: ActionRoutingInput): boolean {
-  return (
-    item.sentiment === 'negative' ||
-    item.crisisLevel >= 1 ||
-    item.socialCareTag === 'rumor' ||
-    item.socialCareTag === 'seeding_suspect'
-  )
-}
-
-export function isSocialCareCandidate(item: ActionRoutingInput): boolean {
-  return (
-    item.channel === 'social' ||
-    Boolean(item.channels?.includes('social')) ||
-    item.socialCareTag === 'real_customer' ||
-    item.socialCareTag === 'seeding_suspect' ||
-    item.socialCareTag === 'rumor'
-  )
-}
-
-export function isPositiveOpportunity(item: ActionRoutingInput): boolean {
-  return item.sentiment === 'positive' && item.crisisLevel === 0
+/** Client-side shortcut filter for the detailed feed; no server round trip. */
+export function matchesQuickGroup(
+  m: Pick<MentionWithOverride, 'sentiment' | 'crisisLevel' | 'socialCareTag'>,
+  group: QuickGroup,
+): boolean {
+  switch (group) {
+    case 'risk':
+      return m.crisisLevel >= 1 || m.sentiment === 'negative'
+    case 'customer':
+      return m.socialCareTag === 'real_customer'
+    case 'positive':
+      return m.sentiment === 'positive'
+    default:
+      return true
+  }
 }
 
 export function buildContentExcerpt(
@@ -110,20 +106,6 @@ export function buildContentExcerpt(
   const lastSpace = sliced.lastIndexOf(' ')
   const cut = lastSpace > maxLen * 0.6 ? sliced.slice(0, lastSpace) : sliced
   return `${cut.trimEnd()}…`
-}
-
-function buildClusterChatPrompt(cluster: OverviewClusterSummary): string {
-  const safeUrl = safeHttpUrl(cluster.topUrl)
-  const channels = cluster.channels.map((c) => (c === 'press' ? 'Báo chí' : 'Mạng xã hội')).join(', ')
-  return [
-    `Phân tích chi tiết cụm sự vụ Lắng nghe MXH & Báo chí: "${safeText(cluster.title)}"`,
-    `- Cấp độ: ${CRISIS_BADGE[cluster.crisisLevel].label} | Số bài: ${cluster.articleCount} | Kênh: ${channels || 'Đa kênh'} | Ngày: ${safeText(cluster.publishedDate)}`,
-    `- Nguồn tiêu biểu: ${safeText(cluster.topPublisher)}${safeUrl ? ` (${safeUrl})` : ''}`,
-    cluster.summary ? `- Tóm tắt: ${cluster.summary}` : '',
-    'Hãy đối chiếu dữ liệu sự vụ liên quan Phú Quốc / APEC và đề xuất: (1) Đánh giá rủi ro truyền thông, (2) Holding Statement & Q&A chuẩn, (3) Kịch bản phản hồi MXH hoặc cơ hội PR phù hợp.',
-  ]
-    .filter(Boolean)
-    .join('\n')
 }
 
 function buildMentionChatPrompt(m: MentionWithOverride): string {
@@ -150,8 +132,6 @@ export function OverviewTab({
   ctx,
   initialData,
   initialError,
-  onNavigateAction,
-  onOpenCasesChange,
 }: OverviewTabProps): React.ReactElement {
   const [data, setData] = useState<OverviewResponse | null>(initialData ?? null)
   const [loading, setLoading] = useState<boolean>(initialData === undefined && !initialError)
@@ -172,6 +152,8 @@ export function OverviewTab({
   const [confirmDeleteMentionId, setConfirmDeleteMentionId] = useState<string | null>(null)
   const [hotspotsCollapsed, setHotspotsCollapsed] = useState<boolean>(false)
   const [showAllClusters, setShowAllClusters] = useState<boolean>(false)
+  const [quickViewClusterId, setQuickViewClusterId] = useState<string | null>(null)
+  const [quickGroup, setQuickGroup] = useState<QuickGroup>('all')
   const detailFeedRef = useRef<HTMLDivElement | null>(null)
   const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE)
   const feedKey = JSON.stringify([
@@ -182,6 +164,7 @@ export function OverviewTab({
     onlyRelevant,
     search,
     sortBy,
+    quickGroup,
     pageSize,
   ])
   const [pageState, setPageState] = useState({ feedKey, page: 1 })
@@ -207,7 +190,6 @@ export function OverviewTab({
       try {
         const res = await fetchOverview(currentQuery, signal)
         setData(res)
-        onOpenCasesChange?.(res.openCasesCount)
       } catch (err) {
         if (signal?.aborted) return
         setError(err instanceof Error ? err.message : 'Không thể tải dữ liệu tổng quan.')
@@ -216,7 +198,7 @@ export function OverviewTab({
         if (!signal?.aborted) setLoading(false)
       }
     },
-    [currentQuery, onOpenCasesChange],
+    [currentQuery],
   )
 
   useEffect(() => {
@@ -274,62 +256,6 @@ export function OverviewTab({
     const res = openInChat(ctx, prompt)
     if (!res.ok) {
       setNotice({ tone: 'error', text: res.message })
-    }
-  }
-
-  const handleCreateCaseFromCluster = async (cluster: OverviewClusterSummary) => {
-    setBusyAction(`case-${cluster.clusterId}`)
-    setNotice(null)
-    try {
-      const severity = Math.max(1, cluster.crisisLevel || 1) as CrisisLevel
-      const res = await mutateCase({
-        action: 'create',
-        title: cluster.title,
-        clusterId: cluster.clusterId,
-        mentionIds: cluster.mentionIds,
-        severity,
-        summary: cluster.summary ?? `Cụm ${cluster.articleCount} bài từ ${cluster.topPublisher}.`,
-      })
-      setNotice({ tone: 'ok', text: `Đã tạo Hồ sơ Khủng hoảng cho "${cluster.title}".` })
-      await loadData()
-      onNavigateAction?.({
-        branch: 'crisis',
-        caseId: res.case?.id,
-        clusterId: cluster.clusterId,
-      })
-    } catch (err) {
-      setNotice({
-        tone: 'error',
-        text: err instanceof Error ? err.message : 'Không thể tạo Hồ sơ Khủng hoảng.',
-      })
-    } finally {
-      setBusyAction(null)
-    }
-  }
-
-  const handleCreateCaseFromMention = async (m: MentionWithOverride) => {
-    setBusyAction(`case-${m.id}`)
-    setNotice(null)
-    try {
-      const severity = Math.max(1, m.crisisLevel || 1) as CrisisLevel
-      const res = await mutateCase({
-        action: 'create',
-        title: m.title,
-        clusterId: m.eventClusterId ?? undefined,
-        mentionIds: [m.id],
-        severity,
-        summary: m.summary ?? `Bài viết từ ${m.publisher} (${formatVnDate(m.publishedDate)}).`,
-      })
-      setNotice({ tone: 'ok', text: `Đã tạo Hồ sơ Khủng hoảng từ bài "${m.title}".` })
-      await loadData()
-      onNavigateAction?.({ branch: 'crisis', caseId: res.case?.id, mentionId: m.id })
-    } catch (err) {
-      setNotice({
-        tone: 'error',
-        text: err instanceof Error ? err.message : 'Không thể tạo Hồ sơ Khủng hoảng.',
-      })
-    } finally {
-      setBusyAction(null)
     }
   }
 
@@ -409,7 +335,10 @@ export function OverviewTab({
   const mentions = data?.mentions ?? []
   const clusters = data?.clusters ?? []
   const highCrisisMentions = mentions.filter((m) => m.crisisLevel >= 2).length
-  const sortedMentions = useMemo(() => sortMentions(mentions, sortBy), [mentions, sortBy])
+  const sortedMentions = useMemo(
+    () => sortMentions(mentions.filter((m) => matchesQuickGroup(m, quickGroup)), sortBy),
+    [mentions, sortBy, quickGroup],
+  )
   const riskSpotlight = useMemo(
     () =>
       sortMentions(
@@ -433,17 +362,6 @@ export function OverviewTab({
       detailFeedRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' })
     }
   }
-
-  const caseIdByMentionId = useMemo(() => {
-    const map = new Map<string, string>()
-    for (const cl of clusters) {
-      if (!cl.caseId) continue
-      for (const mid of cl.mentionIds) {
-        if (!map.has(mid)) map.set(mid, cl.caseId)
-      }
-    }
-    return map
-  }, [clusters])
 
   const { unifiedClusters, riskCount, hasHighRisk, latestPublishedAtByClusterId } = useMemo(() => {
     const mentionById = new Map<string, MentionWithOverride>()
@@ -521,7 +439,6 @@ export function OverviewTab({
         topPublisher: m.publisher,
         mentionIds: [m.id],
         engagementTotal: m.engagementTotal,
-        caseId: caseIdByMentionId.get(m.id),
       }
       syntheticByClusterId.set(syntheticClusterId, created)
       dedupedRisk.push(created)
@@ -548,7 +465,12 @@ export function OverviewTab({
       hasHighRisk: dedupedRisk.some((cl) => cl.crisisLevel >= 2),
       latestPublishedAtByClusterId: latestMap,
     }
-  }, [clusters, mentions, riskSpotlight, caseIdByMentionId])
+  }, [clusters, mentions, riskSpotlight])
+
+  const quickViewCluster = quickViewClusterId
+    ? (unifiedClusters.find((cl) => cl.clusterId === quickViewClusterId) ?? null)
+    : null
+  const hotspotCount = unifiedClusters.filter((cl) => cl.crisisLevel >= 2).length
 
   const handleFilterAllRisks = () => {
     const hasCrisisLevel = riskSpotlight.some((m) => m.crisisLevel >= 1)
@@ -688,17 +610,14 @@ export function OverviewTab({
             </div>
 
             <div className="gaip-sl-card">
-              <div className="gaip-sl-kpi-label">Sự vụ cấp cao đang mở</div>
+              <div className="gaip-sl-kpi-label">Điểm nóng cần lưu ý</div>
               <div
                 className="gaip-sl-kpi-value"
-                style={{
-                  color:
-                    (kpis?.openHighCrisisCases ?? 0) > 0 ? 'var(--sl-danger)' : 'var(--sl-ok)',
-                }}
+                style={{ color: hotspotCount > 0 ? 'var(--sl-danger)' : 'var(--sl-ok)' }}
               >
-                <AnimatedNumber value={kpis?.openHighCrisisCases ?? 0} />
+                <AnimatedNumber value={hotspotCount} />
               </div>
-              <div className="gaip-sl-kpi-hint">Hồ sơ Cấp 2–3 chưa khép lại</div>
+              <div className="gaip-sl-kpi-hint">Cụm/tin rủi ro Cấp 2–3 trong kỳ</div>
             </div>
 
             <div className="gaip-sl-card">
@@ -940,77 +859,17 @@ export function OverviewTab({
                     ) : null}
 
                     <div className="gaip-sl-actions-row">
-                      {cluster.caseId ? (
-                        <button
-                          type="button"
-                          className="gaip-sl-btn gaip-sl-btn-sm"
-                          onClick={() =>
-                            onNavigateAction?.({
-                              branch: 'crisis',
-                              caseId: cluster.caseId,
-                              clusterId: cluster.clusterId,
-                            })
-                          }
-                        >
-                          Xem Hồ sơ
-                        </button>
-                      ) : isCrisisCandidate({
-                          sentiment: cluster.sentiment,
-                          crisisLevel: cluster.crisisLevel,
-                          channels: cluster.channels,
-                        }) ? (
-                        <button
-                          type="button"
-                          className="gaip-sl-btn gaip-sl-btn-danger gaip-sl-btn-sm"
-                          disabled={busyAction !== null}
-                          onClick={() => {
-                            void handleCreateCaseFromCluster(cluster)
-                          }}
-                        >
-                          Tạo Hồ sơ Khủng hoảng
-                        </button>
-                      ) : null}
-                      {isPositiveOpportunity({
-                        sentiment: cluster.sentiment,
-                        crisisLevel: cluster.crisisLevel,
-                        channels: cluster.channels,
-                      }) ? (
-                        <button
-                          type="button"
-                          className="gaip-sl-btn gaip-sl-btn-sm"
-                          onClick={() =>
-                            onNavigateAction?.({
-                              branch: 'opportunity',
-                              clusterId: cluster.clusterId,
-                            })
-                          }
-                        >
-                          Sinh gói PR &amp; Video
-                        </button>
-                      ) : null}
-                      {isSocialCareCandidate({
-                        sentiment: cluster.sentiment,
-                        crisisLevel: cluster.crisisLevel,
-                        channels: cluster.channels,
-                      }) ? (
-                        <button
-                          type="button"
-                          className="gaip-sl-btn gaip-sl-btn-sm"
-                          onClick={() =>
-                            onNavigateAction?.({
-                              branch: 'social_care',
-                              clusterId: cluster.clusterId,
-                              mentionId: cluster.mentionIds[0],
-                            })
-                          }
-                        >
-                          Soạn Reply MXH
-                        </button>
-                      ) : null}
+                      <button
+                        type="button"
+                        className="gaip-sl-btn gaip-sl-btn-sm gaip-sl-btn-primary"
+                        onClick={() => setQuickViewClusterId(cluster.clusterId)}
+                      >
+                        Xem nhanh
+                      </button>
                       <button
                         type="button"
                         className="gaip-sl-btn gaip-sl-btn-sm"
-                        onClick={() => handleOpenChat(buildClusterChatPrompt(cluster))}
+                        onClick={() => handleOpenChat(buildQuickViewChatPrompt(buildClusterQuickView(cluster, mentions)))}
                       >
                         Mở trong Chat
                       </button>
@@ -1055,6 +914,20 @@ export function OverviewTab({
             </span>
           </div>
           <span className="gaip-sl-muted">Chỉnh nhãn AI trực tiếp tại chỗ (Human-in-the-loop)</span>
+        </div>
+
+        <div className="gaip-sl-actions-row" role="group" aria-label="Lọc nhanh nhóm tin">
+          {(Object.keys(QUICK_GROUP_LABEL) as QuickGroup[]).map((g) => (
+            <button
+              key={g}
+              type="button"
+              className={`gaip-sl-btn gaip-sl-btn-sm${quickGroup === g ? ' gaip-sl-btn-primary' : ''}`}
+              aria-pressed={quickGroup === g}
+              onClick={() => setQuickGroup(g)}
+            >
+              {QUICK_GROUP_LABEL[g]}
+            </button>
+          ))}
         </div>
 
         {sortedMentions.length === 0 && loading ? (
@@ -1182,69 +1055,6 @@ export function OverviewTab({
                     >
                       {isEditing ? 'Đóng chỉnh nhãn' : 'Chỉnh nhãn AI'}
                     </button>
-                    {caseIdByMentionId.has(m.id) ? (
-                      <button
-                        type="button"
-                        className="gaip-sl-btn gaip-sl-btn-sm"
-                        onClick={() =>
-                          onNavigateAction?.({
-                            branch: 'crisis',
-                            caseId: caseIdByMentionId.get(m.id),
-                            mentionId: m.id,
-                          })
-                        }
-                      >
-                        Xem Hồ sơ
-                      </button>
-                    ) : isCrisisCandidate({
-                        sentiment: m.sentiment,
-                        crisisLevel: m.crisisLevel,
-                        channel: m.channelType,
-                        socialCareTag: m.socialCareTag,
-                      }) ? (
-                      <button
-                        type="button"
-                        className="gaip-sl-btn gaip-sl-btn-danger gaip-sl-btn-sm"
-                        disabled={busyAction !== null}
-                        onClick={() => {
-                          void handleCreateCaseFromMention(m)
-                        }}
-                      >
-                        Tạo Hồ sơ Khủng hoảng
-                      </button>
-                    ) : null}
-                    {isPositiveOpportunity({
-                      sentiment: m.sentiment,
-                      crisisLevel: m.crisisLevel,
-                      channel: m.channelType,
-                      socialCareTag: m.socialCareTag,
-                    }) ? (
-                      <button
-                        type="button"
-                        className="gaip-sl-btn gaip-sl-btn-sm"
-                        onClick={() =>
-                          onNavigateAction?.({ branch: 'opportunity', mentionId: m.id })
-                        }
-                      >
-                        Sinh gói PR &amp; Video
-                      </button>
-                    ) : null}
-                    {isSocialCareCandidate({
-                      sentiment: m.sentiment,
-                      crisisLevel: m.crisisLevel,
-                      channel: m.channelType,
-                      socialCareTag: m.socialCareTag,
-                    }) ? (
-                      <button
-                        type="button"
-                        className="gaip-sl-btn gaip-sl-btn-sm"
-                        onClick={() =>
-                          onNavigateAction?.({ branch: 'social_care', mentionId: m.id })
-                        }
-                      >
-                        Soạn Reply MXH
-                      </button>
-                    ) : null}
                     <button
                       type="button"
                       className="gaip-sl-btn gaip-sl-btn-sm"
@@ -1306,24 +1116,6 @@ export function OverviewTab({
                           <option value="real_customer">Khách thật</option>
                           <option value="seeding_suspect">Nghi Seeding</option>
                           <option value="rumor">Tin đồn / Chưa kiểm chứng</option>
-                        </select>
-
-                        <select
-                          aria-label="Trạng thái xử lý"
-                          className="gaip-sl-select gaip-sl-select-sm"
-                          value={overrideDraft.handledStatus}
-                          onChange={(e) =>
-                            setOverrideDraft({
-                              ...overrideDraft,
-                              handledStatus: e.target.value as HandledStatus,
-                            })
-                          }
-                        >
-                          {(Object.keys(HANDLED_STATUS_LABEL) as HandledStatus[]).map((st) => (
-                            <option key={st} value={st}>
-                              {HANDLED_STATUS_LABEL[st]}
-                            </option>
-                          ))}
                         </select>
 
                         <label className="gaip-sl-checkbox-label">
@@ -1426,6 +1218,15 @@ export function OverviewTab({
           />
         ) : null}
       </div>
+      ) : null}
+
+      {quickViewCluster ? (
+        <ClusterQuickView
+          cluster={quickViewCluster}
+          mentions={mentions}
+          ctx={ctx}
+          onClose={() => setQuickViewClusterId(null)}
+        />
       ) : null}
     </div>
   )

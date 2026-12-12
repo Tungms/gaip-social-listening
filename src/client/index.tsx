@@ -1,22 +1,14 @@
-import React, { useCallback, useEffect, useState } from 'react'
-import { fetchCases } from './api.ts'
+import React, { useState } from 'react'
 import { createConfigComponent } from './slots/ConfigForm.tsx'
-import { ChangeBadge, slideDirection, SlideIndicator, type SlideDirection } from './components/Transitions.tsx'
+import { slideDirection, SlideIndicator, type SlideDirection } from './components/Transitions.tsx'
 import { CrisisAlertToast } from './slots/CrisisToast.tsx'
 import { DailyPressReportCard, QueryMentionsCard } from './slots/ToolCards.tsx'
 import { mountDashboardStyles } from './styles.ts'
-import { ActionsTab } from './tabs/ActionsTab.tsx'
 import { OverviewTab } from './tabs/OverviewTab.tsx'
 import { ReportTab } from './tabs/ReportTab.tsx'
 import { SourcesTab } from './tabs/SourcesTab.tsx'
-import type { ActionNavigationTarget, ClientContext, DashboardTabId } from './types.ts'
-import {
-  isEnglishLocale,
-  notifyOpenCasesCount,
-  PANEL_ID,
-  PKG_NAME,
-  subscribeOpenCasesCount,
-} from './utils.ts'
+import type { ClientContext, DashboardTabId } from './types.ts'
+import { isEnglishLocale, PANEL_ID, PKG_NAME } from './utils.ts'
 
 export const inject = ['slots', 'remote', 'remote.credentials'] as const
 
@@ -40,7 +32,12 @@ export { DASHBOARD_CSS } from './styles.ts'
 export { ConfigEditorView, ConfigSummaryView, createConfigComponent } from './slots/ConfigForm.tsx'
 export { CrisisAlertToast } from './slots/CrisisToast.tsx'
 export { DailyPressReportCard, QueryMentionsCard } from './slots/ToolCards.tsx'
-export { ActionsTab, resolveChecklistAction } from './tabs/ActionsTab.tsx'
+export {
+  buildClusterQuickView,
+  buildQuickViewChatPrompt,
+  buildQuickViewDigest,
+  ClusterQuickView,
+} from './components/ClusterQuickView.tsx'
 export { OverviewTab } from './tabs/OverviewTab.tsx'
 export { ReportTab } from './tabs/ReportTab.tsx'
 export { SourcesTab } from './tabs/SourcesTab.tsx'
@@ -83,55 +80,6 @@ export function RadarNavIcon({
   )
 }
 
-export interface OpenCasesBadgeProps {
-  wide?: boolean
-  active?: boolean
-  initialCount?: number
-}
-
-export function OpenCasesBadge({ initialCount }: OpenCasesBadgeProps): React.ReactElement | null {
-  const [count, setCount] = useState<number>(initialCount ?? 0)
-
-  useEffect(() => {
-    if (initialCount !== undefined) return undefined
-    const unsubscribe = subscribeOpenCasesCount(setCount)
-    const ac = new AbortController()
-    const load = async () => {
-      try {
-        const list = await fetchCases(ac.signal)
-        const openHigh = list.filter((c) => c.status !== 'resolved' && c.severity >= 2).length
-        setCount(openHigh)
-      } catch (_err) {
-        // Silent ignore when sidebar badge polls before backend is ready
-      }
-    }
-    void load()
-    const timer =
-      typeof setInterval === 'function'
-        ? setInterval(() => {
-            void load()
-          }, 60000)
-        : undefined
-    return () => {
-      unsubscribe()
-      ac.abort()
-      if (timer !== undefined) clearInterval(timer)
-    }
-  }, [initialCount])
-
-  if (count <= 0) return null
-
-  return (
-    <span
-      className="gaip-sl-sidebar-badge gaip-crisis-beacon"
-      title={`${count} sự vụ cấp cao đang mở`}
-      aria-label={`${count} sự vụ cấp cao đang mở`}
-    >
-      {count > 99 ? '99+' : count}
-    </span>
-  )
-}
-
 export interface SocialListeningDashboardProps {
   ctx?: ClientContext
   initialTab?: DashboardTabId
@@ -142,30 +90,12 @@ export function SocialListeningDashboard({
   initialTab = 'overview',
 }: SocialListeningDashboardProps): React.ReactElement {
   const [activeTab, setActiveTab] = useState<DashboardTabId>(initialTab)
-  const [actionTarget, setActionTarget] = useState<ActionNavigationTarget | null>(null)
-  const [openCasesCount, setOpenCasesCount] = useState<number>(0)
   const [direction, setDirection] = useState<SlideDirection>('forward')
 
-  const handleOpenCasesChange = useCallback((count: number) => {
-    setOpenCasesCount(count)
-    notifyOpenCasesCount(count)
-  }, [])
-
-  const handleNavigateAction = useCallback((target: ActionNavigationTarget) => {
-    setActionTarget(target)
-    setDirection('forward')
-    setActiveTab('actions')
-  }, [])
-
-  const tabs: Array<{ id: DashboardTabId; label: string; badge?: number }> = [
+  const tabs: Array<{ id: DashboardTabId; label: string }> = [
     { id: 'overview', label: 'Tổng quan & Luồng tin' },
-    {
-      id: 'actions',
-      label: 'Xử lý Sự vụ & Tương tác MXH',
-      badge: openCasesCount > 0 ? openCasesCount : undefined,
-    },
-    { id: 'report', label: 'Báo cáo Lãnh đạo & Quý' },
-    { id: 'sources', label: 'Từ khóa, Nguồn & Khóa API' },
+    { id: 'report', label: 'Báo cáo Lãnh đạo & Định kỳ' },
+    { id: 'sources', label: 'Từ khóa, Nguồn & Cảnh báo' },
   ]
 
   const selectTab = (next: DashboardTabId) => {
@@ -185,7 +115,7 @@ export function SocialListeningDashboard({
           <div className="gaip-sl-title-group">
             <h1 className="gaip-sl-title">Trung tâm Lắng nghe Mạng xã hội &amp; Báo chí</h1>
             <span className="gaip-sl-subtitle">
-              Theo dõi dư luận Phú Quốc &amp; APEC theo thời gian thực · Xử lý khủng hoảng, Social Care &amp; Cơ hội PR trên GenAI Platform
+              Tổng hợp, lọc nhiễu, báo cáo &amp; cảnh báo dư luận Phú Quốc &amp; APEC trên báo chí và mạng xã hội
             </span>
           </div>
         </div>
@@ -206,32 +136,13 @@ export function SocialListeningDashboard({
               onClick={() => selectTab(tab.id)}
             >
               <span>{tab.label}</span>
-              {tab.badge ? (
-                <ChangeBadge value={tab.badge}>
-                  <span className="gaip-sl-sidebar-badge gaip-crisis-beacon">{tab.badge}</span>
-                </ChangeBadge>
-              ) : null}
             </button>
           ))}
           <SlideIndicator variant="line" />
         </div>
 
         <div key={activeTab} className="gaip-tab-panel" data-dir={direction}>
-          {activeTab === 'overview' ? (
-            <OverviewTab
-              ctx={ctx}
-              onNavigateAction={handleNavigateAction}
-              onOpenCasesChange={handleOpenCasesChange}
-            />
-          ) : null}
-
-          {activeTab === 'actions' ? (
-            <ActionsTab
-              ctx={ctx}
-              navigationTarget={actionTarget}
-              onOpenCasesChange={handleOpenCasesChange}
-            />
-          ) : null}
+          {activeTab === 'overview' ? <OverviewTab ctx={ctx} /> : null}
 
           {activeTab === 'report' ? <ReportTab ctx={ctx} /> : null}
 
@@ -272,16 +183,6 @@ export function apply(ctx: ClientContext): void {
         label: () => (isEnglishLocale(ctx) ? 'Social Listening' : 'Lắng nghe MXH'),
       },
       RadarNavIcon,
-    ),
-  )
-
-  ctx.slots.inject('sidebar.panellist.trailing', () =>
-    ctx.slots.register(
-      {
-        name: 'sidebar.panellist.trailing',
-        id: PANEL_ID,
-      },
-      OpenCasesBadge,
     ),
   )
 

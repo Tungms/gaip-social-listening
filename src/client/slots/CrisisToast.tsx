@@ -109,7 +109,7 @@ export function CrisisAlertToast({
           <span className="gaip-sl-muted" style={{ fontSize: '11px' }}>Cảnh báo khủng hoảng mới</span>
         </div>
 
-        <strong style={{ fontSize: '13px' }}>{safeText(activeAlert.title, 'Sự vụ cần xử lý ngay')}</strong>
+        <strong style={{ fontSize: '13px' }}>{safeText(activeAlert.title, 'Điểm nóng cần lưu ý')}</strong>
         <div style={{ fontSize: '12px' }}>
           {formatIsoDatesInText(safeText(activeAlert.summary, 'Phát hiện cụm bài tiêu cực bất thường cần đội Marcom xác minh.'))}
         </div>
@@ -127,7 +127,7 @@ export function CrisisAlertToast({
             className="gaip-sl-btn gaip-sl-btn-primary gaip-sl-btn-sm"
             onClick={handleOpenDashboard}
           >
-            Mở Hồ sơ sự vụ
+            Mở Tổng quan
           </button>
         </div>
       </div>

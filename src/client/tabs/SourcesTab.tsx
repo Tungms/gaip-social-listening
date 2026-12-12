@@ -180,7 +180,7 @@ export function SourcesTab({
       downloadTextFile(filename, JSON.stringify(bundle, null, 2), 'application/json;charset=utf-8')
       setNotice({
         tone: 'ok',
-        text: `Đã xuất bản sao lưu JSON (${formatNumber(bundle.mentions.length)} bài, ${formatNumber(bundle.cases.length)} hồ sơ sự vụ, ${formatNumber(bundle.watchlists.length)} watchlist).`,
+        text: `Đã xuất bản sao lưu JSON (${formatNumber(bundle.mentions.length)} bài, ${formatNumber(bundle.watchlists.length)} watchlist).`,
       })
     } catch (err) {
       setNotice({
@@ -377,13 +377,17 @@ export function SourcesTab({
       </div>
 
       <div className="gaip-sl-card">
+        <strong>Cảnh báo Webhook &amp; Khóa API</strong>
+        <span className="gaip-sl-muted" style={{ fontSize: 12 }}>
+          Điền <code>CRISIS_WEBHOOK_URL</code> (Slack / Teams / Zalo) để nút “Gửi cảnh báo Webhook” ở khung Xem nhanh đẩy cảnh báo Cấp 1–3 ra nhóm Marcom; để trống thì cảnh báo chỉ được ghi nhận trong GenAI Platform. Các khóa nguồn tin (Apify, SMCC, SocialHeat) cấu hình cùng chỗ.
+        </span>
         <ConfigEditorView ctx={ctx} compact />
       </div>
 
       <div className="gaip-sl-card">
         <strong>Sao lưu &amp; Khôi phục dữ liệu (JSON)</strong>
         <span className="gaip-sl-muted" style={{ fontSize: 12 }}>
-          Xuất toàn bộ Watchlist, Hồ sơ sự vụ, nhãn kiểm duyệt, bài viết và Báo cáo đã lưu ra tệp JSON để di chuyển giữa Cloud Run và máy cục bộ.
+          Xuất toàn bộ Watchlist, nhãn kiểm duyệt, bài viết và Báo cáo đã lưu ra tệp JSON để di chuyển giữa Cloud Run và máy cục bộ.
         </span>
         <div className="gaip-sl-actions-row">
           <button

@@ -4,23 +4,15 @@ import type {
   AlertHistoryRecord,
   ApiResponse,
   BackupBundle,
-  CaseDetailResponse,
-  ChannelType,
-  ChecklistActionKind,
-  IncidentCase,
   LabelOverride,
-  MentionRecord,
   MentionSource,
   OverviewQuery,
   OverviewResponse,
-  PublisherTier,
-  SpreadRadarResult,
   WatchlistRecord,
 } from '../types.ts'
 import type {
   AlertsApiData,
   BackupImportResult,
-  CasesApiData,
   FetchApiData,
   ReportApiData,
   WatchlistsApiData,
@@ -163,148 +155,11 @@ export async function deleteMentions(
   })
 }
 
-export async function fetchCases(signal?: AbortSignal): Promise<IncidentCase[]> {
-  const data = await requestJson<CasesApiData | IncidentCase[]>('cases', { method: 'GET', signal })
-  if (Array.isArray(data)) return data
-  return Array.isArray(data?.cases) ? data.cases : []
-}
-
-export async function mutateCase(
-  payload: Record<string, unknown>,
-  signal?: AbortSignal,
-): Promise<CasesApiData> {
-  const data = await requestJson<CasesApiData | IncidentCase>('cases', {
-    method: 'POST',
-    body: payload,
-    signal,
-  })
-  if (data && typeof data === 'object' && 'id' in data && !('cases' in data) && !('case' in data)) {
-    return { cases: [], case: data as IncidentCase }
-  }
-  return data as CasesApiData
-}
-
-export async function updateCase(
-  caseId: string,
-  patch: Partial<IncidentCase>,
-  options?: { signal?: AbortSignal; keepalive?: boolean },
-): Promise<CasesApiData> {
-  const data = await requestJson<CasesApiData | IncidentCase>('cases', {
-    method: 'POST',
-    body: { action: 'update', id: caseId, ...patch },
-    signal: options?.signal,
-    keepalive: options?.keepalive,
-  })
-  if (data && typeof data === 'object' && 'id' in data && !('cases' in data) && !('case' in data)) {
-    return { case: data as IncidentCase }
-  }
-  return data as CasesApiData
-}
-
-export async function deleteCase(
-  caseId: string,
-  signal?: AbortSignal,
-): Promise<{ deleted: boolean; id: string; cases?: IncidentCase[] }> {
-  const data = await requestJson<CasesApiData>('cases', {
-    method: 'POST',
-    body: { action: 'delete', caseId, id: caseId },
-    signal,
-  })
-  return {
-    deleted: Boolean(data?.deleted),
-    id: data?.id ?? caseId,
-    ...(Array.isArray(data?.cases) ? { cases: data.cases } : {}),
-  }
-}
-
 export async function runAiAction(
   payload: AiActionRequest,
   signal?: AbortSignal,
 ): Promise<AiActionResponse> {
   return requestJson<AiActionResponse>('ai-action', { method: 'POST', body: payload, signal })
-}
-
-export async function runChecklistAction(
-  payload: {
-    caseId: string
-    checklistItemId: string
-    kind: ChecklistActionKind
-  },
-  signal?: AbortSignal,
-): Promise<AiActionResponse> {
-  return requestJson<AiActionResponse>('ai-action', {
-    method: 'POST',
-    body: {
-      action: 'checklist_action',
-      caseId: payload.caseId,
-      checklistItemId: payload.checklistItemId,
-      kind: payload.kind,
-    },
-    signal,
-  })
-}
-
-export async function runSpreadRadar(
-  caseId: string,
-  signal?: AbortSignal,
-): Promise<{
-  radar: SpreadRadarResult
-  discoveredMentions: MentionRecord[]
-  case?: IncidentCase
-}> {
-  const data = await requestJson<CasesApiData>('cases', {
-    method: 'POST',
-    body: { action: 'spread_radar', caseId, id: caseId },
-    signal,
-  })
-  if (!data?.radar) {
-    throw new ClientApiError('Máy chủ không trả về kết quả Radar độ lan truyền.', 'INVALID_RESPONSE')
-  }
-  return {
-    radar: data.radar,
-    discoveredMentions: Array.isArray(data.discoveredMentions) ? data.discoveredMentions : [],
-    ...(data.case ? { case: data.case } : {}),
-  }
-}
-
-export interface AttachMentionPayload {
-  id?: string
-  url: string
-  title: string
-  source?: MentionSource
-  channelType?: ChannelType
-  channel?: ChannelType
-  publisher?: string
-  sourceName?: string
-  publisherTier?: PublisherTier
-  tier?: PublisherTier
-  content?: string
-  snippet?: string
-  publishedAt?: string
-  publishedDate?: string
-}
-
-export async function attachMentionsToCase(
-  caseId: string,
-  mentions: readonly AttachMentionPayload[],
-  mentionIds?: readonly string[],
-  signal?: AbortSignal,
-): Promise<{ case?: IncidentCase; attachedCount: number }> {
-  const data = await requestJson<CasesApiData>('cases', {
-    method: 'POST',
-    body: {
-      action: 'attach_mentions',
-      caseId,
-      id: caseId,
-      mentions,
-      ...(mentionIds && mentionIds.length > 0 ? { mentionIds } : {}),
-    },
-    signal,
-  })
-  return {
-    ...(data?.case ? { case: data.case } : {}),
-    attachedCount: typeof data?.attachedCount === 'number' ? data.attachedCount : 0,
-  }
 }
 
 export async function fetchReport(
@@ -381,19 +236,4 @@ export async function importBackup(
 }
 
 /** Case with its articles; cases stored before v0.5 come back with a derived flow. */
-export async function fetchCaseDetail(caseId: string, signal?: AbortSignal): Promise<CaseDetailResponse> {
-  return requestJson<CaseDetailResponse>(`cases?caseId=${encodeURIComponent(caseId)}`, { method: 'GET', signal })
-}
-
 /** Runs one step of the case handling flow; `flow` is the operation, e.g. `{ op: 'confirm_issue' }`. */
-export async function runCaseFlow(
-  caseId: string,
-  flow: { op: string } & Record<string, unknown>,
-  signal?: AbortSignal,
-): Promise<CaseDetailResponse> {
-  return requestJson<CaseDetailResponse>('cases', {
-    method: 'POST',
-    body: { action: 'flow', caseId, flow },
-    signal,
-  })
-}

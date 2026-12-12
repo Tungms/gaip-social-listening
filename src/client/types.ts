@@ -2,13 +2,10 @@ import type {
   AlertHistoryRecord,
   BackupBundle,
   CrisisLevel,
-  IncidentCase,
-  MentionRecord,
   MentionSource,
   PressDigestRecord,
   Sentiment,
   SocialCareTag,
-  SpreadRadarResult,
   WatchlistRecord,
 } from '../types.ts'
 
@@ -157,17 +154,9 @@ export interface AlertsApiData {
   unreadCount?: number
   preview?: string
   webhookSent?: boolean
+  /** Only present on dry-run previews: whether CRISIS_WEBHOOK_URL is set. */
+  webhookConfigured?: boolean
   message?: string
-}
-
-export interface CasesApiData {
-  cases?: IncidentCase[]
-  case?: IncidentCase
-  deleted?: boolean
-  id?: string
-  radar?: SpreadRadarResult
-  discoveredMentions?: MentionRecord[]
-  attachedCount?: number
 }
 
 export interface BackupImportResult {
@@ -181,16 +170,7 @@ export interface BackupImportResult {
   message?: string
 }
 
-export type DashboardTabId = 'overview' | 'actions' | 'report' | 'sources'
-
-export type ActionBranchId = 'crisis' | 'social_care' | 'opportunity'
-
-export interface ActionNavigationTarget {
-  branch: ActionBranchId
-  caseId?: string
-  clusterId?: string
-  mentionId?: string
-}
+export type DashboardTabId = 'overview' | 'report' | 'sources'
 
 export interface BadgeTone {
   label: string

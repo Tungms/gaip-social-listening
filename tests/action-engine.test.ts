@@ -804,7 +804,8 @@ describe('listening_manage_case & listening_generate_action tools (schema + E2E)
     )
 
     for (const text of [crisisSkill, briefSkill]) {
-      expect(text).toContain('listening_manage_case')
+      expect(text).not.toContain('listening_manage_case')
+      expect(text).not.toContain('Xử lý Sự vụ')
       expect(text).toContain('listening_generate_action')
       expect(text).not.toMatch(/deepseek|harness|\bdsh\b/i)
     }
