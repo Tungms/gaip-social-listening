@@ -243,9 +243,10 @@ export function CaseFlowPane(props: CaseFlowPaneProps): React.ReactElement {
     if (!res?.textResults) return
     const ok = res.textResults.filter((r) => r.ok).length
     const failed = res.textResults.filter((r) => !r.ok)
-    setTextNote(
-      `Đã tải toàn văn ${ok}/${res.textResults.length} bài.${failed.length > 0 ? ` Không đọc được: ${failed.map((f) => `${f.title} (${f.error})`).join('; ')}` : ''}`,
-    )
+    const reasons = new Map<string, number>()
+    for (const f of failed) reasons.set(f.error ?? 'Không rõ nguyên nhân', (reasons.get(f.error ?? 'Không rõ nguyên nhân') ?? 0) + 1)
+    const why = [...reasons].map(([reason, count]) => `${count} bài: ${reason}`).join(' · ')
+    setTextNote(`Đã tải toàn văn ${ok}/${res.textResults.length} bài.${failed.length > 0 ? ` Không đọc được ${why}` : ''}`)
   }
 
   const generateIssue = async (): Promise<void> => {

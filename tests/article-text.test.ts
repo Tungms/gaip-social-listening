@@ -41,7 +41,40 @@ describe('article text extraction', () => {
   })
 })
 
+const instant = async (): Promise<void> => {}
+
 describe('Google News link decoding', () => {
+  it('retries a rate-limited decode after a pause and then succeeds', async () => {
+    const inner = JSON.stringify(['garturlres', 'https://vnexpress.net/bai-goc-2.html', 1])
+    const batch = `)]}'\n\n${JSON.stringify([['wrb.fr', 'Fbv4je', inner, null, null, null, 'generic']])}\n`
+    let posts = 0
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('https://news.google.com/rss/articles/')) {
+        return respond('<c-wiz><div data-n-a-sg="SIG" data-n-a-ts="123"></div></c-wiz>')
+      }
+      posts += 1
+      return posts === 1 ? new Response('slow down', { status: 429 }) : respond(batch)
+    }) as unknown as typeof fetch
+    const sleep = vi.fn(instant)
+    expect(await decodeGoogleNewsUrl('https://news.google.com/rss/articles/CBMiretry', { fetchImpl, sleep })).toBe(
+      'https://vnexpress.net/bai-goc-2.html',
+    )
+    expect(posts).toBe(2)
+    expect(sleep).toHaveBeenCalledWith(2000)
+  })
+
+  it('gives up with a rate-limit message after the retries are used', async () => {
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) =>
+      String(input).startsWith('https://news.google.com/rss/articles/')
+        ? respond('<c-wiz><div data-n-a-sg="SIG" data-n-a-ts="123"></div></c-wiz>')
+        : new Response('no', { status: 429 }),
+    ) as unknown as typeof fetch
+    await expect(
+      decodeGoogleNewsUrl('https://news.google.com/rss/articles/CBMilimit', { fetchImpl, sleep: instant }),
+    ).rejects.toThrow('HTTP 429')
+  })
+
   it('recognizes only news.google.com article links', () => {
     expect(isGoogleNewsLink('https://news.google.com/rss/articles/CBMiabc?oc=5')).toBe(true)
     expect(isGoogleNewsLink('https://example.com/rss/articles/abc')).toBe(false)
@@ -68,10 +101,10 @@ describe('Google News link decoding', () => {
       return new Response('not found', { status: 404 })
     }) as unknown as typeof fetch
 
-    expect(await decodeGoogleNewsUrl('https://news.google.com/rss/articles/CBMiabc', { fetchImpl })).toBe(
+    expect(await decodeGoogleNewsUrl('https://news.google.com/rss/articles/CBMiabc', { fetchImpl, sleep: instant })).toBe(
       'https://vnexpress.net/bai-goc-1.html',
     )
-    const article = await fetchArticle('https://news.google.com/rss/articles/CBMiabc', { fetchImpl })
+    const article = await fetchArticle('https://news.google.com/rss/articles/CBMiabc', { fetchImpl, sleep: instant })
     expect(article.finalUrl).toBe('https://vnexpress.net/bai-goc-1.html')
     expect(article.text).toContain('phải chờ hơn hai giờ')
   })

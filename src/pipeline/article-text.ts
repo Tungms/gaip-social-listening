@@ -16,7 +16,15 @@ const MAX_PARAGRAPH_GAP = 3000
 export interface ArticleFetchOptions {
   fetchImpl: typeof fetch
   signal?: AbortSignal
+  /** Waits between Google News decode calls and retries; tests pass an instant stub. */
+  sleep?: (ms: number) => Promise<void>
 }
+
+const GOOGLE_DECODE_GAP_MS = 800
+const GOOGLE_DECODE_RETRY_MS = [2000, 5000]
+const defaultSleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+/** Tail of the queue that serialises Google News decodes so parallel workers do not trip its rate limit. */
+let googleDecodeQueue: Promise<unknown> = Promise.resolve()
 
 export interface FetchedArticle {
   /** Address the text was read from (after decoding a Google News link and following redirects). */
@@ -83,7 +91,30 @@ async function fetchHtml(
  * signature and timestamp for the article; posting them to its public `batchexecute` endpoint
  * returns the original address. No account or API key is involved.
  */
-export async function decodeGoogleNewsUrl(url: string, options: ArticleFetchOptions): Promise<string> {
+export function decodeGoogleNewsUrl(url: string, options: ArticleFetchOptions): Promise<string> {
+  const sleep = options.sleep ?? defaultSleep
+  const run = googleDecodeQueue.then(async () => {
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        return await decodeGoogleNewsUrlOnce(url, options)
+      } catch (error) {
+        const retryMs = GOOGLE_DECODE_RETRY_MS[attempt]
+        if (!(error instanceof GoogleRateLimitError) || retryMs === undefined) throw error
+        await sleep(retryMs)
+      }
+    }
+  })
+  googleDecodeQueue = run.then(
+    () => sleep(GOOGLE_DECODE_GAP_MS),
+    () => sleep(GOOGLE_DECODE_GAP_MS),
+  )
+  return run
+}
+
+/** Google answered HTTP 429; the decode may succeed after a pause. */
+class GoogleRateLimitError extends Error {}
+
+async function decodeGoogleNewsUrlOnce(url: string, options: ArticleFetchOptions): Promise<string> {
   const id = new URL(url).pathname.split('/').filter(Boolean).pop() ?? ''
   if (!id) throw new Error('Link Google News không có mã bài.')
   const page = await fetchHtml(
@@ -108,6 +139,7 @@ export async function decodeGoogleNewsUrl(url: string, options: ArticleFetchOpti
     headers: { 'user-agent': USER_AGENT, 'content-type': 'application/x-www-form-urlencoded;charset=UTF-8' },
     body,
   })
+  if (res.status === 429) throw new GoogleRateLimitError('Google News đang giới hạn tốc độ (HTTP 429); thử lại sau ít phút.')
   if (!res.ok) throw new Error(`Google News trả về HTTP ${res.status} khi giải mã link.`)
   const resolved = parseBatchExecuteUrl(await res.text())
   if (!resolved) throw new Error('Không giải mã được link bài gốc từ Google News.')
