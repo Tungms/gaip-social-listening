@@ -136,7 +136,8 @@ export const SOCIAL_CARE_BADGE: Record<SocialCareTag, BadgeTone> = {
 export const CASE_STATUS_LABEL: Record<CaseStatus, string> = {
   new: 'Mới',
   verifying: 'Xác minh',
-  pending_approval: 'Chờ duyệt',
+  // Kept so cases stored with this status still open; the flow no longer sets it.
+  pending_approval: 'Đang xác minh',
   mitigating: 'Đang xử lý',
   resolved: 'Đã xong',
 }

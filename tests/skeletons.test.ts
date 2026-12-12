@@ -26,7 +26,9 @@ interface Request {
 const tick = () => new Promise((r) => setTimeout(r, 0))
 
 function mount(name: string, props: Record<string, unknown> = {}) {
-  const slots: { value?: unknown; deps?: unknown[]; cleanup?: unknown }[] = []
+  type Slot = { value?: unknown; deps?: unknown[]; cleanup?: unknown }
+  let slots: Slot[] = []
+  const childSlots = new Map<string, Slot[]>()
   let cursor = 0
   let dirty = false
   let effects: (() => void)[] = []
@@ -67,6 +69,7 @@ function mount(name: string, props: Record<string, unknown> = {}) {
         s.cleanup = fn()
       })
     },
+    useLayoutEffect: (fn: () => unknown, deps?: unknown[]) => hooks.useEffect(fn, deps),
     createElement: (type: unknown, p: Record<string, unknown> | null, ...children: unknown[]) => ({
       type,
       props: { ...p, children },
@@ -122,11 +125,22 @@ function mount(name: string, props: Record<string, unknown> = {}) {
       if (!dirty) break
     }
   }
-  const walk = (node: unknown, out: El[]): El[] => {
-    if (Array.isArray(node)) for (const child of node) walk(child, out)
+  /** Function components other than skeletons are rendered inline with their own hook slots. */
+  const walk = (node: unknown, out: El[], path = 'r'): El[] => {
+    if (Array.isArray(node)) node.forEach((child, i) => walk(child, out, `${path}.${i}`))
     else if (node && typeof node === 'object') {
-      out.push(node as El)
-      walk((node as El).props?.children, out)
+      const el = node as El
+      out.push(el)
+      if (typeof el.type === 'function' && !el.type.name.endsWith('Skeleton')) {
+        const saved = { slots, cursor }
+        slots = childSlots.get(path) ?? []
+        childSlots.set(path, slots)
+        cursor = 0
+        const rendered = (el.type as (p: unknown) => unknown)(el.props)
+        slots = saved.slots
+        cursor = saved.cursor
+        walk(rendered, out, `${path}.c`)
+      } else walk(el.props?.children, out, `${path}.k`)
     }
     return out
   }
@@ -210,6 +224,19 @@ const CASE = {
   checklist: [{ id: 'chk-1', window: '0–2h', department: 'Vận hành', action: 'Xác minh', done: false }],
   drafts: [],
   alertIds: [],
+  flow: {
+    step: 'decision',
+    rejectedMentionIds: [],
+    tasks: [],
+    log: [],
+    decision: {
+      option: 'respond',
+      suggested: 'respond',
+      suggestedReason: 'Thử nghiệm',
+      decidedAt: '2026-12-10T09:00:00+07:00',
+      decidedBy: 'Người dùng',
+    },
+  },
 }
 
 const REPORT = {
@@ -291,17 +318,11 @@ describe('loading placeholders', () => {
     const tab = mount('ActionsTab', { initialCases: [CASE], initialMentions: [] })
     expect(tab.skeletons()).toEqual([])
 
-    tab.click('Soạn Holding Statement & Q&A')
+    tab.select('Vụ A')
+    tab.click('AI soạn nháp từ bước 2 và 3')
     expect(tab.skeletons()).toEqual(['DraftSkeleton'])
-    await tab.reply('ai-action', {})
-    // The draft skeleton is gone although the case list is still reloading.
-    expect(tab.skeletons()).toEqual([])
-    await tab.reply('cases', { cases: [CASE] })
-    await tab.reply('overview', { mentions: [] })
-
-    tab.click('Soạn Email xác minh')
-    expect(tab.skeletons()).toEqual(['DraftSkeleton'])
-    await tab.reply('ai-action', {})
+    await tab.reply('cases', { case: CASE, articles: [] })
+    // The draft skeleton is gone once the server answers.
     expect(tab.skeletons()).toEqual([])
 
     tab.click('Xem trước Webhook')
@@ -309,6 +330,7 @@ describe('loading placeholders', () => {
     await tab.reply('alert', { preview: 'xem trước' })
     expect(tab.skeletons()).toEqual([])
 
+    tab.click('3. Báo chíLan tới đâu?')
     tab.click('Quét độ lan truyền')
     expect(tab.has('data-spread-radar-loading')).toBe(true)
   })

@@ -4,6 +4,16 @@ import { z } from 'zod'
 import { ActionEngineError } from '../ai/action-engine.ts'
 import { extractCaseKeywords, runSpreadRadar } from '../ai/spread-radar.ts'
 import { formatIsoDatesInText } from '../format-date.ts'
+import { actorFromRequest, jsonError, jsonOk } from './http.ts'
+import {
+  describeCase,
+  flowErrorResponse,
+  logCaseAlert,
+  runFlowOp,
+  flowOpSchema,
+} from './case-flow.ts'
+import { CaseFlowError, createFlow } from '../case-flow.ts'
+import { updateCaseAtomically } from '../storage/case-update.ts'
 import { assertSafePublicUrl } from '../pipeline/media.ts'
 import {
   HEALTH_WINDOW_DAYS,
@@ -94,7 +104,6 @@ export const SOCIAL_LISTENING_ROUTE_PATHS = [
   '/api/social-listening/backup',
 ] as const
 
-const NO_STORE_HEADERS = { 'cache-control': 'no-store' } as const
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 const WEBHOOK_TIMEOUT_MS = 10_000
 const TEAMS_WORKFLOW_URL_RE = /logic\.azure\.com|powerplatform\.com|environment\.api\.powerplatform/i
@@ -181,11 +190,18 @@ const casesPostSchema = z.discriminatedUnion('action', [
     title: z.string().min(1).optional(),
     status: caseStatusSchema.optional(),
     severity: crisisLevelSchema.optional(),
-    assignee: z.string().optional(),
+    /** An empty string or null clears the person in charge. */
+    assignee: z.string().nullable().optional(),
     summary: z.string().optional(),
     notes: z.string().optional(),
     mentionIds: z.array(z.string().min(1)).optional(),
     checklist: z.array(caseChecklistItemSchema).optional(),
+  }),
+  z.object({
+    action: z.literal('flow'),
+    id: z.string().min(1).optional(),
+    caseId: z.string().min(1).optional(),
+    flow: flowOpSchema,
   }),
   z.object({
     action: z.literal('toggle_checklist'),
@@ -259,24 +275,6 @@ const alertPostSchema = z.discriminatedUnion('action', [
 // ---------------------------------------------------------------------------
 // Response & Error Helpers
 // ---------------------------------------------------------------------------
-
-function jsonOk<T>(data: T, status = 200): Response {
-  return Response.json({ ok: true, data }, { status, headers: NO_STORE_HEADERS })
-}
-
-function jsonError(status: number, code: string, message: string, details?: unknown): Response {
-  return Response.json(
-    {
-      ok: false,
-      error: {
-        code,
-        message,
-        ...(details !== undefined ? { details } : {}),
-      },
-    },
-    { status, headers: NO_STORE_HEADERS },
-  )
-}
 
 function isAbortError(error: unknown, signal?: AbortSignal): boolean {
   if (signal?.aborted) return true
@@ -1090,6 +1088,13 @@ export function createSocialListeningRoutes(runtime: ListeningRuntime): Connecti
           minSeverity = check.data
         }
 
+        const detailId = url.searchParams.get('caseId')?.trim()
+        if (detailId) {
+          const found = await workflow.getCase(detailId)
+          if (!found) return jsonError(404, 'NOT_FOUND', `Không tìm thấy Hồ sơ sự vụ '${detailId}'.`)
+          return jsonOk(await describeCase(runtime, found))
+        }
+
         const cases = await workflow.listCases({
           ...(status ? { status } : {}),
           ...(minSeverity !== undefined ? { minSeverity } : {}),
@@ -1129,6 +1134,13 @@ export function createSocialListeningRoutes(runtime: ListeningRuntime): Connecti
         }
 
         const resolvedMentions = [...resolvedMap.values()]
+        if (resolvedMentions.length === 0) {
+          return jsonError(
+            400,
+            'INVALID_INPUT',
+            'Hồ sơ sự vụ phải được tạo từ bài đã lưu: chọn ít nhất một bài (mentionIds) hoặc một cụm sự kiện (clusterId) có bài trong kho.',
+          )
+        }
         const title =
           args.title?.trim() ||
           resolvedMentions[0]?.title ||
@@ -1156,7 +1168,7 @@ export function createSocialListeningRoutes(runtime: ListeningRuntime): Connecti
           id: `case-${randomUUID().slice(0, 8)}`,
           title,
           ...(clusterId ? { clusterId } : {}),
-          mentionIds: dedupeStrings([...explicitIds, ...resolvedMentions.map((m) => m.id)]),
+          mentionIds: dedupeStrings(resolvedMentions.map((m) => m.id)),
           status: 'new',
           severity: maxCrisis,
           ...(args.assignee?.trim() ? { assignee: args.assignee.trim() } : {}),
@@ -1165,6 +1177,7 @@ export function createSocialListeningRoutes(runtime: ListeningRuntime): Connecti
           checklist,
           drafts: [],
           alertIds: [],
+          flow: createFlow(actorFromRequest(req), resolvedMentions.length, nowIso),
           createdAt: nowIso,
           updatedAt: nowIso,
         }
@@ -1185,35 +1198,36 @@ export function createSocialListeningRoutes(runtime: ListeningRuntime): Connecti
         return jsonOk({ deleted, id: targetId, cases })
       }
 
-      const existing = await workflow.getCase(targetId)
-      if (!existing) {
-        return jsonError(404, 'NOT_FOUND', `Không tìm thấy Hồ sơ sự vụ '${targetId}'.`)
+      if (args.action === 'flow') {
+        return await runFlowOp(
+          { runtime, caseId: targetId, actor: actorFromRequest(req), nowIso, signal: req.signal },
+          args.flow,
+        )
       }
 
       if (args.action === 'toggle_checklist') {
-        let found = false
-        const nextChecklist = existing.checklist.map((item) => {
-          if (item.id !== args.checklistItemId) return item
-          found = true
-          return {
-            ...item,
-            done: args.done !== undefined ? args.done : !item.done,
-            updatedAt: nowIso,
-          }
+        const saved = await updateCaseAtomically(workflow, targetId, (fresh) => {
+          let found = false
+          const nextChecklist = fresh.checklist.map((item) => {
+            if (item.id !== args.checklistItemId) return item
+            found = true
+            return {
+              ...item,
+              done: args.done !== undefined ? args.done : !item.done,
+              updatedAt: nowIso,
+            }
+          })
+          if (!found) throw new CaseFlowError('NOT_FOUND', `Không tìm thấy hạng mục checklist '${args.checklistItemId}'.`)
+          return { ...fresh, checklist: nextChecklist, updatedAt: nowIso }
         })
-        if (!found) {
-          return jsonError(404, 'NOT_FOUND', `Không tìm thấy hạng mục checklist '${args.checklistItemId}'.`)
-        }
-        const saved = await workflow.upsertCase({
-          ...existing,
-          checklist: nextChecklist,
-          updatedAt: nowIso,
-        })
+        if (!saved) return jsonError(404, 'NOT_FOUND', `Không tìm thấy Hồ sơ sự vụ '${targetId}'.`)
         const cases = await workflow.listCases()
         return jsonOk({ cases, case: saved })
       }
 
       if (args.action === 'spread_radar') {
+        const existing = await workflow.getCase(targetId)
+        if (!existing) return jsonError(404, 'NOT_FOUND', `Không tìm thấy Hồ sơ sự vụ '${targetId}'.`)
         const { radar, discoveredMentions } = await runSpreadRadar({
           incidentCase: existing,
           repo: runtime.mentionsAsync ?? runtime.repo,
@@ -1229,15 +1243,12 @@ export function createSocialListeningRoutes(runtime: ListeningRuntime): Connecti
           createdAt: nowIso,
           data: radar,
         }
-        const nextDrafts = [
-          ...existing.drafts.filter((d) => d.kind !== 'spread_radar'),
-          radarDraft,
-        ]
-        const saved = await workflow.upsertCase({
-          ...existing,
-          drafts: nextDrafts,
+        const saved = await updateCaseAtomically(workflow, targetId, (fresh) => ({
+          ...fresh,
+          drafts: [...fresh.drafts.filter((d) => d.kind !== 'spread_radar'), radarDraft],
           updatedAt: nowIso,
-        })
+        }))
+        if (!saved) return jsonError(404, 'NOT_FOUND', `Hồ sơ sự vụ '${targetId}' đã bị xóa trong lúc quét.`)
         return jsonOk({ radar, discoveredMentions, case: saved })
       }
 
@@ -1281,57 +1292,65 @@ export function createSocialListeningRoutes(runtime: ListeningRuntime): Connecti
           }
         }
 
-        const existingIdSet = new Set(existing.mentionIds)
-        const nextMentionIds = dedupeStrings([...existing.mentionIds, ...incomingIds])
-        const attachedCount = Math.max(0, nextMentionIds.length - existingIdSet.size)
-        const nextIdSet = new Set(nextMentionIds)
+        let attachedCount = 0
+        const saved = await updateCaseAtomically(workflow, targetId, (fresh) => {
+          const existingIdSet = new Set(fresh.mentionIds)
+          const nextMentionIds = dedupeStrings([...fresh.mentionIds, ...incomingIds])
+          attachedCount = Math.max(0, nextMentionIds.length - existingIdSet.size)
+          const nextIdSet = new Set(nextMentionIds)
 
-        const nextDrafts = existing.drafts.map((d) => {
-          if (d.kind !== 'spread_radar') return d
-          const updatedMentions = d.data.matchedMentions.map((m) =>
-            nextIdSet.has(m.id) ? { ...m, alreadyLinked: true } : m,
-          )
-          const alreadyLinkedCount = updatedMentions.filter((m) => m.alreadyLinked).length
-          const newlyDiscoveredCount = updatedMentions.length - alreadyLinkedCount
-          return {
-            ...d,
-            data: {
-              ...d.data,
-              alreadyLinkedCount,
-              newlyDiscoveredCount,
-              matchedMentions: updatedMentions,
-            },
-          }
-        })
+          const nextDrafts = fresh.drafts.map((d) => {
+            if (d.kind !== 'spread_radar') return d
+            const updatedMentions = d.data.matchedMentions.map((m) =>
+              nextIdSet.has(m.id) ? { ...m, alreadyLinked: true } : m,
+            )
+            const alreadyLinkedCount = updatedMentions.filter((m) => m.alreadyLinked).length
+            const newlyDiscoveredCount = updatedMentions.length - alreadyLinkedCount
+            return {
+              ...d,
+              data: {
+                ...d.data,
+                alreadyLinkedCount,
+                newlyDiscoveredCount,
+                matchedMentions: updatedMentions,
+              },
+            }
+          })
 
-        const saved = await workflow.upsertCase({
-          ...existing,
-          mentionIds: nextMentionIds,
-          drafts: nextDrafts,
-          updatedAt: nowIso,
+          return { ...fresh, mentionIds: nextMentionIds, drafts: nextDrafts, updatedAt: nowIso }
         })
+        if (!saved) return jsonError(404, 'NOT_FOUND', `Không tìm thấy Hồ sơ sự vụ '${targetId}'.`)
         return jsonOk({ case: saved, attachedCount })
       }
 
-      // action === 'update'
-      const updated: IncidentCase = {
-        ...existing,
-        title: args.title?.trim() || existing.title,
-        status: args.status ?? existing.status,
-        severity: args.severity ?? existing.severity,
-        assignee: args.assignee !== undefined ? args.assignee.trim() || undefined : existing.assignee,
-        summary: args.summary !== undefined ? args.summary.trim() : existing.summary,
-        notes: args.notes !== undefined ? args.notes.trim() || undefined : existing.notes,
-        mentionIds: args.mentionIds !== undefined ? dedupeStrings(args.mentionIds) : existing.mentionIds,
-        checklist: args.checklist !== undefined ? args.checklist : existing.checklist,
-        updatedAt: nowIso,
-      }
-      const saved = await workflow.upsertCase(updated)
+      // action === 'update': only the fields present in the request change, applied to the stored case.
+      const saved = await updateCaseAtomically(workflow, targetId, (fresh) => {
+        const { assignee: _previousAssignee, ...withoutAssignee } = fresh
+        const nextAssignee =
+          args.assignee === undefined ? fresh.assignee : args.assignee?.trim() || undefined
+        const nextNotes = args.notes !== undefined ? args.notes.trim() || undefined : fresh.notes
+        const { notes: _previousNotes, ...base } = withoutAssignee
+        return {
+          ...base,
+          ...(nextAssignee ? { assignee: nextAssignee } : {}),
+          ...(nextNotes ? { notes: nextNotes } : {}),
+          title: args.title?.trim() || fresh.title,
+          status: args.status ?? fresh.status,
+          severity: args.severity ?? fresh.severity,
+          summary: args.summary !== undefined ? args.summary.trim() : fresh.summary,
+          mentionIds: args.mentionIds !== undefined ? dedupeStrings(args.mentionIds) : fresh.mentionIds,
+          checklist: args.checklist !== undefined ? args.checklist : fresh.checklist,
+          updatedAt: nowIso,
+        }
+      })
+      if (!saved) return jsonError(404, 'NOT_FOUND', `Không tìm thấy Hồ sơ sự vụ '${targetId}'.`)
       return jsonOk({ case: saved })
     } catch (error) {
       if (isAbortError(error, req.signal)) {
         return jsonError(499, 'ABORTED', 'Đã hủy thao tác Hồ sơ sự vụ.')
       }
+      const refused = flowErrorResponse(error)
+      if (refused) return refused
       return jsonError(
         500,
         'CASES_ERROR',
@@ -1533,22 +1552,24 @@ export function createSocialListeningRoutes(runtime: ListeningRuntime): Connecti
           data: checklistOutput,
         }
 
-        const nextDrafts = [
-          ...targetCase.drafts.filter(
-            (d) =>
-              !(
-                d.kind === 'checklist_action' &&
-                (d.checklistItemId === checklistItem.id || d.data.checklistItemId === checklistItem.id)
-              ),
-          ),
-          draft,
-        ]
-
-        const updatedCase = await workflow.upsertCase({
-          ...targetCase,
-          drafts: nextDrafts,
+        // Merged into the case as stored now: edits made while the AI worked are kept.
+        const updatedCase = await updateCaseAtomically(workflow, targetCase.id, (fresh) => ({
+          ...fresh,
+          drafts: [
+            ...fresh.drafts.filter(
+              (d) =>
+                !(
+                  d.kind === 'checklist_action' &&
+                  (d.checklistItemId === checklistItem.id || d.data.checklistItemId === checklistItem.id)
+                ),
+            ),
+            draft,
+          ],
           updatedAt: nowIso,
-        })
+        }))
+        if (!updatedCase) {
+          return jsonError(404, 'NOT_FOUND', `Hồ sơ sự vụ '${targetCase.id}' đã bị xóa trong lúc AI xử lý.`)
+        }
 
         return jsonOk<AiActionResponse>({
           action: 'checklist_action',
@@ -1647,23 +1668,20 @@ export function createSocialListeningRoutes(runtime: ListeningRuntime): Connecti
 
         let savedToCaseId: string | undefined
         if (args.saveToCase && targetCase && workflow) {
-          const nextChecklist: CaseChecklistItem[] =
-            targetCase.checklist.length > 0
-              ? targetCase.checklist
-              : crisisPack.checklist.map((item, idx) => ({
-                  id: `chk-${idx + 1}-${randomUUID().slice(0, 6)}`,
-                  window: item.window,
-                  department: item.department,
-                  action: item.action,
-                  done: item.done ?? false,
-                }))
-          await workflow.upsertCase({
-            ...targetCase,
-            checklist: nextChecklist,
-            drafts: [...targetCase.drafts, draft],
-            updatedAt: nowIso,
+          const saved = await updateCaseAtomically(workflow, targetCase.id, (fresh) => {
+            const nextChecklist: CaseChecklistItem[] =
+              fresh.checklist.length > 0
+                ? fresh.checklist
+                : crisisPack.checklist.map((item, idx) => ({
+                    id: `chk-${idx + 1}-${randomUUID().slice(0, 6)}`,
+                    window: item.window,
+                    department: item.department,
+                    action: item.action,
+                    done: item.done ?? false,
+                  }))
+            return { ...fresh, checklist: nextChecklist, drafts: [...fresh.drafts, draft], updatedAt: nowIso }
           })
-          savedToCaseId = targetCase.id
+          if (saved) savedToCaseId = saved.id
         }
 
         return jsonOk<AiActionResponse>({
@@ -1701,12 +1719,12 @@ export function createSocialListeningRoutes(runtime: ListeningRuntime): Connecti
 
         let savedToCaseId: string | undefined
         if (args.saveToCase && targetCase && workflow) {
-          await workflow.upsertCase({
-            ...targetCase,
-            drafts: [...targetCase.drafts, draft],
+          const saved = await updateCaseAtomically(workflow, targetCase.id, (fresh) => ({
+            ...fresh,
+            drafts: [...fresh.drafts, draft],
             updatedAt: nowIso,
-          })
-          savedToCaseId = targetCase.id
+          }))
+          if (saved) savedToCaseId = saved.id
         }
 
         return jsonOk<AiActionResponse>({
@@ -1738,12 +1756,12 @@ export function createSocialListeningRoutes(runtime: ListeningRuntime): Connecti
 
       let savedToCaseId: string | undefined
       if (args.saveToCase && targetCase && workflow) {
-        await workflow.upsertCase({
-          ...targetCase,
-          drafts: [...targetCase.drafts, draft],
+        const saved = await updateCaseAtomically(workflow, targetCase.id, (fresh) => ({
+          ...fresh,
+          drafts: [...fresh.drafts, draft],
           updatedAt: nowIso,
-        })
-        savedToCaseId = targetCase.id
+        }))
+        if (saved) savedToCaseId = saved.id
       }
 
       return jsonOk<AiActionResponse>({
@@ -2131,14 +2149,13 @@ export function createSocialListeningRoutes(runtime: ListeningRuntime): Connecti
       if (workflow) {
         await workflow.recordAlert(record)
         if (args.caseId) {
-          const targetCase = await workflow.getCase(args.caseId)
-          if (targetCase) {
-            await workflow.upsertCase({
-              ...targetCase,
-              alertIds: dedupeStrings([...targetCase.alertIds, alertId]),
-              updatedAt: vn.iso,
-            })
-          }
+          await logCaseAlert(
+            runtime,
+            args.caseId,
+            { alertId, level: args.level, webhookSent },
+            actorFromRequest(req),
+            vn.iso,
+          )
         }
       } else {
         await runtime.watchlists.recordAlert(record)

@@ -1,10 +1,13 @@
 import type React from 'react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
+  CaseArticleDto,
   CaseChecklistItem,
+  CaseDetailResponse,
   CaseDraft,
   CaseStatus,
   ChecklistActionKind,
+  CaseStep,
   ChecklistActionOutput,
   CrisisLevel,
   CrisisPackOutput,
@@ -21,11 +24,13 @@ import type {
 import {
   attachMentionsToCase,
   deleteCase,
+  fetchCaseDetail,
   fetchCases,
   fetchOverview,
   mutateCase,
   postAlertAction,
   runAiAction,
+  runCaseFlow,
   runChecklistAction,
   runSpreadRadar,
   saveLabelOverride,
@@ -43,6 +48,8 @@ import {
   type SlideDirection,
 } from '../components/Transitions.tsx'
 import { DetailSkeleton, DraftSkeleton, ListSkeleton } from '../components/Skeletons.tsx'
+import { CaseFlowPane, type FlowOpRequest } from './CaseFlowPane.tsx'
+import { resolveFlow } from '../../case-flow.ts'
 import type { ActionBranchId, ActionNavigationTarget, ClientContext } from '../types.ts'
 import {
   CASE_STATUS_LABEL,
@@ -64,6 +71,8 @@ export interface ActionsTabProps {
   ctx?: ClientContext
   navigationTarget?: ActionNavigationTarget | null
   initialBranch?: ActionBranchId
+  /** Step shown first for the selected case; defaults to the case's current step. */
+  initialStep?: CaseStep
   initialCases?: IncidentCase[]
   initialMentions?: MentionWithOverride[]
   initialError?: string | null
@@ -81,6 +90,13 @@ const CASE_STATUS_ORDER: readonly CaseStatus[] = [
 
 const BRANCH_ORDER: readonly ActionBranchId[] = ['crisis', 'social_care', 'opportunity']
 
+function listStatusLabel(item: IncidentCase): string {
+  const flow = resolveFlow(item)
+  if (flow.closedAt) return flow.closeReason === 'dismissed' ? 'Đã bỏ qua' : 'Đã đóng'
+  if (flow.step === 'triage') return flow.triage?.decision === 'watch' ? 'Đang theo dõi' : 'Chờ sàng lọc'
+  return CASE_STATUS_LABEL[item.status]
+}
+
 const CHECKLIST_DEBOUNCE_MS = 400
 const CHECKLIST_SAVED_BADGE_MS = 2000
 
@@ -92,13 +108,13 @@ type PendingOutputKind = 'social-reply' | 'opportunity-brief'
 type Notice = { tone: 'ok' | 'error' | 'info'; text: string }
 
 type CaseActionKey =
-  | 'crisis-pack'
   | 'spread-radar'
   | 'webhook-preview'
   | 'webhook-send'
   | 'attach-mentions'
   | 'update-case'
   | 'delete-case'
+  | `flow:${string}`
   | `checklist:${string}`
 
 const RADAR_TREND_BADGE: Record<
@@ -218,6 +234,7 @@ export function ActionsTab({
   ctx,
   navigationTarget,
   initialBranch,
+  initialStep,
   initialCases,
   initialMentions,
   initialError,
@@ -270,7 +287,11 @@ export function ActionsTab({
   )
   const [newCaseTitle, setNewCaseTitle] = useState('')
   const [newCaseSeverity, setNewCaseSeverity] = useState<CrisisLevel>(2)
-  const [newCaseSummary, setNewCaseSummary] = useState('')
+  const [articleQuery, setArticleQuery] = useState('')
+  const [pickedArticleIds, setPickedArticleIds] = useState<string[]>([])
+  // Articles of each case, keyed by case id so a late answer never shows under another case.
+  const [articlesByCase, setArticlesByCase] = useState<Record<string, CaseArticleDto[]>>({})
+  const [articleErrors, setArticleErrors] = useState<Record<string, string>>({})
   const [ownerEdit, setOwnerEdit] = useState<{ caseId: string; value: string } | null>(null)
   const [spreadRadarByCase, setSpreadRadarByCase] = useState<Record<string, SpreadRadarResult>>({})
   const [discoveredByCase, setDiscoveredByCase] = useState<Record<string, MentionRecord[]>>({})
@@ -372,6 +393,26 @@ export function ActionsTab({
     () => cases.find((c) => c.id === selectedCaseId) ?? cases[0] ?? null,
     [cases, selectedCaseId],
   )
+
+  const selectedCaseId_ = selectedCase?.id
+  useEffect(() => {
+    if (!selectedCaseId_) return undefined
+    const caseId = selectedCaseId_
+    const ac = new AbortController()
+    fetchCaseDetail(caseId, ac.signal)
+      .then((detail) => {
+        setArticlesByCase((prev) => ({ ...prev, [caseId]: detail.articles }))
+        setArticleErrors((prev) => ({ ...prev, [caseId]: '' }))
+      })
+      .catch((err: unknown) => {
+        if (ac.signal.aborted) return
+        setArticleErrors((prev) => ({
+          ...prev,
+          [caseId]: err instanceof Error ? err.message : 'Không tải được bài của hồ sơ.',
+        }))
+      })
+    return () => ac.abort()
+  }, [selectedCaseId_])
 
   const spreadRadar = useMemo<SpreadRadarResult | null>(() => {
     if (!selectedCase) return null
@@ -505,8 +546,8 @@ export function ActionsTab({
   }
 
   const handleCreateCase = async () => {
-    if (!newCaseTitle.trim()) {
-      setNotice({ tone: 'error', text: 'Vui lòng nhập tiêu đề Hồ sơ sự vụ.' })
+    if (pickedArticleIds.length === 0) {
+      setNotice({ tone: 'error', text: 'Chọn ít nhất một bài đã lưu để tạo Hồ sơ sự vụ.' })
       return
     }
     setBusy('create-case')
@@ -514,15 +555,15 @@ export function ActionsTab({
     try {
       const res = await mutateCase({
         action: 'create',
-        title: newCaseTitle.trim(),
+        ...(newCaseTitle.trim() ? { title: newCaseTitle.trim() } : {}),
         severity: Math.max(1, newCaseSeverity || 1) as CrisisLevel,
-        summary: newCaseSummary.trim() || newCaseTitle.trim(),
-        mentionIds: [],
+        mentionIds: pickedArticleIds,
       })
       setNewCaseTitle('')
-      setNewCaseSummary('')
+      setPickedArticleIds([])
+      setArticleQuery('')
       if (res.case?.id) setSelectedCaseId(res.case.id)
-      setNotice({ tone: 'ok', text: 'Đã tạo Hồ sơ sự vụ mới.' })
+      setNotice({ tone: 'ok', text: 'Đã tạo Hồ sơ sự vụ từ các bài đã chọn.' })
       await loadAll()
       onChanged?.()
     } catch (err) {
@@ -740,8 +781,45 @@ export function ActionsTab({
       confirmedChecklistRef.current.set(serverCase.id, serverCase.checklist)
     }
     const merged = pending ? { ...serverCase, checklist: pending } : serverCase
-    setCases((prev) => prev.map((c) => (c.id === merged.id ? merged : c)))
-  }, [])
+    setCases((prev) => {
+      const next = prev.map((c) => (c.id === merged.id ? merged : c))
+      const openHigh = next.filter((c) => c.status !== 'resolved' && c.severity >= 2).length
+      onOpenCasesChange?.(openHigh)
+      notifyOpenCasesCount(openHigh)
+      return next
+    })
+  }, [onOpenCasesChange])
+
+  /** Runs a flow operation for `caseId`; every result and notice is stored under that case's id. */
+  const runFlowOp = async (
+    caseId: string,
+    op: FlowOpRequest,
+    successText?: string,
+  ): Promise<CaseDetailResponse | undefined> => {
+    startCaseAction(caseId, `flow:${op.op}`)
+    try {
+      const res = await runCaseFlow(caseId, op)
+      mergeServerCasePreservingPendingChecklist(res.case)
+      setArticlesByCase((prev) => ({ ...prev, [caseId]: res.articles }))
+      if (op.op === 'review_suggestion' || op.op === 'add_link') {
+        setSpreadRadarByCase((prev) => {
+          const draft = [...res.case.drafts].reverse().find((d) => d.kind === 'spread_radar')
+          return draft && draft.kind === 'spread_radar' ? { ...prev, [caseId]: draft.data } : prev
+        })
+      }
+      if (successText) setCaseNotice(caseId, { tone: 'ok', text: successText })
+      onChanged?.()
+      return res
+    } catch (err) {
+      setCaseNotice(caseId, {
+        tone: 'error',
+        text: err instanceof Error ? err.message : 'Thao tác trên Hồ sơ sự vụ thất bại.',
+      })
+      return undefined
+    } finally {
+      endCaseAction(caseId, `flow:${op.op}`)
+    }
+  }
 
   const handleRunSpreadRadar = async () => {
     if (!selectedCase) return
@@ -912,47 +990,6 @@ export function ActionsTab({
     })
   }
 
-  const handleGenerateCrisisPack = async () => {
-    if (!selectedCase) return
-    const caseId = selectedCase.id
-    startCaseAction(caseId, 'crisis-pack')
-    try {
-      const res = await runAiAction({
-        action: 'crisis_pack',
-        caseId: caseId,
-        clusterId: selectedCase.clusterId,
-        mentionIds: selectedCase.mentionIds.length > 0 ? selectedCase.mentionIds : undefined,
-        saveToCase: true,
-        customContext: `${selectedCase.title}\n${selectedCase.summary}`,
-      })
-      const pack = res.crisisPack
-      if (pack) {
-        const draft: CaseDraft = res.draft ?? {
-          id: `draft-local-${Date.now()}`,
-          kind: 'crisis_pack',
-          createdAt: new Date().toISOString(),
-          data: pack,
-        }
-        setCases((prev) =>
-          prev.map((c) => (c.id === caseId ? { ...c, drafts: [...c.drafts, draft] } : c)),
-        )
-      }
-      endCaseAction(caseId, 'crisis-pack')
-      setCaseNotice(caseId, {
-        tone: 'ok',
-        text: 'Đã sinh Bộ Holding Statement & Q&A 5 phần và lưu vào Hồ sơ sự vụ.',
-      })
-      await loadAll()
-    } catch (err) {
-      setCaseNotice(caseId, {
-        tone: 'error',
-        text: err instanceof Error ? err.message : 'Không thể sinh bộ phản ứng khủng hoảng.',
-      })
-    } finally {
-      endCaseAction(caseId, 'crisis-pack')
-    }
-  }
-
   const handleWebhookAlert = async (dryRun: boolean) => {
     if (!selectedCase || !alertContent) return
     const caseId = selectedCase.id
@@ -1068,6 +1105,15 @@ export function ActionsTab({
   const isPending = (kind: PendingOutputKind, targetId: string | undefined) =>
     pendingOutput?.kind === kind && pendingOutput.targetId === targetId
 
+  const pickableMentions = useMemo(() => {
+    const query = articleQuery.trim().toLowerCase()
+    const taken = new Set(pickedArticleIds)
+    const matches = mentions.filter(
+      (m) => taken.has(m.id) || !query || `${m.title} ${m.publisher}`.toLowerCase().includes(query),
+    )
+    return matches.slice(0, 40)
+  }, [mentions, articleQuery, pickedArticleIds])
+
   const caseActions = (selectedCase && caseBusy[selectedCase.id]) || []
   const caseRunning = (key: CaseActionKey) => caseActions.includes(key)
   // Checklist actions only block each other; every other action blocks the case's buttons.
@@ -1084,190 +1130,9 @@ export function ActionsTab({
     </div>
   )
 
-  return (
-    <div className="gaip-view" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-      <div className="gaip-sl-topbar">
-        <div className="gaip-sl-subtabs" role="tablist" aria-label="3 nhánh xử lý bài MXH">
-          <button
-            type="button"
-            role="tab"
-            className="gaip-sl-subtab"
-            data-active={branch === 'crisis'}
-            onClick={() => selectBranch('crisis')}
-          >
-            {`Nhánh A · Hồ sơ Khủng hoảng (${branchCount(cases.length)})`}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            className="gaip-sl-subtab"
-            data-active={branch === 'social_care'}
-            onClick={() => selectBranch('social_care')}
-          >
-            {`Nhánh B · Social Care MXH (${branchCount(socialCareMentions.length)})`}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            className="gaip-sl-subtab"
-            data-active={branch === 'opportunity'}
-            onClick={() => selectBranch('opportunity')}
-          >
-            {`Nhánh C · Cơ hội PR & Video (${branchCount(opportunityMentions.length)})`}
-          </button>
-          <SlideIndicator variant="pill" />
-        </div>
 
-        <button
-          type="button"
-          className="gaip-sl-btn gaip-sl-btn-sm"
-          disabled={loading}
-          onClick={() => {
-            void loadAll()
-          }}
-        >
-          {loading ? <SpinnerIcon /> : null}
-          Làm mới
-        </button>
-      </div>
-
-      <Reveal open={notice !== null}>
-        {notice ? renderNotice(notice, () => setNotice(null)) : null}
-      </Reveal>
-
-      {/* Keyed by case so a closing notice is never carried over to the next case. */}
-      <Reveal key={selectedCase?.id} open={caseNotice !== null}>
-        {caseNotice && selectedCase
-          ? renderNotice(caseNotice, () => setCaseNotice(selectedCase.id, null))
-          : null}
-      </Reveal>
-
-      {error ? (
-        <div className="gaip-sl-notice" data-tone="error" role="alert">
-          <span>{error}</span>
-          <button
-            type="button"
-            className="gaip-sl-btn gaip-sl-btn-sm"
-            onClick={() => {
-              void loadAll()
-            }}
-          >
-            Thử lại
-          </button>
-        </div>
-      ) : null}
-
-      <div key={branch} className="gaip-tab-panel" data-dir={direction}>
-      {branch === 'crisis' ? (
-        <div className="gaip-sl-two-col">
-          <div className="gaip-sl-card">
-            <strong>Danh sách Hồ sơ sự vụ</strong>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <input
-                type="text"
-                className="gaip-sl-input"
-                placeholder="Tiêu đề Hồ sơ sự vụ mới..."
-                value={newCaseTitle}
-                onChange={(e) => setNewCaseTitle(e.target.value)}
-              />
-              <div style={{ display: 'flex', gap: 6 }}>
-                <select
-                  aria-label="Mức độ sự vụ mới"
-                  className="gaip-sl-select"
-                  value={String(newCaseSeverity)}
-                  onChange={(e) => setNewCaseSeverity(Number(e.target.value) as CrisisLevel)}
-                >
-                  <option value="1">Cấp 1 · Lưu ý</option>
-                  <option value="2">Cấp 2 · Cảnh báo sớm</option>
-                  <option value="3">Cấp 3 · Khẩn cấp</option>
-                </select>
-                <button
-                  type="button"
-                  className="gaip-sl-btn gaip-sl-btn-primary"
-                  disabled={busy !== null}
-                  onClick={() => {
-                    void handleCreateCase()
-                  }}
-                >
-                  + Tạo hồ sơ
-                </button>
-              </div>
-              <input
-                type="text"
-                className="gaip-sl-input"
-                placeholder="Tóm tắt ngắn (tùy chọn)..."
-                value={newCaseSummary}
-                onChange={(e) => setNewCaseSummary(e.target.value)}
-              />
-            </div>
-
-            {cases.length === 0 && awaiting ? (
-              <ListSkeleton label="Đang tải danh sách Hồ sơ sự vụ" />
-            ) : cases.length === 0 ? (
-              <div className="gaip-sl-empty">Chưa có Hồ sơ sự vụ nào.</div>
-            ) : (
-              <div className="gaip-sl-list">
-                {cases.map((c) => {
-                  const badge = CRISIS_BADGE[c.severity] ?? CRISIS_BADGE[0]
-                  const doneCount = c.checklist.filter((i) => i.done).length
-                  return (
-                    <div
-                      key={c.id}
-                      className="gaip-sl-item"
-                      data-selected={selectedCase?.id === c.id}
-                      style={{ cursor: 'pointer' }}
-                      onClick={() => setSelectedCaseId(c.id)}
-                    >
-                      <div className="gaip-sl-meta-row">
-                        <span
-                          className="gaip-sl-badge"
-                          style={{
-                            background: badge.bg,
-                            color: badge.fg,
-                            borderColor: badge.border,
-                          }}
-                        >
-                          {badge.label}
-                        </span>
-                        <ChangeBadge
-                          value={c.status}
-                          className="gaip-sl-badge"
-                          style={{ borderColor: 'var(--sl-border)' }}
-                        >
-                          {CASE_STATUS_LABEL[c.status]}
-                        </ChangeBadge>
-                      </div>
-                      <strong>{safeText(c.title)}</strong>
-                      <div className="gaip-sl-muted" style={{ fontSize: 11.5 }}>
-                        {`${formatNumber(c.mentionIds.length)} bài liên kết · Checklist ${doneCount}/${c.checklist.length}`}
-                      </div>
-                      <ProgressBar
-                        done={doneCount}
-                        total={c.checklist.length}
-                        label={`Tiến độ checklist ${safeText(c.title)}`}
-                      />
-                    </div>
-                  )
-                })}
-              </div>
-            )}
-          </div>
-
-          <div className="gaip-sl-card">
-            {!selectedCase && awaiting ? (
-              <DetailSkeleton label="Đang tải chi tiết Hồ sơ sự vụ" />
-            ) : !selectedCase ? (
-              <div className="gaip-sl-empty">
-                Chọn một Hồ sơ sự vụ bên trái hoặc tạo mới từ tab Tổng quan để bắt đầu xử lý.
-              </div>
-            ) : (
-              <div key={selectedCase.id} className="gaip-sl-pane gaip-slide">
-                <div className="gaip-sl-topbar">
-                  <div>
-                    <strong style={{ fontSize: 16 }}>{safeText(selectedCase.title)}</strong>
-                    <div className="gaip-sl-muted" style={{ fontSize: 12 }}>{formatIsoDatesInText(safeText(selectedCase.summary))}</div>
-                  </div>
-                  <div className="gaip-sl-actions-row">
+  const caseHeaderActions = selectedCase ? (
+    <>
                     <button
                       type="button"
                       className="gaip-sl-btn gaip-sl-btn-sm"
@@ -1291,9 +1156,11 @@ export function ActionsTab({
                     >
                       Xóa hồ sơ
                     </button>
-                  </div>
-                </div>
+    </>
+  ) : null
 
+  const deleteConfirm = selectedCase ? (
+    <>
                 <Reveal open={confirmDeleteCaseId === selectedCase.id}>
                 {confirmDeleteCaseId === selectedCase.id ? (
                   <div className="gaip-sl-notice" data-tone="error" role="alert">
@@ -1324,6 +1191,11 @@ export function ActionsTab({
                 ) : null}
                 </Reveal>
 
+    </>
+  ) : null
+
+  const ownerRow = selectedCase ? (
+    <>
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                   <select
                     aria-label="Vòng đời sự vụ"
@@ -1333,7 +1205,7 @@ export function ActionsTab({
                       void handleUpdateCaseField({ status: e.target.value as CaseStatus })
                     }}
                   >
-                    {CASE_STATUS_ORDER.map((st) => (
+                    {CASE_STATUS_ORDER.filter((st) => st !== 'pending_approval' || selectedCase.status === st).map((st) => (
                       <option key={st} value={st}>
                         {CASE_STATUS_LABEL[st]}
                       </option>
@@ -1355,60 +1227,18 @@ export function ActionsTab({
                     className="gaip-sl-btn"
                     disabled={caseLocked}
                     onClick={() => {
-                      void handleUpdateCaseField({ assignee: assigneeDraft.trim() || undefined })
+                      void handleUpdateCaseField({ assignee: assigneeDraft.trim() })
                     }}
                   >
                     Lưu phụ trách
                   </button>
                 </div>
 
-                <div className="gaip-sl-actions-row">
-                  <button
-                    type="button"
-                    className="gaip-sl-btn gaip-sl-btn-primary"
-                    disabled={caseLocked}
-                    onClick={() => {
-                      void handleGenerateCrisisPack()
-                    }}
-                  >
-                    {caseRunning('crisis-pack') ? <SpinnerIcon /> : null}
-                    {caseRunning('crisis-pack')
-                      ? 'Đang soạn Holding Statement & Q&A...'
-                      : 'Soạn Holding Statement & Q&A'}
-                  </button>
-                  <button
-                    type="button"
-                    className="gaip-sl-btn"
-                    disabled={caseLocked}
-                    onClick={() => {
-                      void handleRunSpreadRadar()
-                    }}
-                  >
-                    {caseRunning('spread-radar') ? <SpinnerIcon /> : null}
-                    {caseRunning('spread-radar') ? 'Đang quét độ lan truyền...' : 'Quét độ lan truyền'}
-                  </button>
-                  <button
-                    type="button"
-                    className="gaip-sl-btn"
-                    disabled={caseLocked}
-                    onClick={() => {
-                      void handleWebhookAlert(true)
-                    }}
-                  >
-                    Xem trước Webhook
-                  </button>
-                  <button
-                    type="button"
-                    className="gaip-sl-btn gaip-sl-btn-danger"
-                    disabled={caseLocked}
-                    onClick={() => {
-                      void handleWebhookAlert(false)
-                    }}
-                  >
-                    Gửi cảnh báo Webhook
-                  </button>
-                </div>
+    </>
+  ) : null
 
+  const radarPanel = selectedCase ? (
+    <>
                 {caseRunning('spread-radar') ? (
                   <div className="gaip-sl-draft-box gaip-drawer gaip-ai-bar" data-spread-radar-loading="true">
                     <RadarSweepSpinner label="Đang quét độ lan truyền vụ việc..." />
@@ -1570,6 +1400,34 @@ export function ActionsTab({
                   </div>
                 ) : null}
 
+    </>
+  ) : null
+
+  const alertPanel = selectedCase ? (
+    <div className="gaip-sl-card gaip-flow-card">
+      <h3 className="gaip-flow-h">Cảnh báo nội bộ và Webhook</h3>
+      <div className="gaip-sl-actions-row">
+                  <button
+                    type="button"
+                    className="gaip-sl-btn"
+                    disabled={caseLocked}
+                    onClick={() => {
+                      void handleWebhookAlert(true)
+                    }}
+                  >
+                    Xem trước Webhook
+                  </button>
+                  <button
+                    type="button"
+                    className="gaip-sl-btn gaip-sl-btn-danger"
+                    disabled={caseLocked}
+                    onClick={() => {
+                      void handleWebhookAlert(false)
+                    }}
+                  >
+                    Gửi cảnh báo Webhook
+                  </button>
+      </div>
                 {caseRunning('webhook-preview') ? (
                   <DraftSkeleton label="Đang tạo bản xem trước Webhook..." />
                 ) : null}
@@ -1582,6 +1440,11 @@ export function ActionsTab({
                 ) : null}
                 </Reveal>
 
+    </div>
+  ) : null
+
+  const checklistPanel = selectedCase ? (
+    <div className="gaip-sl-card gaip-flow-card">
                 <div>
                   <div
                     style={{
@@ -1817,7 +1680,12 @@ export function ActionsTab({
                   )}
                 </div>
 
-                {caseRunning('crisis-pack') ? (
+    </div>
+  ) : null
+
+  const draftPanel = selectedCase ? (
+    <>
+                {caseRunning('flow:draft_response') ? (
                   <DraftSkeleton label="AI đang soạn Bộ Tài liệu Ứng phó Khủng hoảng (5 phần)..." />
                 ) : crisisPack ? (
                   <div className="gaip-sl-draft-box gaip-drawer">
@@ -1910,6 +1778,240 @@ export function ActionsTab({
                     </div>
                   </div>
                 ) : null}
+    </>
+  ) : null
+
+  return (
+    <div className="gaip-view" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+      <div className="gaip-sl-topbar">
+        <div className="gaip-sl-subtabs" role="tablist" aria-label="3 nhánh xử lý bài MXH">
+          <button
+            type="button"
+            role="tab"
+            className="gaip-sl-subtab"
+            data-active={branch === 'crisis'}
+            onClick={() => selectBranch('crisis')}
+          >
+            {`Nhánh A · Hồ sơ Khủng hoảng (${branchCount(cases.length)})`}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            className="gaip-sl-subtab"
+            data-active={branch === 'social_care'}
+            onClick={() => selectBranch('social_care')}
+          >
+            {`Nhánh B · Social Care MXH (${branchCount(socialCareMentions.length)})`}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            className="gaip-sl-subtab"
+            data-active={branch === 'opportunity'}
+            onClick={() => selectBranch('opportunity')}
+          >
+            {`Nhánh C · Cơ hội PR & Video (${branchCount(opportunityMentions.length)})`}
+          </button>
+          <SlideIndicator variant="pill" />
+        </div>
+
+        <button
+          type="button"
+          className="gaip-sl-btn gaip-sl-btn-sm"
+          disabled={loading}
+          onClick={() => {
+            void loadAll()
+          }}
+        >
+          {loading ? <SpinnerIcon /> : null}
+          Làm mới
+        </button>
+      </div>
+
+      <Reveal open={notice !== null}>
+        {notice ? renderNotice(notice, () => setNotice(null)) : null}
+      </Reveal>
+
+      {/* Keyed by case so a closing notice is never carried over to the next case. */}
+      <Reveal key={selectedCase?.id} open={caseNotice !== null}>
+        {caseNotice && selectedCase
+          ? renderNotice(caseNotice, () => setCaseNotice(selectedCase.id, null))
+          : null}
+      </Reveal>
+
+      {error ? (
+        <div className="gaip-sl-notice" data-tone="error" role="alert">
+          <span>{error}</span>
+          <button
+            type="button"
+            className="gaip-sl-btn gaip-sl-btn-sm"
+            onClick={() => {
+              void loadAll()
+            }}
+          >
+            Thử lại
+          </button>
+        </div>
+      ) : null}
+
+      <div key={branch} className="gaip-tab-panel" data-dir={direction}>
+      {branch === 'crisis' ? (
+        <div className="gaip-sl-two-col">
+          <div className="gaip-sl-card">
+            <strong>Danh sách Hồ sơ sự vụ</strong>
+            <div className="gaip-flow-create">
+              <strong className="gaip-flow-sub">Tạo hồ sơ từ bài đã lưu</strong>
+              <input
+                type="text"
+                className="gaip-sl-input"
+                aria-label="Tìm bài đã lưu"
+                placeholder="Tìm bài theo tiêu đề hoặc tên báo..."
+                value={articleQuery}
+                onChange={(e) => setArticleQuery(e.target.value)}
+              />
+              <div className="gaip-flow-picker" role="group" aria-label="Chọn bài để tạo hồ sơ">
+                {pickableMentions.length === 0 ? (
+                  <div className="gaip-sl-muted gaip-flow-small">
+                    {awaiting ? 'Đang tải bài đã lưu...' : 'Không có bài nào khớp.'}
+                  </div>
+                ) : (
+                  pickableMentions.map((m) => (
+                    <label key={m.id} className="gaip-flow-pick">
+                      <input
+                        type="checkbox"
+                        checked={pickedArticleIds.includes(m.id)}
+                        onChange={() =>
+                          setPickedArticleIds((prev) =>
+                            prev.includes(m.id) ? prev.filter((id) => id !== m.id) : [...prev, m.id],
+                          )
+                        }
+                      />
+                      <span>
+                        {safeText(m.title)}
+                        <span className="gaip-sl-muted gaip-flow-small gaip-flow-block">
+                          {`${safeText(m.publisher)} · ${formatVnDate(m.publishedDate)}`}
+                        </span>
+                      </span>
+                    </label>
+                  ))
+                )}
+              </div>
+              <input
+                type="text"
+                className="gaip-sl-input"
+                aria-label="Tiêu đề hồ sơ"
+                placeholder="Tiêu đề hồ sơ (mặc định lấy bài đầu tiên)"
+                value={newCaseTitle}
+                onChange={(e) => setNewCaseTitle(e.target.value)}
+              />
+              <div style={{ display: 'flex', gap: 6 }}>
+                <select
+                  aria-label="Mức độ sự vụ mới"
+                  className="gaip-sl-select"
+                  value={String(newCaseSeverity)}
+                  onChange={(e) => setNewCaseSeverity(Number(e.target.value) as CrisisLevel)}
+                >
+                  <option value="1">Cấp 1 · Lưu ý</option>
+                  <option value="2">Cấp 2 · Cảnh báo sớm</option>
+                  <option value="3">Cấp 3 · Khẩn cấp</option>
+                </select>
+                <button
+                  type="button"
+                  className="gaip-sl-btn gaip-sl-btn-primary"
+                  disabled={busy !== null || pickedArticleIds.length === 0}
+                  onClick={() => {
+                    void handleCreateCase()
+                  }}
+                >
+                  {`+ Tạo hồ sơ${pickedArticleIds.length > 0 ? ` từ ${pickedArticleIds.length} bài` : ''}`}
+                </button>
+              </div>
+            </div>
+
+            {cases.length === 0 && awaiting ? (
+              <ListSkeleton label="Đang tải danh sách Hồ sơ sự vụ" />
+            ) : cases.length === 0 ? (
+              <div className="gaip-sl-empty">Chưa có Hồ sơ sự vụ nào.</div>
+            ) : (
+              <div className="gaip-sl-list">
+                {cases.map((c) => {
+                  const badge = CRISIS_BADGE[c.severity] ?? CRISIS_BADGE[0]
+                  const doneCount = c.checklist.filter((i) => i.done).length
+                  return (
+                    <div
+                      key={c.id}
+                      className="gaip-sl-item"
+                      data-selected={selectedCase?.id === c.id}
+                      style={{ cursor: 'pointer' }}
+                      onClick={() => setSelectedCaseId(c.id)}
+                    >
+                      <div className="gaip-sl-meta-row">
+                        <span
+                          className="gaip-sl-badge"
+                          style={{
+                            background: badge.bg,
+                            color: badge.fg,
+                            borderColor: badge.border,
+                          }}
+                        >
+                          {badge.label}
+                        </span>
+                        <ChangeBadge
+                          value={c.status}
+                          className="gaip-sl-badge"
+                          style={{ borderColor: 'var(--sl-border)' }}
+                        >
+                          {listStatusLabel(c)}
+                        </ChangeBadge>
+                      </div>
+                      <strong>{safeText(c.title)}</strong>
+                      <div className="gaip-sl-muted" style={{ fontSize: 11.5 }}>
+                        {`${formatNumber(c.mentionIds.length)} bài liên kết · Checklist ${doneCount}/${c.checklist.length}`}
+                      </div>
+                      <ProgressBar
+                        done={doneCount}
+                        total={c.checklist.length}
+                        label={`Tiến độ checklist ${safeText(c.title)}`}
+                      />
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+
+          <div className="gaip-sl-card">
+            {!selectedCase && awaiting ? (
+              <DetailSkeleton label="Đang tải chi tiết Hồ sơ sự vụ" />
+            ) : !selectedCase ? (
+              <div className="gaip-sl-empty">
+                Chọn một Hồ sơ sự vụ bên trái hoặc tạo mới từ tab Tổng quan để bắt đầu xử lý.
+              </div>
+            ) : (
+              <div key={selectedCase.id} className="gaip-sl-pane gaip-slide">
+                {deleteConfirm}
+                <CaseFlowPane
+                  key={selectedCase.id}
+                  initialStep={initialStep}
+                  caseItem={selectedCase}
+                  articles={articlesByCase[selectedCase.id] ?? null}
+                  articlesError={articleErrors[selectedCase.id] ?? null}
+                  busy={caseActions}
+                  locked={caseLocked}
+                  onFlowOp={runFlowOp}
+                  onRunRadar={() => {
+                    void handleRunSpreadRadar()
+                  }}
+                  onCopy={(text, label) => {
+                    void handleCopy(text, label)
+                  }}
+                  headerActions={caseHeaderActions}
+                  ownerRow={ownerRow}
+                  radarPanel={radarPanel}
+                  alertPanel={alertPanel}
+                  draftPanel={draftPanel}
+                  checklistPanel={checklistPanel}
+                />
               </div>
             )}
           </div>

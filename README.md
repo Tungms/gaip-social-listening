@@ -21,7 +21,7 @@ Plugin **Trung tâm Lắng nghe Mạng xã hội & Báo chí** dành cho **GenAI
 ## Kiến trúc 4 tab Dashboard
 
 - **Tổng quan & Luồng tin:** 4 KPI tổng quan, biểu đồ SVG xu hướng ngày (`+07:00`) Báo chí vs MXH, phân bổ sắc thái, bộ lọc đa chiều, chỉnh nhãn AI tại chỗ (Human-in-the-loop) và nút **Mở trong Chat**.
-- **Xử lý Sự vụ & Tương tác MXH:** Quản trị Hồ sơ sự vụ Khủng hoảng (Nhánh A) với **Checklist thực thi 1 chạm ("AI làm giúp")** theo phòng ban và **Radar Quét độ lan truyền** trực tiếp từ kho tin + Google News VN, Social Care & phát hiện Seeding (Nhánh B), và Khai thác cơ hội PR & Brief Video (Nhánh C).
+- **Xử lý Sự vụ & Tương tác MXH:** Quản trị Hồ sơ sự vụ Khủng hoảng (Nhánh A) theo **5 bước** (Sàng lọc → Vấn đề → Báo chí → Quyết định → Thực hiện & đóng, không có bước phê duyệt) kèm **Checklist thực thi 1 chạm ("AI làm giúp")** theo phòng ban và **Radar Quét độ lan truyền** trực tiếp từ kho tin + Google News VN, Social Care & phát hiện Seeding (Nhánh B), và Khai thác cơ hội PR & Brief Video (Nhánh C).
 - **Báo cáo Lãnh đạo & Quý:** Tổng hợp theo ngày đăng gốc `+07:00`, minh bạch nguồn chỉ số & Tier 1/2/3, xuất Markdown / HTML 1 chạm.
 - **Từ khóa, Nguồn & Khóa API:** Quản lý Watchlists, bật/tắt nguồn, cấu hình khóa bảo mật trên GenAI Platform và Sao lưu / Khôi phục JSON.
 

@@ -204,6 +204,36 @@ async function createTestHarness(options?: {
   }
 }
 
+/** Stores one press article and returns its id; cases can only be created from stored articles. */
+function seedArticle(harness: Awaited<ReturnType<typeof createTestHarness>>, key: string): string {
+  const mention = normalizeMention(
+    {
+      source: 'rss_news',
+      channelType: 'press',
+      publisher: 'Tuổi Trẻ',
+      publisherTier: 1,
+      url: `https://tuoitre.vn/${key}`,
+      title: `Bài kiểm thử ${key}`,
+      content: 'Nội dung bài kiểm thử.',
+      publishedAtRaw: '2026-12-09T08:00:00+07:00',
+    },
+    new Date('2026-12-09T10:00:00+07:00'),
+  )
+  harness.sqliteRepo.upsertMany([mention])
+  return mention.id
+}
+
+const crisisPackJson = JSON.stringify({
+  incidentSummary: 'Cụm bài phản ánh dịch vụ tại Phú Quốc cần theo dõi.',
+  severityJustification: 'Đang lan truyền trên báo chí Tier 1.',
+  holdingStatement: 'Chúng tôi đang phối hợp xác minh và sẽ cập nhật sớm nhất.',
+  qna: [{ question: 'Nguyên nhân là gì?', answer: 'Đang kiểm tra thực tế tại hiện trường.' }],
+  checklist: [
+    { window: '0-2h', department: 'Vận hành', action: 'Kiểm tra hiện trường', done: false },
+  ],
+  spokespersonNotes: { say: ['Đặt trải nghiệm du khách lên hàng đầu'], avoid: ['Suy đoán nguyên nhân'] },
+})
+
 describe('Host API Routes (/api/social-listening/*)', () => {
   it('registers all 9 exact-path routes and disposes them cleanly', async () => {
     const harness = await createTestHarness()
@@ -217,16 +247,6 @@ describe('Host API Routes (/api/social-listening/*)', () => {
   })
 
   it('exercises happy paths for all 9 routes with cache-control: no-store', async () => {
-    const crisisPackJson = JSON.stringify({
-      incidentSummary: 'Cụm bài phản ánh dịch vụ tại Phú Quốc cần theo dõi.',
-      severityJustification: 'Đang lan truyền trên báo chí Tier 1.',
-      holdingStatement: 'Chúng tôi đang phối hợp xác minh và sẽ cập nhật sớm nhất.',
-      qna: [{ question: 'Nguyên nhân là gì?', answer: 'Đang kiểm tra thực tế tại hiện trường.' }],
-      checklist: [
-        { window: '0-2h', department: 'Vận hành', action: 'Kiểm tra hiện trường', done: false },
-      ],
-      spokespersonNotes: { say: ['Đặt trải nghiệm du khách lên hàng đầu'], avoid: ['Suy đoán nguyên nhân'] },
-    })
 
     const webhookFetch = vi.fn(async () => new Response('ok', { status: 200 })) as unknown as typeof fetch
     const harness = await createTestHarness({
@@ -540,7 +560,7 @@ describe('Host API Routes (/api/social-listening/*)', () => {
     // B) Create case via HTTP POST /cases -> visible in Chat tool listening_manage_case
     const httpCreate = await harness.callRoute('/api/social-listening/cases', {
       method: 'POST',
-      body: { action: 'create', title: 'Case từ Dashboard', severity: 3 },
+      body: { action: 'create', title: 'Case từ Dashboard', mentionIds: [mention.id], severity: 3 },
     })
     const httpCaseId = (httpCreate.json.data as { case: { id: string } }).case.id
     const toolListRes = (await manageCaseTool.execute({ action: 'list' }, execCtx)) as {
@@ -587,6 +607,7 @@ describe('Host API Routes (/api/social-listening/*)', () => {
       body: {
         action: 'create',
         title: 'Sự vụ kiểm thử clamp severity 0',
+        mentionIds: [seedArticle(harness, 'clamp-http')],
         severity: 0,
       },
     })
@@ -597,7 +618,7 @@ describe('Host API Routes (/api/social-listening/*)', () => {
 
     // Tool create with severity: 0 -> clamped to 1
     const toolCreate = (await manageCaseTool.execute(
-      { action: 'create', title: 'Tool case clamp severity 0', severity: 0 },
+      { action: 'create', title: 'Tool case clamp severity 0', mentionIds: [seedArticle(harness, 'clamp-tool')], severity: 0 },
       execCtx,
     )) as { caseId: string; cases: Array<{ id: string; severity: number }> }
     const createdToolCase = toolCreate.cases.find((c) => c.id === toolCreate.caseId)
@@ -635,6 +656,7 @@ describe('Host API Routes (/api/social-listening/*)', () => {
       body: {
         action: 'create',
         title: 'Sự vụ kiểm thử checklist batch update',
+        mentionIds: [seedArticle(harness, 'checklist-batch')],
         severity: 2,
         checklist: [
           { id: 'chk-a', window: '0–2h', department: 'Marcom', action: 'Kiểm tra nguồn tin', done: false },
@@ -876,6 +898,186 @@ describe('Host API Routes (/api/social-listening/*)', () => {
     expect(await harness.storage.mentions.getByIds([junkMention.id])).toHaveLength(0)
     expect(await harness.storage.workflow.getOverride(junkMention.id)).toBeUndefined()
 
+    await harness.storage.close()
+  })
+})
+
+describe('Hồ sơ sự vụ flow routes', () => {
+  type Harness = Awaited<ReturnType<typeof createTestHarness>>
+  const CASES = '/api/social-listening/cases'
+
+  async function createCase(harness: Harness, key: string, extra: Record<string, unknown> = {}) {
+    const res = await harness.callRoute(CASES, {
+      method: 'POST',
+      body: { action: 'create', title: `Hồ sơ ${key}`, mentionIds: [seedArticle(harness, key)], severity: 2, ...extra },
+    })
+    expect(res.status).toBe(201)
+    return (res.json.data as { case: { id: string; mentionIds: string[]; flow?: { step: string } } }).case
+  }
+
+  async function loadCase(harness: Harness, id: string) {
+    const res = await harness.callRoute(CASES, { query: `?caseId=${id}` })
+    expect(res.status).toBe(200)
+    return res.json.data as {
+      case: {
+        id: string
+        status: string
+        assignee?: string
+        drafts: unknown[]
+        alertIds: string[]
+        flow: {
+          step: string
+          closedAt?: string
+          tasks: Array<{ id: string; title: string; done: boolean }>
+          log: Array<{ kind: string; actor: string; text: string }>
+        }
+      }
+      articles: Array<{ id: string; hasFullText: boolean }>
+    }
+  }
+
+  async function flowOp(harness: Harness, id: string, flow: Record<string, unknown>) {
+    return harness.callRoute(CASES, { method: 'POST', body: { action: 'flow', caseId: id, flow } })
+  }
+
+  it('refuses to create a case without stored articles', async () => {
+    const harness = await createTestHarness()
+    const none = await harness.callRoute(CASES, { method: 'POST', body: { action: 'create', title: 'Không bài' } })
+    expect(none.status).toBe(400)
+    const unknown = await harness.callRoute(CASES, {
+      method: 'POST',
+      body: { action: 'create', title: 'Bài lạ', mentionIds: ['khong-ton-tai'] },
+    })
+    expect(unknown.status).toBe(400)
+    expect(((await harness.callRoute(CASES)).json.data as { cases: unknown[] }).cases).toHaveLength(0)
+    await harness.storage.close()
+  })
+
+  it('opens a case stored before v0.5 (title and outlet only, legacy status) at the right step', async () => {
+    const harness = await createTestHarness()
+    const ids = Array.from({ length: 13 }, (_, i) => seedArticle(harness, `old-${i}`))
+    await harness.storage.workflow!.upsertCase({
+      id: 'case-legacy',
+      title: 'Hồ sơ đã lưu từ bản cũ',
+      summary: 'Tóm tắt cũ',
+      status: 'pending_approval',
+      severity: 2,
+      mentionIds: ids,
+      checklist: [],
+      drafts: [],
+      alertIds: [],
+      createdAt: '2026-12-01T08:00:00+07:00',
+      updatedAt: '2026-12-02T08:00:00+07:00',
+    })
+    const detail = await loadCase(harness, 'case-legacy')
+    expect(detail.articles).toHaveLength(13)
+    expect(detail.articles.every((a) => !a.hasFullText)).toBe(true)
+    expect(detail.case.flow.step).toBe('issue')
+    // The stored copy is not rewritten by merely viewing it.
+    expect((await harness.storage.workflow!.getCase('case-legacy'))?.flow).toBeUndefined()
+    await harness.storage.close()
+  })
+
+  it('walks a case through the five steps and records who did what', async () => {
+    const harness = await createTestHarness()
+    const created = await createCase(harness, 'walk')
+    expect(created.flow?.step).toBe('triage')
+
+    const dismissNoReason = await flowOp(harness, created.id, { op: 'decide_triage', decision: 'dismiss' })
+    expect(dismissNoReason.status).toBe(409)
+
+    expect((await flowOp(harness, created.id, { op: 'decide_triage', decision: 'open' })).status).toBe(200)
+    expect((await loadCase(harness, created.id)).case.flow.step).toBe('issue')
+
+    const early = await flowOp(harness, created.id, { op: 'confirm_issue' })
+    expect(early.status).toBe(409)
+
+    const decided = await flowOp(harness, created.id, { op: 'decide_response', option: 'watch' })
+    expect(decided.status).toBe(200)
+    await flowOp(harness, created.id, { op: 'add_task', title: 'Gọi báo xác minh', assignee: 'Bình', due: '2026-12-13' })
+    const afterTask = await loadCase(harness, created.id)
+    expect(afterTask.case.flow.tasks).toHaveLength(1)
+
+    const refused = await flowOp(harness, created.id, { op: 'close' })
+    expect(refused.status).toBe(409)
+    const closed = await flowOp(harness, created.id, { op: 'close', acknowledgeOpenTasks: true })
+    expect(closed.status).toBe(200)
+
+    const final = await loadCase(harness, created.id)
+    expect(final.case.status).toBe('resolved')
+    expect(final.case.flow.closedAt).toBeTruthy()
+    expect(final.case.flow.log.map((e) => e.kind)).toEqual(
+      expect.arrayContaining(['created', 'triage', 'decision', 'task', 'close']),
+    )
+    expect(final.case.flow.log.every((e) => e.actor.length > 0)).toBe(true)
+
+    expect((await flowOp(harness, created.id, { op: 'reopen' })).status).toBe(200)
+    expect((await loadCase(harness, created.id)).case.status).toBe('verifying')
+    await harness.storage.close()
+  })
+
+  it('does not undo status or person-in-charge edits made while AI drafting runs', async () => {
+    const harness = await createTestHarness({ llmDelayMs: 250, llmText: crisisPackJson })
+    const created = await createCase(harness, 'race')
+    const drafting = harness.callRoute('/api/social-listening/ai-action', {
+      method: 'POST',
+      body: { action: 'crisis_pack', caseId: created.id, mentionIds: created.mentionIds, saveToCase: true },
+    })
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    const edit = await harness.callRoute(CASES, {
+      method: 'POST',
+      body: { action: 'update', id: created.id, status: 'mitigating', assignee: 'Lan' },
+    })
+    expect(edit.status).toBe(200)
+    expect((await drafting).status).toBe(200)
+
+    const after = await loadCase(harness, created.id)
+    expect(after.case.status).toBe('mitigating')
+    expect(after.case.assignee).toBe('Lan')
+    expect(after.case.drafts).toHaveLength(1)
+    await harness.storage.close()
+  })
+
+  it('clears the person in charge when the field is emptied', async () => {
+    const harness = await createTestHarness()
+    const created = await createCase(harness, 'owner', { assignee: 'Lan' })
+    expect((await loadCase(harness, created.id)).case.assignee).toBe('Lan')
+
+    for (const cleared of ['', null, '   ']) {
+      await harness.callRoute(CASES, { method: 'POST', body: { action: 'update', id: created.id, assignee: 'Lan' } })
+      const res = await harness.callRoute(CASES, {
+        method: 'POST',
+        body: { action: 'update', id: created.id, assignee: cleared },
+      })
+      expect(res.status).toBe(200)
+      expect((await loadCase(harness, created.id)).case.assignee).toBeUndefined()
+    }
+
+    await harness.callRoute(CASES, { method: 'POST', body: { action: 'update', id: created.id, assignee: 'Lan' } })
+    await harness.callRoute(CASES, { method: 'POST', body: { action: 'update', id: created.id, summary: 'Chỉ đổi tóm tắt' } })
+    expect((await loadCase(harness, created.id)).case.assignee).toBe('Lan')
+    await harness.storage.close()
+  })
+
+  it('logs a webhook preview without sending and without recording an alert on the case', async () => {
+    const fetchMock = vi.fn(async () => new Response('ok', { status: 200 })) as unknown as typeof fetch
+    const harness = await createTestHarness({ webhookUrl: 'https://example.invalid/hook', fetchMock })
+    const created = await createCase(harness, 'alert')
+    const res = await harness.callRoute('/api/social-listening/alert', {
+      method: 'POST',
+      body: {
+        action: 'send_webhook',
+        caseId: created.id,
+        level: 2,
+        title: 'Thử nghiệm',
+        summary: 'Chỉ xem trước',
+        dryRun: true,
+      },
+    })
+    expect(res.status).toBe(200)
+    expect((res.json.data as { webhookSent: boolean }).webhookSent).toBe(false)
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect((await loadCase(harness, created.id)).case.alertIds).toEqual([])
     await harness.storage.close()
   })
 })

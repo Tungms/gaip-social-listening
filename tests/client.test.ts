@@ -704,12 +704,13 @@ describe('lib/client.js bundle & slot registration tests', () => {
     const actCrisisHtml = renderToStaticMarkup(
       h(ActionsTab, {
         initialBranch: 'crisis',
+        initialStep: 'decision',
         initialCases: [SAMPLE_CASE],
         initialMentions: [SAMPLE_MENTION],
       }),
     )
     expect(actCrisisHtml).toContain('Phản ánh giá dịch vụ dịp cao điểm Phú Quốc')
-    expect(actCrisisHtml).toContain('Soạn Holding Statement &amp; Q&amp;A')
+    expect(actCrisisHtml).toContain('AI soạn nháp từ bước 2 và 3')
 
     const actScHtml = renderToStaticMarkup(
       h(ActionsTab, {
@@ -940,13 +941,14 @@ describe('lib/client.js bundle & slot registration tests', () => {
     const actCrisisHtml = renderToStaticMarkup(
       h(ActionsTab, {
         initialBranch: 'crisis',
+        initialStep: 'close',
         initialCases: [multiChecklistCase],
         initialMentions: [SAMPLE_MENTION],
       }),
     )
     expect(actCrisisHtml).toContain('Xóa hồ sơ')
     expect(actCrisisHtml).toContain('Checklist 1/2')
-    const checkboxMatches = actCrisisHtml.match(/<input[^>]*type="checkbox"[^>]*>/g) ?? []
+    const checkboxMatches = actCrisisHtml.match(/<input[^>]*type="checkbox"[^>]*gaip-check-input[^>]*>|<input[^>]*gaip-check-input[^>]*type="checkbox"[^>]*>/g) ?? []
     expect(checkboxMatches).toHaveLength(2)
     for (const inputTag of checkboxMatches) {
       expect(inputTag).not.toContain('disabled')
@@ -1097,6 +1099,7 @@ describe('lib/client.js bundle & slot registration tests', () => {
     const html = renderToStaticMarkup(
       h(ActionsTab, {
         initialBranch: 'crisis',
+        initialStep: 'press',
         initialCases: [hydratedCase],
         initialMentions: [SAMPLE_MENTION],
       }),
@@ -1106,11 +1109,21 @@ describe('lib/client.js bundle & slot registration tests', () => {
     expect(html).toContain('Radar Độ lan truyền vụ việc')
     expect(html).toContain('Đang bùng phát')
     expect(html).toContain('+ Gắn 2 bài mới vào Hồ sơ này')
-    expect(html).toContain('+ Bám từ khóa vụ này')
-    expect(html).toContain('Sinh FAQ tổng đài')
     expect(html).toContain('https://tuoitre.vn/bai-moi-an-toan.htm')
     // Must never render javascript: hrefs
     expect(html).not.toContain('javascript:alert(1)')
+
+    // The checklist actions (watchlist, FAQ) live in step 5.
+    const closeHtml = renderToStaticMarkup(
+      h(ActionsTab, {
+        initialBranch: 'crisis',
+        initialStep: 'close',
+        initialCases: [hydratedCase],
+        initialMentions: [SAMPLE_MENTION],
+      }),
+    )
+    expect(closeHtml).toContain('+ Bám từ khóa vụ này')
+    expect(closeHtml).toContain('Sinh FAQ tổng đài')
   })
 
   it('formats Vietnam date+time deterministically under TZ=UTC and sorts mentions cleanly across all 4 modes', () => {
@@ -1496,6 +1509,7 @@ describe('lib/client.js bundle & slot registration tests', () => {
     const actHtml = renderToStaticMarkup(
       h(ActionsTab, {
         initialBranch: 'crisis',
+        initialStep: 'close',
         initialCases: [SAMPLE_CASE],
         initialMentions: [SAMPLE_MENTION],
       }),
@@ -1583,6 +1597,7 @@ describe('lib/client.js bundle & slot registration tests', () => {
     const actRadarHtml = renderToStaticMarkup(
       h(ActionsTab, {
         initialBranch: 'crisis',
+        initialStep: 'press',
         initialCases: [radarCase],
         initialMentions: [SAMPLE_MENTION],
       }),

@@ -98,6 +98,10 @@ interface PluginConfig {
   gcpProjectId?: string;
   gcpBigQueryDataset?: string;
   gcpLocation?: string;
+  /** Brand names whose presence in an article makes a case directly relevant. */
+  brandKeywords?: string[];
+  /** Places tied to the brand; a match without a brand name is indirect relevance. */
+  brandLocations?: string[];
 }
 interface StorageBackendStatus {
   mode: 'gcp' | 'local';
@@ -288,6 +292,89 @@ type CaseDraft = {
   model?: string;
   data: SpreadRadarResult;
 };
+type CaseStep = 'triage' | 'issue' | 'press' | 'decision' | 'close';
+type BrandRelevance = 'direct' | 'indirect' | 'none';
+type TriageDecision = 'open' | 'watch' | 'dismiss';
+/** Whether a conclusion was drawn from full article text, titles only, or both. */
+type CaseTextBasis = 'full_text' | 'titles' | 'mixed';
+type CaseResponseOption = 'watch' | 'prepare' | 'respond';
+interface CaseTriage {
+  relevance: BrandRelevance;
+  reasons: string[];
+  unknowns: string[];
+  basis: CaseTextBasis;
+  assessedAt: string;
+  decision?: TriageDecision;
+  dismissReason?: string;
+  decidedAt?: string;
+  decidedBy?: string;
+}
+interface CaseStatementSource {
+  mentionId: string;
+  /** Exact passage of the cited article that supports the statement. */
+  quote: string;
+}
+interface CaseStatement {
+  id: string;
+  text: string;
+  sources: CaseStatementSource[];
+}
+interface CaseIssue {
+  statements: CaseStatement[];
+  /** Model sentences whose citation could not be matched to an article; never shown as fact. */
+  unsupported: string[];
+  unknowns: string[];
+  basis: CaseTextBasis;
+  generatedAt: string;
+  model?: string;
+  confirmedAt?: string;
+  confirmedBy?: string;
+  verifier?: string;
+  verifierRequestedAt?: string;
+}
+interface CaseDecision {
+  option: CaseResponseOption;
+  suggested: CaseResponseOption;
+  suggestedReason: string;
+  note?: string;
+  decidedAt: string;
+  decidedBy: string;
+  /** Draft (crisis_pack) written from steps 2 and 3 for the chosen option, when requested. */
+  draftId?: string;
+}
+interface CaseTask {
+  id: string;
+  title: string;
+  assignee?: string;
+  /** Due date, YYYY-MM-DD (Vietnam time). */
+  due?: string;
+  done: boolean;
+  createdAt: string;
+  doneAt?: string;
+}
+type CaseLogKind = 'created' | 'triage' | 'issue' | 'press' | 'decision' | 'task' | 'alert' | 'close' | 'reopen';
+interface CaseLogEntry {
+  id: string;
+  at: string;
+  actor: string;
+  kind: CaseLogKind;
+  text: string;
+}
+interface CaseFlow {
+  /** Furthest step the case has reached; the "next action" panel describes this step. */
+  step: CaseStep;
+  triage?: CaseTriage;
+  issue?: CaseIssue;
+  /** Suggested articles the user rejected, so they are not suggested again. */
+  rejectedMentionIds: string[];
+  decision?: CaseDecision;
+  tasks: CaseTask[];
+  log: CaseLogEntry[];
+  closedAt?: string;
+  closedBy?: string;
+  closeReason?: 'closed' | 'dismissed';
+  closeSummary?: string;
+}
 interface IncidentCase {
   id: string;
   title: string;
@@ -301,6 +388,7 @@ interface IncidentCase {
   checklist: CaseChecklistItem[];
   drafts: CaseDraft[];
   alertIds: string[];
+  flow?: CaseFlow;
   createdAt: string;
   updatedAt: string;
 }
@@ -420,4 +508,4 @@ declare const inject: readonly ["tools"];
 declare const Config: Schema<PluginConfig>;
 declare function apply(ctx: Context, config: PluginConfig): Promise<void>;
 //#endregion
-export { type AiActionKind, type AiActionRequest, type AiActionResponse, type AlertHistoryRecord, type BackupBundle, type CaseChecklistItem, type CaseDraft, type CaseStatus, type ChannelType, type ChecklistActionKind, type ChecklistActionOutput, Config, type CrisisLevel, type CrisisPackOutput, type IncidentCase, type LabelOverride, type MentionRecord, type MentionSource, type MentionWithOverride, type MetricSource, type OpportunityBriefOutput, type OverviewResponse, type PressDigestRecord, type PublisherTier, type RawMentionInput, type Sentiment, type SocialCareChannel, type SocialCareReplyOutput, type SocialCareTag, type SpreadRadarMention, type SpreadRadarResult, type SpreadRadarTrend, type StorageBackendStatus, type StorageMode, type WatchlistRecord, apply, inject, name };
+export { type AiActionKind, type AiActionRequest, type AiActionResponse, type AlertHistoryRecord, type BackupBundle, type CaseChecklistItem, type CaseDraft, type CaseFlow, type CaseStatus, type CaseStep, type ChannelType, type ChecklistActionKind, type ChecklistActionOutput, Config, type CrisisLevel, type CrisisPackOutput, type IncidentCase, type LabelOverride, type MentionRecord, type MentionSource, type MentionWithOverride, type MetricSource, type OpportunityBriefOutput, type OverviewResponse, type PressDigestRecord, type PublisherTier, type RawMentionInput, type Sentiment, type SocialCareChannel, type SocialCareReplyOutput, type SocialCareTag, type SpreadRadarMention, type SpreadRadarResult, type SpreadRadarTrend, type StorageBackendStatus, type StorageMode, type WatchlistRecord, apply, inject, name };

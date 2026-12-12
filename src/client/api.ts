@@ -4,6 +4,7 @@ import type {
   AlertHistoryRecord,
   ApiResponse,
   BackupBundle,
+  CaseDetailResponse,
   ChannelType,
   ChecklistActionKind,
   IncidentCase,
@@ -377,4 +378,22 @@ export async function importBackup(
   signal?: AbortSignal,
 ): Promise<BackupImportResult> {
   return requestJson<BackupImportResult>('backup', { method: 'POST', body: bundle, signal })
+}
+
+/** Case with its articles; cases stored before v0.5 come back with a derived flow. */
+export async function fetchCaseDetail(caseId: string, signal?: AbortSignal): Promise<CaseDetailResponse> {
+  return requestJson<CaseDetailResponse>(`cases?caseId=${encodeURIComponent(caseId)}`, { method: 'GET', signal })
+}
+
+/** Runs one step of the case handling flow; `flow` is the operation, e.g. `{ op: 'confirm_issue' }`. */
+export async function runCaseFlow(
+  caseId: string,
+  flow: { op: string } & Record<string, unknown>,
+  signal?: AbortSignal,
+): Promise<CaseDetailResponse> {
+  return requestJson<CaseDetailResponse>('cases', {
+    method: 'POST',
+    body: { action: 'flow', caseId, flow },
+    signal,
+  })
 }

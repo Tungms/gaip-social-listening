@@ -15,7 +15,7 @@ Sử dụng quy trình này khi người dùng yêu cầu kiểm tra rủi ro tr
 4. Gọi `listening_save_analysis` để lưu toàn bộ kết quả vào kho lưu trữ (`isRelevant`, `isOldRecycled`, `sentiment`, `crisisLevel`, `topic`, `summary`).
 5. Xử lý tiếp theo 3 nhánh nghiệp vụ sau khi phân loại:
    - **Nhánh A — Sự vụ Cấp 2 hoặc Cấp 3:**
-     - Gọi `listening_manage_case` (`action: "create"`) theo `clusterId` hoặc `mentionIds` để gom các bài liên quan thành một Hồ sơ sự vụ duy nhất (tự kế thừa mức nghiêm trọng cao nhất, trạng thái `new`), cập nhật vòng đời (`verifying` → `pending_approval` → `mitigating` → `resolved`) và đánh dấu checklist bằng `action: "toggle_checklist"` khi tiến độ thay đổi.
+     - Gọi `listening_manage_case` (`action: "create"`) theo `clusterId` hoặc `mentionIds` để gom các bài liên quan thành một Hồ sơ sự vụ duy nhất (tự kế thừa mức nghiêm trọng cao nhất, trạng thái `new`), cập nhật vòng đời (`new` → `verifying` → `mitigating` → `resolved`; không có bước chờ duyệt, người dùng đi qua 5 bước Sàng lọc → Vấn đề → Báo chí → Quyết định → Thực hiện & đóng trong tab Xử lý Sự vụ) và đánh dấu checklist bằng `action: "toggle_checklist"` khi tiến độ thay đổi.
      - Gọi `listening_generate_action` (`kind: "crisis_pack"`, kèm `saveToCaseId`) để sinh ngay bộ tài liệu ứng phó 5 phần (Tóm tắt sự vụ, Holding Statement, 5 Q&A, Checklist 0–24h theo phòng ban, Lưu ý Người phát ngôn) và đồng bộ lên Dashboard.
      - Đề xuất hoặc gọi `listening_send_alert` (dùng `dryRun: true` trước nếu cần người dùng duyệt nội dung, hoặc gửi trực tiếp khi người dùng đã yêu cầu cảnh báo ngay).
    - **Nhánh B — Phản ánh khách hàng / nghi seeding / tin đồn trên MXH:**

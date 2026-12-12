@@ -121,6 +121,10 @@ export interface PluginConfig {
   gcpProjectId?: string
   gcpBigQueryDataset?: string
   gcpLocation?: string
+  /** Brand names whose presence in an article makes a case directly relevant. */
+  brandKeywords?: string[]
+  /** Places tied to the brand; a match without a brand name is indirect relevance. */
+  brandLocations?: string[]
 }
 
 export interface StorageBackendStatus {
@@ -359,6 +363,146 @@ export type CaseDraft =
       data: SpreadRadarResult
     }
 
+// ---------------------------------------------------------------------------
+// v0.5 Case handling flow (5 steps). Every field is optional on IncidentCase so cases
+// stored before v0.5 still parse; `resolveFlow` derives the flow for them on read.
+// ---------------------------------------------------------------------------
+
+export type CaseStep = 'triage' | 'issue' | 'press' | 'decision' | 'close'
+
+export type BrandRelevance = 'direct' | 'indirect' | 'none'
+
+export type TriageDecision = 'open' | 'watch' | 'dismiss'
+
+/** Whether a conclusion was drawn from full article text, titles only, or both. */
+export type CaseTextBasis = 'full_text' | 'titles' | 'mixed'
+
+export type CaseResponseOption = 'watch' | 'prepare' | 'respond'
+
+export interface CaseTriage {
+  relevance: BrandRelevance
+  reasons: string[]
+  unknowns: string[]
+  basis: CaseTextBasis
+  assessedAt: string
+  decision?: TriageDecision
+  dismissReason?: string
+  decidedAt?: string
+  decidedBy?: string
+}
+
+export interface CaseStatementSource {
+  mentionId: string
+  /** Exact passage of the cited article that supports the statement. */
+  quote: string
+}
+
+export interface CaseStatement {
+  id: string
+  text: string
+  sources: CaseStatementSource[]
+}
+
+export interface CaseIssue {
+  statements: CaseStatement[]
+  /** Model sentences whose citation could not be matched to an article; never shown as fact. */
+  unsupported: string[]
+  unknowns: string[]
+  basis: CaseTextBasis
+  generatedAt: string
+  model?: string
+  confirmedAt?: string
+  confirmedBy?: string
+  verifier?: string
+  verifierRequestedAt?: string
+}
+
+export interface CaseDecision {
+  option: CaseResponseOption
+  suggested: CaseResponseOption
+  suggestedReason: string
+  note?: string
+  decidedAt: string
+  decidedBy: string
+  /** Draft (crisis_pack) written from steps 2 and 3 for the chosen option, when requested. */
+  draftId?: string
+}
+
+export interface CaseTask {
+  id: string
+  title: string
+  assignee?: string
+  /** Due date, YYYY-MM-DD (Vietnam time). */
+  due?: string
+  done: boolean
+  createdAt: string
+  doneAt?: string
+}
+
+export type CaseLogKind =
+  | 'created'
+  | 'triage'
+  | 'issue'
+  | 'press'
+  | 'decision'
+  | 'task'
+  | 'alert'
+  | 'close'
+  | 'reopen'
+
+export interface CaseLogEntry {
+  id: string
+  at: string
+  actor: string
+  kind: CaseLogKind
+  text: string
+}
+
+export interface CaseFlow {
+  /** Furthest step the case has reached; the "next action" panel describes this step. */
+  step: CaseStep
+  triage?: CaseTriage
+  issue?: CaseIssue
+  /** Suggested articles the user rejected, so they are not suggested again. */
+  rejectedMentionIds: string[]
+  decision?: CaseDecision
+  tasks: CaseTask[]
+  log: CaseLogEntry[]
+  closedAt?: string
+  closedBy?: string
+  closeReason?: 'closed' | 'dismissed'
+  closeSummary?: string
+}
+
+/** Article as the browser needs it: no body text, only whether one is stored. */
+export interface CaseArticleDto {
+  id: string
+  title: string
+  publisher: string
+  url: string
+  publishedAt: string
+  publishedDate: string
+  hasFullText: boolean
+  textChars: number
+}
+
+/** Result of downloading one article's full text. */
+export interface TextLoadResult {
+  id: string
+  title: string
+  ok: boolean
+  chars?: number
+  error?: string
+}
+
+/** Answer of `GET /cases?caseId=` and of every `flow` operation. */
+export interface CaseDetailResponse {
+  case: IncidentCase
+  articles: CaseArticleDto[]
+  textResults?: TextLoadResult[]
+  addedArticle?: CaseArticleDto & { dateUncertain: boolean; alreadyInCase: boolean }
+}
+
 export interface IncidentCase {
   id: string
   title: string
@@ -372,6 +516,7 @@ export interface IncidentCase {
   checklist: CaseChecklistItem[]
   drafts: CaseDraft[]
   alertIds: string[]
+  flow?: CaseFlow
   createdAt: string
   updatedAt: string
 }
@@ -906,6 +1051,85 @@ export const caseDraftSchema: z.ZodType<CaseDraft> = z.discriminatedUnion('kind'
   }),
 ])
 
+export const caseStepSchema = z.enum(['triage', 'issue', 'press', 'decision', 'close'])
+export const brandRelevanceSchema = z.enum(['direct', 'indirect', 'none'])
+export const triageDecisionSchema = z.enum(['open', 'watch', 'dismiss'])
+export const caseTextBasisSchema = z.enum(['full_text', 'titles', 'mixed'])
+export const caseResponseOptionSchema = z.enum(['watch', 'prepare', 'respond'])
+
+export const caseTriageSchema: z.ZodType<CaseTriage> = z.object({
+  relevance: brandRelevanceSchema,
+  reasons: z.array(z.string()),
+  unknowns: z.array(z.string()),
+  basis: caseTextBasisSchema,
+  assessedAt: z.string().min(1),
+  decision: triageDecisionSchema.optional(),
+  dismissReason: z.string().optional(),
+  decidedAt: z.string().optional(),
+  decidedBy: z.string().optional(),
+})
+
+export const caseStatementSchema: z.ZodType<CaseStatement> = z.object({
+  id: z.string().min(1),
+  text: z.string().min(1),
+  sources: z.array(z.object({ mentionId: z.string().min(1), quote: z.string() })),
+})
+
+export const caseIssueSchema: z.ZodType<CaseIssue> = z.object({
+  statements: z.array(caseStatementSchema),
+  unsupported: z.array(z.string()),
+  unknowns: z.array(z.string()),
+  basis: caseTextBasisSchema,
+  generatedAt: z.string().min(1),
+  model: z.string().optional(),
+  confirmedAt: z.string().optional(),
+  confirmedBy: z.string().optional(),
+  verifier: z.string().optional(),
+  verifierRequestedAt: z.string().optional(),
+})
+
+export const caseDecisionSchema: z.ZodType<CaseDecision> = z.object({
+  option: caseResponseOptionSchema,
+  suggested: caseResponseOptionSchema,
+  suggestedReason: z.string(),
+  note: z.string().optional(),
+  decidedAt: z.string().min(1),
+  decidedBy: z.string().min(1),
+  draftId: z.string().optional(),
+})
+
+export const caseTaskSchema: z.ZodType<CaseTask> = z.object({
+  id: z.string().min(1),
+  title: z.string().min(1),
+  assignee: z.string().optional(),
+  due: z.string().optional(),
+  done: z.boolean(),
+  createdAt: z.string().min(1),
+  doneAt: z.string().optional(),
+})
+
+export const caseLogEntrySchema: z.ZodType<CaseLogEntry> = z.object({
+  id: z.string().min(1),
+  at: z.string().min(1),
+  actor: z.string(),
+  kind: z.enum(['created', 'triage', 'issue', 'press', 'decision', 'task', 'alert', 'close', 'reopen']),
+  text: z.string(),
+})
+
+export const caseFlowSchema: z.ZodType<CaseFlow> = z.object({
+  step: caseStepSchema,
+  triage: caseTriageSchema.optional(),
+  issue: caseIssueSchema.optional(),
+  rejectedMentionIds: z.array(z.string()).default([]),
+  decision: caseDecisionSchema.optional(),
+  tasks: z.array(caseTaskSchema).default([]),
+  log: z.array(caseLogEntrySchema).default([]),
+  closedAt: z.string().optional(),
+  closedBy: z.string().optional(),
+  closeReason: z.enum(['closed', 'dismissed']).optional(),
+  closeSummary: z.string().optional(),
+})
+
 export const incidentCaseSchema: z.ZodType<IncidentCase> = z.object({
   id: z.string().min(1),
   title: z.string().min(1),
@@ -919,6 +1143,7 @@ export const incidentCaseSchema: z.ZodType<IncidentCase> = z.object({
   checklist: z.array(caseChecklistItemSchema),
   drafts: z.array(caseDraftSchema),
   alertIds: z.array(z.string()),
+  flow: caseFlowSchema.optional(),
   createdAt: z.string().min(1),
   updatedAt: z.string().min(1),
 })

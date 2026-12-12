@@ -29,7 +29,9 @@ export type {
   BackupBundle,
   CaseChecklistItem,
   CaseDraft,
+  CaseFlow,
   CaseStatus,
+  CaseStep,
   ChannelType,
   ChecklistActionKind,
   ChecklistActionOutput,
@@ -91,6 +93,15 @@ export const Config: Schema<PluginConfig> = Schema.object({
   gcpProjectId: Schema.string().default(''),
   gcpBigQueryDataset: Schema.string().default('marcom_social_listening'),
   gcpLocation: Schema.string().default('asia-southeast1'),
+  brandKeywords: Schema.array(Schema.string()).default([
+    'Sun Group',
+    'Sungroup',
+    'Sun World',
+    'Sun Property',
+    'Sun Hospitality',
+    'Sun Premier Village',
+  ]),
+  brandLocations: Schema.array(Schema.string()).default(['Phú Quốc', 'APEC']),
 })
 
 export async function apply(ctx: Context, config: PluginConfig): Promise<void> {

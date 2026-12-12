@@ -9,7 +9,7 @@ import type { CrisisPackOutput, IncidentCase } from '../src/types.ts'
 
 const PREVIEW_BUTTON = 'Xem trước Webhook'
 const SEND_BUTTON = 'Gửi cảnh báo Webhook'
-const PACK_BUTTON = 'Soạn Holding Statement & Q&A'
+const PACK_BUTTON = 'AI soạn nháp từ bước 2 và 3'
 const SCAN_BUTTON = 'Quét độ lan truyền'
 const SAVE_OWNER_BUTTON = 'Lưu phụ trách'
 const CHECKLIST_BUTTON = 'Soạn tin nhanh 30s'
@@ -30,7 +30,7 @@ function makeCase(id: string, name: string): IncidentCase {
     id,
     title: `Sự vụ ${name}`,
     mentionIds: [],
-    status: 'new',
+    status: 'mitigating',
     severity: 2,
     summary: `Tóm tắt ${name}`,
     checklist: [
@@ -38,9 +38,38 @@ function makeCase(id: string, name: string): IncidentCase {
     ],
     drafts: [],
     alertIds: [],
+    flow: {
+      step: 'decision',
+      rejectedMentionIds: [],
+      tasks: [],
+      log: [],
+      decision: {
+        option: 'respond',
+        suggested: 'respond',
+        suggestedReason: 'Thử nghiệm',
+        decidedAt: '2026-12-10T09:00:00+07:00',
+        decidedBy: 'Người dùng',
+      },
+    },
     createdAt: '2026-12-10T08:00:00+07:00',
     updatedAt: '2026-12-10T08:00:00+07:00',
   }
+}
+
+/** Case as the server returns it after drafting: the draft is stored on the case. */
+function withPack(item: IncidentCase, name: string): IncidentCase {
+  return {
+    ...item,
+    drafts: [{ id: `draft-${name}`, kind: 'crisis_pack', createdAt: '2026-12-10T10:00:00+07:00', data: makePack(name) }],
+  }
+}
+
+async function openStep(title: string): Promise<void> {
+  const tab = [...container.querySelectorAll('[role="tab"].gaip-flow-step')].find((el) =>
+    el.textContent?.includes(title),
+  )
+  if (!tab) throw new Error(`No step "${title}"`)
+  await click(tab)
 }
 
 const CASES = [makeCase('case-a', 'Alpha'), makeCase('case-b', 'Bravo')]
@@ -180,7 +209,7 @@ describe('webhook preview and send', () => {
     await click(button(PACK_BUTTON))
     const slow = lastRequest()
     await selectCase('Bravo')
-    await slow.respond({ action: 'crisis_pack', crisisPack: makePack('Alpha') })
+    await slow.respond({ case: withPack(CASES[0]!, 'Alpha'), articles: [] })
 
     expect(text()).not.toContain('Thông cáo Alpha')
 
@@ -196,7 +225,7 @@ describe('webhook preview and send', () => {
     await click(button(PREVIEW_BUTTON))
     await lastRequest().respond({ preview: 'PREVIEW-CŨ' })
     await click(button(PACK_BUTTON))
-    await lastRequest().respond({ action: 'crisis_pack', crisisPack: makePack('Alpha') })
+    await lastRequest().respond({ case: withPack(CASES[0]!, 'Alpha'), articles: [] })
 
     // Let the closing animation finish (zero-length under reduced motion).
     await act(() => new Promise<void>((r) => setTimeout(r, 5)))
@@ -207,10 +236,12 @@ describe('webhook preview and send', () => {
 
 describe('other per-case actions', () => {
   it('keeps the spread scan busy state and error on the scanned case, and lets another case scan', async () => {
+    await openStep('Báo chí')
     await click(button(SCAN_BUTTON))
     const scanA = lastRequest()
 
     await selectCase('Bravo')
+    await openStep('Báo chí')
     expect(text()).not.toContain('Đang quét')
     await click(button(SCAN_BUTTON))
     expect(lastRequest().body).toMatchObject({ caseId: 'case-b' })
@@ -220,15 +251,18 @@ describe('other per-case actions', () => {
     expect(text()).toContain('Đang quét độ lan truyền')
 
     await selectCase('Alpha')
+    await openStep('Báo chí')
     expect(text()).toContain('LỖI-QUÉT-ALPHA')
     expect(text()).not.toContain('Đang quét')
   })
 
   it('keeps a checklist action on its own case even when item ids repeat', async () => {
+    await openStep('Thực hiện')
     await click(button(CHECKLIST_BUTTON))
     const slow = lastRequest()
 
     await selectCase('Bravo')
+    await openStep('Thực hiện')
     expect(text()).not.toContain('Đang chạy...')
     expect(button(CHECKLIST_BUTTON).disabled).toBe(false)
 
@@ -256,12 +290,12 @@ describe('other per-case actions', () => {
     expect(ownerInput().value).toBe('')
     await click(button(SAVE_OWNER_BUTTON))
     expect(lastRequest().body).toMatchObject({ id: 'case-b' })
-    expect(lastRequest().body).not.toHaveProperty('assignee')
+    expect(lastRequest().body).toMatchObject({ assignee: '' })
     await lastRequest().respond({ case: CASES[1] })
 
     await typeOwner('Đang gõ dở')
     await click(button(PACK_BUTTON))
-    await lastRequest().respond({ action: 'crisis_pack', crisisPack: makePack('Bravo') })
+    await lastRequest().respond({ case: withPack(CASES[1]!, 'Bravo'), articles: [] })
     expect(ownerInput().value).toBe('Đang gõ dở')
   })
 

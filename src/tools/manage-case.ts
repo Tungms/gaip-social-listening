@@ -1,4 +1,6 @@
+import { createFlow } from '../case-flow.ts'
 import { formatIsoDatesInText } from '../format-date.ts'
+import { updateCaseAtomically } from '../storage/case-update.ts'
 import { randomUUID } from 'node:crypto'
 import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { toVietnamIso } from '../pipeline/normalize.ts'
@@ -88,7 +90,7 @@ export function createManageCaseTool(runtime: ListeningRuntime): ToolDefinition 
   return defineTool({
     name: 'listening_manage_case',
     description:
-      'Quản trị Hồ sơ sự vụ truyền thông theo cụm bài viết: liệt kê, tạo mới từ clusterId/mentionIds (kế thừa mức nghiêm trọng cao nhất), cập nhật vòng đời (new/verifying/pending_approval/mitigating/resolved), người phụ trách, ghi chú, đánh dấu checklist hoặc xóa hồ sơ.',
+      'Quản trị Hồ sơ sự vụ truyền thông theo cụm bài viết: liệt kê, tạo mới từ clusterId/mentionIds (kế thừa mức nghiêm trọng cao nhất), cập nhật vòng đời (new/verifying/mitigating/resolved), người phụ trách, ghi chú, đánh dấu checklist hoặc xóa hồ sơ.',
     environment: 'independent',
     parameters: {
       action: {
@@ -117,7 +119,7 @@ export function createManageCaseTool(runtime: ListeningRuntime): ToolDefinition 
       },
       status: {
         type: 'string',
-        enum: ['new', 'verifying', 'pending_approval', 'mitigating', 'resolved'],
+        enum: ['new', 'verifying', 'mitigating', 'resolved'],
         description: 'Trạng thái vòng đời của Hồ sơ sự vụ (dùng để lọc khi list hoặc cập nhật khi update).',
       },
       minSeverity: {
@@ -260,20 +262,20 @@ export function createManageCaseTool(runtime: ListeningRuntime): ToolDefinition 
         const clusterId = args.clusterId?.trim() || undefined
         const explicitMentionIds = args.mentionIds ? dedupeStrings(args.mentionIds) : []
         const resolvedMentions = resolveMentionsForCase(runtime, clusterId, explicitMentionIds)
-        const combinedMentionIds = dedupeStrings([
-          ...explicitMentionIds,
-          ...resolvedMentions.map((m) => m.id),
-        ])
+        const combinedMentionIds = dedupeStrings(resolvedMentions.map((m) => m.id))
 
         const title =
           args.title?.trim() ||
           resolvedMentions[0]?.title ||
           (clusterId ? `Hồ sơ sự vụ ${clusterId}` : '')
 
-        if (!title) {
+        if (resolvedMentions.length === 0) {
           throw new Error(
-            'Cần truyền tiêu đề (title), clusterId hoặc mentionIds hợp lệ khi tạo Hồ sơ sự vụ.',
+            'Hồ sơ sự vụ phải được tạo từ bài đã lưu: truyền mentionIds hoặc clusterId có bài trong kho.',
           )
+        }
+        if (!title) {
+          throw new Error('Cần truyền tiêu đề (title) hoặc bài nguồn có tiêu đề khi tạo Hồ sơ sự vụ.')
         }
 
         const inheritedSeverity = highestCrisisLevel(resolvedMentions)
@@ -304,6 +306,7 @@ export function createManageCaseTool(runtime: ListeningRuntime): ToolDefinition 
           checklist,
           drafts: [],
           alertIds: [],
+          flow: createFlow('Khung Chat', combinedMentionIds.length, nowIso),
           createdAt: nowIso,
           updatedAt: nowIso,
         }
@@ -316,42 +319,37 @@ export function createManageCaseTool(runtime: ListeningRuntime): ToolDefinition 
         if (!id) {
           throw new Error('Cần truyền caseId khi action = update.')
         }
-        const existing = await workflow.getCase(id)
-        if (!existing) {
-          throw new Error(`Không tìm thấy Hồ sơ sự vụ: ${id}`)
-        }
-
-        const updatedChecklist: CaseChecklistItem[] =
-          args.checklist !== undefined
-            ? args.checklist.map((item, idx) => ({
-                id: item.id?.trim() || `chk-${idx + 1}-${randomUUID().slice(0, 6)}`,
-                window: item.window.trim(),
-                department: item.department.trim(),
-                action: item.action.trim(),
-                done: item.done ?? false,
-                updatedAt: nowIso,
-              }))
-            : existing.checklist
-
-        const updated: IncidentCase = {
-          ...existing,
-          title: args.title?.trim() || existing.title,
-          status: (args.status ?? existing.status) as CaseStatus,
-          severity: (args.severity ?? existing.severity) as CrisisLevel,
-          assignee: args.assignee !== undefined ? args.assignee.trim() || undefined : existing.assignee,
-          summary: args.summary !== undefined ? args.summary.trim() : existing.summary,
-          notes: args.notes !== undefined ? args.notes.trim() || undefined : existing.notes,
-          mentionIds:
-            args.mentionIds !== undefined
-              ? dedupeStrings(args.mentionIds)
-              : existing.mentionIds,
-          checklist: updatedChecklist,
-          updatedAt: nowIso,
-        }
-
         exec.signal.throwIfAborted()
-        await workflow.upsertCase(updated)
-        targetCaseId = updated.id
+        const saved = await updateCaseAtomically(workflow, id, (existing) => {
+          const updatedChecklist: CaseChecklistItem[] =
+            args.checklist !== undefined
+              ? args.checklist.map((item, idx) => ({
+                  id: item.id?.trim() || `chk-${idx + 1}-${randomUUID().slice(0, 6)}`,
+                  window: item.window.trim(),
+                  department: item.department.trim(),
+                  action: item.action.trim(),
+                  done: item.done ?? false,
+                  updatedAt: nowIso,
+                }))
+              : existing.checklist
+          const { assignee: _assignee, notes: _notes, ...base } = existing
+          const assignee = args.assignee !== undefined ? args.assignee.trim() || undefined : existing.assignee
+          const notes = args.notes !== undefined ? args.notes.trim() || undefined : existing.notes
+          return {
+            ...base,
+            ...(assignee ? { assignee } : {}),
+            ...(notes ? { notes } : {}),
+            title: args.title?.trim() || existing.title,
+            status: (args.status ?? existing.status) as CaseStatus,
+            severity: (args.severity ?? existing.severity) as CrisisLevel,
+            summary: args.summary !== undefined ? args.summary.trim() : existing.summary,
+            mentionIds: args.mentionIds !== undefined ? dedupeStrings(args.mentionIds) : existing.mentionIds,
+            checklist: updatedChecklist,
+            updatedAt: nowIso,
+          }
+        })
+        if (!saved) throw new Error(`Không tìm thấy Hồ sơ sự vụ: ${id}`)
+        targetCaseId = saved.id
       } else if (args.action === 'toggle_checklist') {
         const id = args.caseId?.trim()
         const itemId = args.checklistItemId?.trim()

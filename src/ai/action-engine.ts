@@ -148,6 +148,35 @@ const llmChecklistActionPayloadSchema = z.object({
     .optional(),
 })
 
+const caseIssueRawSchema = z.object({
+  statements: z.array(
+    z.object({
+      text: z.string(),
+      sources: z.array(z.object({ n: z.number().int(), quote: z.string() })).default([]),
+    }),
+  ),
+  unknowns: z.array(z.string()).default([]),
+})
+
+export interface CaseIssueArticle {
+  publisher: string
+  publishedAt: string
+  title: string
+  /** Full article text, or empty when only the title is stored. */
+  text: string
+}
+
+export interface GenerateCaseIssueInput {
+  incidentTitle: string
+  articles: readonly CaseIssueArticle[]
+  signal?: AbortSignal
+}
+
+export interface CaseIssueDraft {
+  statements: Array<{ text: string; sources: Array<{ n: number; quote: string }> }>
+  unknowns: string[]
+}
+
 const triageBatchEnvelopeSchema = z.union([
   z.object({
     items: z.array(triageBatchItemResultSchema),
@@ -873,6 +902,45 @@ export class ActionEngine {
       contentMarkdown: `${copyText}${fallbackNote}`,
       copyText,
       generatedAt,
+    })
+  }
+
+  /**
+   * Case step 2: numbered statements of what happened, each citing numbered articles with a verbatim
+   * quote, plus what the articles leave unclear. The caller checks every quote against the stored
+   * article before showing a statement as fact.
+   */
+  async generateCaseIssue(input: GenerateCaseIssueInput): Promise<CaseIssueDraft> {
+    const system = [
+      'Bạn là biên tập viên theo dõi báo chí của khối Marcom, tóm tắt sự việc chỉ từ các bài báo được cung cấp.',
+      'Yêu cầu bắt buộc:',
+      '- Mỗi ý trong "statements" là MỘT dữ kiện cụ thể mà ít nhất một bài nêu rõ. Không suy đoán, không thêm bối cảnh ngoài bài, không gán sự việc cho thương hiệu nếu bài không nhắc.',
+      '- Mỗi ý phải có "sources": số thứ tự bài [n] và "quote" là đoạn SAO CHÉP NGUYÊN VĂN (tối thiểu 8 ký tự, tối đa 200 ký tự) từ chính bài đó, chứng minh ý.',
+      '- Bài chỉ có tiêu đề thì quote phải là một đoạn nguyên văn của tiêu đề.',
+      '- Điều bài không nói rõ (đơn vị liên quan, nguyên nhân, con số mâu thuẫn giữa các báo) ghi vào "unknowns", mỗi mục một câu hỏi ngắn.',
+      '- Tiếng Việt, ngắn gọn, tối đa 8 ý. Chỉ trả về DUY NHẤT một đối tượng JSON hợp lệ.',
+      'Cấu trúc JSON bắt buộc:',
+      '{ "statements": [ { "text": "...", "sources": [ { "n": 1, "quote": "..." } ] } ], "unknowns": ["..."] }',
+    ].join('\n')
+
+    const blocks = input.articles.slice(0, 15).map((a, idx) => {
+      const body = a.text ? truncateText(a.text, 3200) : '(chỉ có tiêu đề, chưa đọc toàn văn)'
+      return `[${idx + 1}] ${a.publisher} · ${a.publishedAt}\nTiêu đề: ${a.title}\nNội dung: ${body}`
+    })
+    const prompt = [
+      `Hồ sơ sự vụ: ${input.incidentTitle.trim()}`,
+      `Các bài báo (${blocks.length} bài):`,
+      blocks.join('\n\n'),
+      'Hãy tạo bản tóm tắt có nguồn đúng cấu trúc JSON.',
+    ].join('\n\n')
+
+    return this.invokeJsonLlm({
+      system,
+      prompt,
+      schema: caseIssueRawSchema,
+      temperature: 0.1,
+      maxTokens: 3000,
+      signal: input.signal,
     })
   }
 
