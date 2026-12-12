@@ -10,6 +10,8 @@ import {
   createFlow,
   decideResponse,
   decideTriage,
+  describeArticleCount,
+  nextAction,
   isOpened,
   recordIssue,
   reopenCase,
@@ -244,5 +246,28 @@ describe('old stored cases', () => {
     const resolved = resolveFlow(incidentCaseSchema.parse({ ...base, status: 'resolved' }))
     expect(resolved.step).toBe('close')
     expect(resolved.closedAt).toBe(base.updatedAt)
+  })
+})
+
+describe('article count in the case header', () => {
+  it('matches the list count and names articles missing from the store', () => {
+    expect(describeArticleCount(13, 13)).toBe('13 bài')
+    expect(describeArticleCount(13, 12)).toBe('13 bài liên kết (1 bài không còn trong kho)')
+    expect(describeArticleCount(0, 0)).toBe('0 bài')
+  })
+})
+
+describe('next action follows the step being viewed', () => {
+  const view = { pendingSuggestions: 10, advice: { openTasks: 0, suggest: false, quietHours: 0 } as never }
+
+  it('shows decision guidance while viewing step 4 even if the case is still at step 3', () => {
+    const flow = { ...createFlow('An', 2, NOW), step: 'press' as const }
+    expect(nextAction(flow, view)).toContain('Duyệt 10 bài')
+    expect(nextAction(flow, view, 'decision')).toContain('Chốt quyết định')
+  })
+
+  it('points to step 5 once a decision is locked', () => {
+    const flow = { ...createFlow('An', 2, NOW), step: 'decision' as const, decision: { choice: 'watch' } as never }
+    expect(nextAction(flow, view, 'decision')).toContain('Thực hiện & đóng')
   })
 })

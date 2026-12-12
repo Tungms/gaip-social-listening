@@ -681,19 +681,28 @@ export function formatVietnamDateTime(iso: string): string {
   return `${formatDay(shifted.slice(0, 10))} ${shifted.slice(11, 16)}`
 }
 
+/**
+ * Article count shown in the case header. `linked` is the case's stored link count (the number the
+ * case list shows); `loaded` is how many of them still exist in the store.
+ */
+export function describeArticleCount(linked: number, loaded: number): string {
+  const missing = Math.max(0, linked - loaded)
+  return missing > 0 ? `${linked} bài liên kết (${missing} bài không còn trong kho)` : `${linked} bài`
+}
+
 export interface NextActionView {
   pendingSuggestions: number
   advice: CloseAdvice
 }
 
 /** What the "Việc tiếp theo" panel says for the case's current step. */
-export function nextAction(flow: CaseFlow, view: NextActionView): string {
+export function nextAction(flow: CaseFlow, view: NextActionView, viewedStep: CaseStep = flow.step): string {
   if (flow.closedAt) {
     return flow.closeReason === 'dismissed'
       ? 'Hồ sơ đã bỏ qua. Có thể mở lại nếu có bài mới nhắc tới thương hiệu.'
       : 'Hồ sơ đã đóng. Tải bản tổng kết 1 trang hoặc mở lại nếu có bài mới.'
   }
-  switch (flow.step) {
+  switch (viewedStep) {
     case 'triage':
       if (!flow.triage) return 'Bấm "Đánh giá liên quan" để xem sự việc có đụng tới thương hiệu không.'
       if (flow.triage.decision === 'watch') return 'Đang chỉ theo dõi. Mở hồ sơ khi có bài nhắc tới thương hiệu.'
@@ -706,7 +715,9 @@ export function nextAction(flow: CaseFlow, view: NextActionView): string {
       if (view.pendingSuggestions > 0) return `Duyệt ${view.pendingSuggestions} bài mới được gợi ý, nhận hoặc loại từng bài.`
       return 'Xem độ lan truyền, thêm bài còn thiếu bằng link, rồi sang bước Quyết định.'
     case 'decision':
-      return flow.decision ? 'Đã chọn cách xử lý. Sang bước Thực hiện & đóng.' : 'Chọn cách phản hồi; có thể nhờ AI soạn nháp từ bước 2 và 3.'
+      return flow.decision
+        ? 'Đã chốt cách xử lý. Sang bước Thực hiện & đóng.'
+        : 'Chọn một hướng xử lý rồi bấm "Chốt quyết định"; có thể nhờ AI soạn nháp từ bước 2 và 3.'
     case 'close':
       if (view.advice.openTasks > 0) return `Còn ${view.advice.openTasks} việc chưa xong. Hoàn thành hoặc giao lại trước khi đóng.`
       if (view.advice.suggest) return `Đã ${view.advice.quietHours} giờ không có bài mới và không còn việc dở: nên đóng hồ sơ.`

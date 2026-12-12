@@ -11,6 +11,7 @@ import {
   formatVietnamDateTime,
   isOpened,
   nextAction,
+  describeArticleCount,
   pendingSuggestions,
   resolveFlow,
   sortTimeline,
@@ -854,7 +855,7 @@ export function CaseFlowPane(props: CaseFlowPaneProps): React.ReactElement {
         </div>
         <div className="gaip-sl-muted gaip-flow-small">
           {first && latest
-            ? `Bài đầu tiên ${formatVietnamDateTime(first.publishedAt)} (${safeText(first.publisher)}) · bài mới nhất ${formatVietnamDateTime(latest.publishedAt)} (${safeText(latest.publisher)}) · ${formatNumber(total)} bài`
+            ? `Bài đầu tiên ${formatVietnamDateTime(first.publishedAt)} (${safeText(first.publisher)}) · bài mới nhất ${formatVietnamDateTime(latest.publishedAt)} (${safeText(latest.publisher)}) · ${describeArticleCount(caseItem.mentionIds.length, total)}`
             : props.articlesError
               ? props.articlesError
               : articles === null
@@ -890,7 +891,7 @@ export function CaseFlowPane(props: CaseFlowPaneProps): React.ReactElement {
         <aside className="gaip-flow-side">
           <div className="gaip-sl-card gaip-flow-card">
             <h3 className="gaip-flow-h">Việc tiếp theo</h3>
-            <p>{nextAction(flow, { pendingSuggestions: suggestions.length, advice })}</p>
+            <p>{nextAction(flow, { pendingSuggestions: suggestions.length, advice }, viewStep)}</p>
           </div>
           {articles && total > 0 && withText < total ? (
             <div className="gaip-sl-card gaip-flow-card">
