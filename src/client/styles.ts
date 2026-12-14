@@ -403,6 +403,26 @@ html[data-sg-style-dark] .gaip-sl-root,
   color: var(--sl-muted);
 }
 
+.gaip-sl-kpi-range {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--sl-text);
+  opacity: 0.85;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+}
+
+.gaip-sl-scan-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+
+.gaip-sl-scan-select {
+  min-width: 118px;
+}
+
 .gaip-sl-charts-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr);
@@ -449,6 +469,73 @@ html[data-sg-style-dark] .gaip-sl-root,
   border-radius: var(--sl-radius);
   border: 1px solid var(--sl-border);
   background: var(--sl-surface);
+}
+
+.gaip-sl-date-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  width: 100%;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--sl-border);
+}
+
+.gaip-sl-date-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: var(--sl-radius-sm);
+  border: 1px solid var(--sl-border);
+  background: var(--sl-control-bg);
+  flex-wrap: wrap;
+}
+
+.gaip-sl-date-pill {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--sl-muted);
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+.gaip-sl-date-pill:hover {
+  color: var(--sl-text);
+  background: var(--sl-surface-hover);
+}
+
+.gaip-sl-date-pill:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--sl-focus-ring);
+}
+
+.gaip-sl-date-pill[data-active='true'] {
+  background: var(--sl-accent-solid);
+  color: #ffffff;
+}
+
+.gaip-sl-date-custom {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--sl-muted);
+}
+
+.gaip-sl-date-input {
+  height: 30px;
+  padding: 0 8px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
 .gaip-sl-report-toolbar {

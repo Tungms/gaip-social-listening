@@ -123,7 +123,7 @@ export async function fetchOverview(
 }
 
 export async function triggerFetchMentions(
-  payload: { sources?: MentionSource[]; runTriage?: boolean } = {},
+  payload: { sources?: MentionSource[]; sinceHours?: number; limit?: number; runTriage?: boolean } = {},
   signal?: AbortSignal,
 ): Promise<FetchApiData> {
   return requestJson<FetchApiData>('fetch', { method: 'POST', body: payload, signal })

@@ -422,8 +422,16 @@ interface DailyTrendPoint {
   neutral: number;
   negative: number;
 }
+interface OverviewDateRange {
+  earliestPublishedAt: string | null;
+  latestPublishedAt: string | null;
+  filterDateFrom: string | null;
+  filterDateTo: string | null;
+}
 interface OverviewKpis {
   totalMentions: number;
+  /** Number of mentions included in the `mentions` array of this response. */
+  displayedMentions?: number;
   /** Last 7 days, independent of feed filters; `null` when too few articles are analyzed. */
   healthScore: number | null;
   healthAnalyzed: number;
@@ -453,6 +461,7 @@ interface OverviewClusterSummary {
 }
 interface OverviewResponse {
   kpis: OverviewKpis;
+  dateRange?: OverviewDateRange;
   dailySeries: DailyTrendPoint[];
   clusters: OverviewClusterSummary[];
   mentions: MentionWithOverride[];

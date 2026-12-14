@@ -25,6 +25,12 @@ import {
   openInChat,
   sortMentions,
 } from '../src/client/index.tsx'
+import {
+  DATE_RANGE_PRESET_LABELS,
+  formatOverviewDateRange,
+  resolveDatePresetBounds,
+  SCAN_WINDOW_OPTIONS,
+} from '../src/client/tabs/OverviewTab.tsx'
 import type {
   AlertHistoryRecord,
   MentionWithOverride,
@@ -1381,5 +1387,71 @@ describe('lib/client.js bundle & slot registration tests', () => {
 
     const headerRule = /\.gaip-sl-table th \{[^}]*\}/.exec(DASHBOARD_CSS)![0]
     expect(headerRule).not.toContain('nowrap')
+  })
+
+  it('renders v0.7.0 date range presets, KPI dd/MM/yyyy date range with display hint, and scan window selector', () => {
+    expect(resolveDatePresetBounds('all', '2026-12-01', '2026-12-14', '2026-12-14')).toEqual({})
+    expect(resolveDatePresetBounds('24h', '', '', '2026-12-14')).toEqual({
+      dateFrom: '2026-12-13',
+      dateTo: '2026-12-14',
+    })
+    expect(resolveDatePresetBounds('7d', '', '', '2026-12-14')).toEqual({
+      dateFrom: '2026-12-08',
+      dateTo: '2026-12-14',
+    })
+    expect(resolveDatePresetBounds('30d', '', '', '2026-12-14')).toEqual({
+      dateFrom: '2026-11-15',
+      dateTo: '2026-12-14',
+    })
+    expect(resolveDatePresetBounds('custom', '2026-12-01', '2026-12-10', '2026-12-14')).toEqual({
+      dateFrom: '2026-12-01',
+      dateTo: '2026-12-10',
+    })
+
+    expect(
+      formatOverviewDateRange({
+        earliestPublishedAt: '2026-12-01T08:00:00+07:00',
+        latestPublishedAt: '2026-12-14T14:30:00+07:00',
+        filterDateFrom: null,
+        filterDateTo: null,
+      }),
+    ).toBe('01/12/2026 – 14/12/2026')
+    expect(
+      formatOverviewDateRange({
+        earliestPublishedAt: null,
+        latestPublishedAt: null,
+        filterDateFrom: '2026-12-07',
+        filterDateTo: '2026-12-14',
+      }),
+    ).toBe('07/12/2026 – 14/12/2026')
+
+    const h = React.createElement
+    const richOverview: OverviewResponse = {
+      ...SAMPLE_OVERVIEW,
+      kpis: {
+        ...SAMPLE_OVERVIEW.kpis,
+        totalMentions: 125,
+        displayedMentions: SAMPLE_OVERVIEW.mentions.length,
+      },
+      dateRange: {
+        earliestPublishedAt: '2026-12-01T08:00:00+07:00',
+        latestPublishedAt: '2026-12-14T14:30:00+07:00',
+        filterDateFrom: null,
+        filterDateTo: null,
+      },
+    }
+    const html = renderToStaticMarkup(h(OverviewTab, { initialData: richOverview }))
+    expect(html).toContain('125')
+    expect(html).toContain('Khoảng ngày: 01/12/2026 – 14/12/2026')
+    expect(html).toContain(`Đang hiển thị ${SAMPLE_OVERVIEW.mentions.length} bài mới nhất`)
+
+    for (const label of Object.values(DATE_RANGE_PRESET_LABELS)) {
+      expect(html).toContain(label)
+    }
+    for (const opt of SCAN_WINDOW_OPTIONS) {
+      expect(html).toContain(`Quét ${opt.label}`)
+    }
+    expect(html).toContain('aria-label="Chọn tầm quét tin"')
+    expect(html).toContain('aria-label="Bộ lọc khoảng ngày"')
   })
 })

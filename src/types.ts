@@ -627,8 +627,17 @@ export interface DailyTrendPoint {
   negative: number
 }
 
+export interface OverviewDateRange {
+  earliestPublishedAt: string | null
+  latestPublishedAt: string | null
+  filterDateFrom: string | null
+  filterDateTo: string | null
+}
+
 export interface OverviewKpis {
   totalMentions: number
+  /** Number of mentions included in the `mentions` array of this response. */
+  displayedMentions?: number
   /** Last 7 days, independent of feed filters; `null` when too few articles are analyzed. */
   healthScore: number | null
   healthAnalyzed: number
@@ -660,6 +669,7 @@ export interface OverviewClusterSummary {
 
 export interface OverviewResponse {
   kpis: OverviewKpis
+  dateRange?: OverviewDateRange
   dailySeries: DailyTrendPoint[]
   clusters: OverviewClusterSummary[]
   mentions: MentionWithOverride[]

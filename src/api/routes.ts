@@ -58,6 +58,7 @@ import {
   type MentionSource,
   type MentionWithOverride,
   type OverviewClusterSummary,
+  type OverviewDateRange,
   type OverviewKpis,
   type OverviewQuery,
   type OverviewResponse,
@@ -107,6 +108,8 @@ export const SOCIAL_LISTENING_ROUTE_PATHS = [
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 const WEBHOOK_TIMEOUT_MS = 10_000
 const TEAMS_WORKFLOW_URL_RE = /logic\.azure\.com|powerplatform\.com|environment\.api\.powerplatform/i
+const OVERVIEW_DEFAULT_DISPLAY_LIMIT = 200
+const OVERVIEW_AGGREGATION_LIMIT = 2000
 
 // ---------------------------------------------------------------------------
 // Input validation schemas
@@ -366,7 +369,7 @@ async function queryEffectiveMentions(
     onlyRelevant: query.onlyRelevant,
     excludeOldRecycled: query.excludeOldRecycled,
     search: query.search,
-    limit: Math.max(1, Math.min(200, query.limit ?? 80)),
+    limit: OVERVIEW_AGGREGATION_LIMIT,
   }
 
   let items: MentionWithOverride[]
@@ -375,8 +378,8 @@ async function queryEffectiveMentions(
     items = res.items
   } else {
     const base = runtime.mentionsAsync
-      ? await runtime.mentionsAsync.query({ ...baseFilter, limit: 200 })
-      : runtime.repo.query({ ...baseFilter, limit: 200 })
+      ? await runtime.mentionsAsync.query({ ...baseFilter, limit: OVERVIEW_AGGREGATION_LIMIT })
+      : runtime.repo.query({ ...baseFilter, limit: OVERVIEW_AGGREGATION_LIMIT })
     const overrides = runtime.workflow ? await runtime.workflow.listOverrides() : []
     const overrideMap = new Map(overrides.map((o) => [o.mentionId, o]))
     items = base.items
@@ -388,7 +391,6 @@ async function queryEffectiveMentions(
         if (baseFilter.excludeOldRecycled === true && m.isOldRecycled) return false
         return true
       })
-      .slice(0, baseFilter.limit)
   }
 
   return items.filter((m) => {
@@ -400,6 +402,51 @@ async function queryEffectiveMentions(
     }
     return true
   })
+}
+
+function computeDateRange(
+  mentions: readonly MentionWithOverride[],
+  filterDateFrom?: string,
+  filterDateTo?: string,
+): OverviewDateRange {
+  let earliestMs = Number.POSITIVE_INFINITY
+  let earliestIso: string | null = null
+  let latestMs = Number.NEGATIVE_INFINITY
+  let latestIso: string | null = null
+
+  for (const m of mentions) {
+    const raw = m.publishedAt?.trim() || (m.publishedDate ? `${m.publishedDate}T00:00:00+07:00` : '')
+    if (!raw) continue
+    const ms = Date.parse(raw)
+    if (!Number.isFinite(ms)) continue
+    if (ms < earliestMs) {
+      earliestMs = ms
+      earliestIso = raw
+    }
+    if (ms > latestMs) {
+      latestMs = ms
+      latestIso = raw
+    }
+  }
+
+  return {
+    earliestPublishedAt: earliestIso,
+    latestPublishedAt: latestIso,
+    filterDateFrom: filterDateFrom ?? null,
+    filterDateTo: filterDateTo ?? null,
+  }
+}
+
+function formatScanWindowLabel(sinceHours: number): string {
+  if (sinceHours % 24 === 0 && sinceHours >= 72) {
+    return `${sinceHours / 24} ngày qua`
+  }
+  return `${sinceHours} giờ qua`
+}
+
+function formatIsoDateVn(isoDate: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(isoDate)
+  return match ? `${match[3]}/${match[2]}/${match[1]}` : isoDate
 }
 
 function parseBoolParam(raw: string | null): boolean | undefined | 'invalid' {
@@ -719,7 +766,8 @@ export function createSocialListeningRoutes(runtime: ListeningRuntime): Connecti
       if (!parsedQuery.ok) return parsedQuery.response
 
       const query = parsedQuery.data
-      const [mentions, cases] = await Promise.all([
+      const displayLimit = Math.max(1, Math.min(500, query.limit ?? OVERVIEW_DEFAULT_DISPLAY_LIMIT))
+      const [allMentions, cases] = await Promise.all([
         queryEffectiveMentions(runtime, query),
         runtime.workflow ? runtime.workflow.listCases() : Promise.resolve([]),
       ])
@@ -751,15 +799,18 @@ export function createSocialListeningRoutes(runtime: ListeningRuntime): Connecti
       let neutral = 0
       let negative = 0
       let pending = 0
-      for (const m of mentions) {
+      for (const m of allMentions) {
         if (m.sentiment === 'positive') positive += 1
         else if (m.sentiment === 'neutral') neutral += 1
         else if (m.sentiment === 'negative') negative += 1
         if (m.analysisStatus === 'pending') pending += 1
       }
 
+      const displayedMentions = allMentions.slice(0, displayLimit)
+
       const kpis: OverviewKpis = {
-        totalMentions: mentions.length,
+        totalMentions: allMentions.length,
+        displayedMentions: displayedMentions.length,
         healthScore: health.score,
         healthAnalyzed: health.analyzed,
         healthTotal: health.total,
@@ -773,9 +824,10 @@ export function createSocialListeningRoutes(runtime: ListeningRuntime): Connecti
 
       const payload: OverviewResponse = {
         kpis,
-        dailySeries: buildDailySeries(mentions),
-        clusters: buildClusterSummaries(mentions, cases),
-        mentions,
+        dateRange: computeDateRange(allMentions, query.dateFrom, query.dateTo),
+        dailySeries: buildDailySeries(allMentions),
+        clusters: buildClusterSummaries(allMentions, cases),
+        mentions: displayedMentions,
         openCasesCount: openHighCrisisCases,
         storageStatus: getStorageStatus(runtime),
         generatedAt: nowIso,
@@ -806,7 +858,8 @@ export function createSocialListeningRoutes(runtime: ListeningRuntime): Connecti
     const args = parsed.data
     try {
       const sinceHours = args.sinceHours ?? 48
-      const limit = args.limit ?? 50
+      const defaultLimit = sinceHours >= 168 ? 100 : 50
+      const limit = args.limit ?? defaultLimit
 
       const allWatchlists = runtime.workflow
         ? await runtime.workflow.listWatchlists()
@@ -936,6 +989,10 @@ export function createSocialListeningRoutes(runtime: ListeningRuntime): Connecti
         }
       }
 
+      const scanFromDate = formatIsoDateVn(toVietnamIso(new Date(now.getTime() - sinceHours * 3600 * 1000)).date)
+      const scanToDate = formatIsoDateVn(toVietnamIso(now).date)
+      const windowLabel = formatScanWindowLabel(sinceHours)
+
       return jsonOk({
         fetched: normalized.length,
         inserted: summary.inserted,
@@ -945,7 +1002,7 @@ export function createSocialListeningRoutes(runtime: ListeningRuntime): Connecti
         sourcesRun,
         warnings,
         errors: warnings,
-        message: `Đã quét ${normalized.length} bài từ [${sourcesRun.join(', ')}]: lưu mới ${summary.inserted} bài, cập nhật ${summary.updated} bài.`,
+        message: `Đã quét tin ${windowLabel} (${scanFromDate} – ${scanToDate}) từ [${sourcesRun.join(', ')}]: thu thập ${normalized.length} bài, lưu mới ${summary.inserted} bài, cập nhật ${summary.updated} bài.`,
       })
     } catch (error) {
       if (isAbortError(error, req.signal)) {

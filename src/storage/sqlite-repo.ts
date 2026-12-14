@@ -506,7 +506,7 @@ export class SqliteMentionRepository implements MentionRepository {
     }
 
     const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : ''
-    const limit = Math.max(1, Math.min(200, filter.limit ?? 50))
+    const limit = Math.max(1, Math.min(5000, filter.limit ?? 50))
 
     const statsRow = this.db.prepare(`
       SELECT

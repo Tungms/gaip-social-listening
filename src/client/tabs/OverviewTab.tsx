@@ -6,6 +6,7 @@ import type {
   HandledStatus,
   MentionWithOverride,
   OverviewClusterSummary,
+  OverviewDateRange,
   OverviewQuery,
   OverviewResponse,
   Sentiment,
@@ -40,8 +41,10 @@ import {
   safeHttpUrl,
   safeText,
   SENTIMENT_BADGE,
+  shiftDaysIso,
   SOCIAL_CARE_BADGE,
   sortMentions,
+  todayIsoVietnam,
   type MentionSortMode,
 } from '../utils.ts'
 
@@ -68,6 +71,72 @@ export const QUICK_GROUP_LABEL: Record<QuickGroup, string> = {
   risk: 'Rủi ro',
   customer: 'Phản hồi khách',
   positive: 'Tích cực',
+}
+
+export type DateRangePreset = 'all' | '24h' | '7d' | '30d' | 'custom'
+
+export const DATE_RANGE_PRESET_LABELS: Record<DateRangePreset, string> = {
+  all: 'Toàn bộ',
+  '24h': '24 giờ',
+  '7d': '7 ngày',
+  '30d': '30 ngày',
+  custom: 'Tùy chọn',
+}
+
+export const SCAN_WINDOW_OPTIONS: ReadonlyArray<{ hours: number; label: string }> = [
+  { hours: 48, label: '48 giờ' },
+  { hours: 168, label: '7 ngày' },
+  { hours: 336, label: '14 ngày' },
+  { hours: 720, label: '30 ngày' },
+]
+
+const ISO_DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/
+
+const VN_DATE_FORMATTER = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Ho_Chi_Minh',
+  day: '2-digit',
+  month: '2-digit',
+  year: 'numeric',
+})
+
+function formatTimestampToVnDate(raw: string): string {
+  const trimmed = raw.trim()
+  if (!trimmed) return '—'
+  if (ISO_DATE_ONLY_RE.test(trimmed)) {
+    return formatVnDate(trimmed)
+  }
+  const ms = Date.parse(trimmed)
+  if (Number.isFinite(ms)) {
+    return VN_DATE_FORMATTER.format(new Date(ms))
+  }
+  return formatVnDate(trimmed)
+}
+
+export function resolveDatePresetBounds(
+  preset: DateRangePreset,
+  customFrom: string,
+  customTo: string,
+  todayIso: string = todayIsoVietnam(),
+): { dateFrom?: string; dateTo?: string } {
+  if (preset === 'all') return {}
+  if (preset === '24h') return { dateFrom: shiftDaysIso(todayIso, -1), dateTo: todayIso }
+  if (preset === '7d') return { dateFrom: shiftDaysIso(todayIso, -6), dateTo: todayIso }
+  if (preset === '30d') return { dateFrom: shiftDaysIso(todayIso, -29), dateTo: todayIso }
+  const validFrom = ISO_DATE_ONLY_RE.test(customFrom) ? customFrom : undefined
+  const validTo = ISO_DATE_ONLY_RE.test(customTo) ? customTo : undefined
+  return { dateFrom: validFrom, dateTo: validTo }
+}
+
+export function formatOverviewDateRange(dateRange?: OverviewDateRange | null): string | null {
+  if (!dateRange) return null
+  const fromRaw = dateRange.earliestPublishedAt ?? dateRange.filterDateFrom
+  const toRaw = dateRange.latestPublishedAt ?? dateRange.filterDateTo
+  if (!fromRaw && !toRaw) return null
+  const fromLabel = fromRaw ? formatTimestampToVnDate(fromRaw) : '—'
+  const toLabel = toRaw ? formatTimestampToVnDate(toRaw) : '—'
+  if (fromLabel === '—' && toLabel === '—') return null
+  if (fromLabel === toLabel) return fromLabel
+  return `${fromLabel} – ${toLabel}`
 }
 
 /** Client-side shortcut filter for the detailed feed; no server round trip. */
@@ -139,6 +208,11 @@ export function OverviewTab({
   const [notice, setNotice] = useState<{ tone: 'ok' | 'error' | 'info'; text: string } | null>(null)
   const [busyAction, setBusyAction] = useState<string | null>(null)
 
+  const [datePreset, setDatePreset] = useState<DateRangePreset>('all')
+  const [customDateFrom, setCustomDateFrom] = useState<string>(() => shiftDaysIso(todayIsoVietnam(), -6))
+  const [customDateTo, setCustomDateTo] = useState<string>(() => todayIsoVietnam())
+  const [scanSinceHours, setScanSinceHours] = useState<number>(48)
+
   const [channelFilter, setChannelFilter] = useState<ChannelType | 'all'>('all')
   const [sentimentFilter, setSentimentFilter] = useState<Sentiment | 'all'>('all')
   const [minCrisisLevel, setMinCrisisLevel] = useState<CrisisLevel>(0)
@@ -156,7 +230,15 @@ export function OverviewTab({
   const [quickGroup, setQuickGroup] = useState<QuickGroup>('all')
   const detailFeedRef = useRef<HTMLDivElement | null>(null)
   const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE)
+
+  const effectiveDateBounds = useMemo(
+    () => resolveDatePresetBounds(datePreset, customDateFrom, customDateTo),
+    [datePreset, customDateFrom, customDateTo],
+  )
+
   const feedKey = JSON.stringify([
+    effectiveDateBounds.dateFrom ?? '',
+    effectiveDateBounds.dateTo ?? '',
     channelFilter,
     sentimentFilter,
     minCrisisLevel,
@@ -172,15 +254,26 @@ export function OverviewTab({
 
   const currentQuery = useMemo<OverviewQuery>(
     () => ({
+      dateFrom: effectiveDateBounds.dateFrom,
+      dateTo: effectiveDateBounds.dateTo,
       channelType: channelFilter,
       sentiment: sentimentFilter,
       minCrisisLevel: minCrisisLevel > 0 ? minCrisisLevel : undefined,
       excludeOldRecycled,
       onlyRelevant,
       search: search.trim() || undefined,
-      limit: 80,
+      limit: 200,
     }),
-    [channelFilter, sentimentFilter, minCrisisLevel, excludeOldRecycled, onlyRelevant, search],
+    [
+      effectiveDateBounds.dateFrom,
+      effectiveDateBounds.dateTo,
+      channelFilter,
+      sentimentFilter,
+      minCrisisLevel,
+      excludeOldRecycled,
+      onlyRelevant,
+      search,
+    ],
   )
 
   const loadData = useCallback(
@@ -212,7 +305,7 @@ export function OverviewTab({
     setBusyAction('fetch')
     setNotice(null)
     try {
-      const res = await triggerFetchMentions({ runTriage: false })
+      const res = await triggerFetchMentions({ sinceHours: scanSinceHours, runTriage: false })
       setNotice({
         tone: 'ok',
         text:
@@ -334,6 +427,7 @@ export function OverviewTab({
   const kpis = data?.kpis
   const mentions = data?.mentions ?? []
   const clusters = data?.clusters ?? []
+  const dateRangeLabel = formatOverviewDateRange(data?.dateRange)
   const highCrisisMentions = mentions.filter((m) => m.crisisLevel >= 2).length
   const sortedMentions = useMemo(
     () => sortMentions(mentions.filter((m) => matchesQuickGroup(m, quickGroup)), sortBy),
@@ -506,17 +600,32 @@ export function OverviewTab({
         </div>
 
         <div className="gaip-sl-actions-row">
-          <button
-            type="button"
-            className="gaip-sl-btn gaip-sl-btn-primary"
-            disabled={busyAction !== null}
-            onClick={() => {
-              void handleScanNow()
-            }}
-          >
-            {busyAction === 'fetch' ? <SpinnerIcon /> : null}
-            {busyAction === 'fetch' ? 'Đang quét tin...' : 'Quét tin ngay'}
-          </button>
+          <div className="gaip-sl-scan-group">
+            <select
+              aria-label="Chọn tầm quét tin"
+              className="gaip-sl-select gaip-sl-scan-select"
+              value={String(scanSinceHours)}
+              disabled={busyAction !== null}
+              onChange={(e) => setScanSinceHours(Number(e.target.value))}
+            >
+              {SCAN_WINDOW_OPTIONS.map((opt) => (
+                <option key={opt.hours} value={String(opt.hours)}>
+                  {`Quét ${opt.label}`}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className="gaip-sl-btn gaip-sl-btn-primary"
+              disabled={busyAction !== null}
+              onClick={() => {
+                void handleScanNow()
+              }}
+            >
+              {busyAction === 'fetch' ? <SpinnerIcon /> : null}
+              {busyAction === 'fetch' ? 'Đang quét tin...' : 'Quét tin ngay'}
+            </button>
+          </div>
           <button
             type="button"
             className="gaip-sl-btn"
@@ -586,6 +695,18 @@ export function OverviewTab({
               <div className="gaip-sl-kpi-value">
                 <AnimatedNumber value={kpis?.totalMentions ?? 0} />
               </div>
+              {dateRangeLabel || (kpis?.totalMentions ?? 0) > mentions.length ? (
+                <div className="gaip-sl-kpi-range" data-testid="kpi-date-range">
+                  {[
+                    dateRangeLabel ? `Khoảng ngày: ${dateRangeLabel}` : null,
+                    (kpis?.totalMentions ?? 0) > mentions.length
+                      ? `Đang hiển thị ${formatNumber(mentions.length)} bài mới nhất`
+                      : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </div>
+              ) : null}
               <div className="gaip-sl-kpi-hint">
                 {`+${formatNumber(kpis?.positive ?? 0)} tích cực · ${formatNumber(kpis?.neutral ?? 0)} trung tính · -${formatNumber(kpis?.negative ?? 0)} tiêu cực`}
               </div>
@@ -649,6 +770,50 @@ export function OverviewTab({
       )}
 
       <div className="gaip-sl-filter-bar">
+        <div className="gaip-sl-date-bar" role="group" aria-label="Bộ lọc khoảng ngày">
+          <div className="gaip-sl-date-pills">
+            {(['all', '24h', '7d', '30d', 'custom'] as DateRangePreset[]).map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                className="gaip-sl-date-pill"
+                data-active={datePreset === preset}
+                aria-pressed={datePreset === preset}
+                onClick={() => setDatePreset(preset)}
+              >
+                {DATE_RANGE_PRESET_LABELS[preset]}
+              </button>
+            ))}
+          </div>
+          {datePreset === 'custom' ? (
+            <div className="gaip-sl-date-custom">
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                <span>Từ ngày</span>
+                <input
+                  type="date"
+                  aria-label="Từ ngày"
+                  className="gaip-sl-input gaip-sl-date-input"
+                  value={customDateFrom}
+                  max={customDateTo || undefined}
+                  onChange={(e) => setCustomDateFrom(e.target.value)}
+                />
+              </label>
+              <span aria-hidden="true">–</span>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                <span>Đến ngày</span>
+                <input
+                  type="date"
+                  aria-label="Đến ngày"
+                  className="gaip-sl-input gaip-sl-date-input"
+                  value={customDateTo}
+                  min={customDateFrom || undefined}
+                  onChange={(e) => setCustomDateTo(e.target.value)}
+                />
+              </label>
+            </div>
+          ) : null}
+        </div>
+
         <select
           aria-label="Lọc theo kênh"
           className="gaip-sl-select"

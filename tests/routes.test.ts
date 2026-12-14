@@ -18,7 +18,7 @@ import { MemoryWatchlistStore } from '../src/storage/watchlist-domain.ts'
 import { createDailyPressReportTool } from '../src/tools/daily-press-report.ts'
 import { createManageCaseTool } from '../src/tools/manage-case.ts'
 import { createQueryMentionsTool } from '../src/tools/query-mentions.ts'
-import type { PluginConfig } from '../src/types.ts'
+import type { MentionRecord, PluginConfig } from '../src/types.ts'
 
 const tempDirs: string[] = []
 
@@ -1079,6 +1079,117 @@ describe('Hồ sơ sự vụ flow routes', () => {
     expect((res.json.data as { webhookSent: boolean }).webhookSent).toBe(false)
     expect(fetchMock).not.toHaveBeenCalled()
     expect((await loadCase(harness, created.id)).case.alertIds).toEqual([])
+    await harness.storage.close()
+  })
+
+  it('returns true totalMentions (125), full sentiment breakdown, and dateRange when limit=80', async () => {
+    const harness = await createTestHarness()
+    const sentiments: Array<'positive' | 'neutral' | 'negative'> = ['positive', 'neutral', 'negative']
+    const records: MentionRecord[] = []
+    for (let i = 0; i < 125; i += 1) {
+      const day = String(1 + (i % 14)).padStart(2, '0')
+      const hour = String(8 + (i % 10)).padStart(2, '0')
+      const minute = String(i % 60).padStart(2, '0')
+      const dateStr = `2026-12-${day}`
+      records.push({
+        id: `m-bulk-${i}`,
+        source: 'rss_news',
+        channelType: i % 3 === 0 ? 'social' : 'press',
+        publisher: `Báo ${i % 5}`,
+        publisherTier: ((i % 3) + 1) as 1 | 2 | 3,
+        url: `https://example.com/bulk/${i}`,
+        canonicalUrl: `https://example.com/bulk/${i}`,
+        title: `Tin Phú Quốc số ${i}`,
+        content: `Nội dung chi tiết bài số ${i} về Phú Quốc.`,
+        mediaType: 'none',
+        mediaText: '',
+        publishedAt: `${dateStr}T${hour}:${minute}:00+07:00`,
+        publishedDate: dateStr,
+        dateUncertain: false,
+        collectedAt: '2026-12-14T10:00:00+07:00',
+        readCount: null,
+        engagementTotal: i * 5,
+        metricSource: 'unavailable',
+        analysisStatus: 'analyzed',
+        isRelevant: true,
+        isOldRecycled: false,
+        sentiment: sentiments[i % 3]!,
+        crisisLevel: 0,
+        topic: 'Phú Quốc',
+        eventClusterId: null,
+        summary: `Tóm tắt ${i}`,
+      })
+    }
+    await harness.storage.mentions.upsertMany(records)
+
+    const res = await harness.callRoute('/api/social-listening/overview', { query: '?limit=80' })
+    expect(res.status).toBe(200)
+    const data = res.json.data as {
+      kpis: {
+        totalMentions: number
+        displayedMentions: number
+        positive: number
+        neutral: number
+        negative: number
+      }
+      dateRange: {
+        earliestPublishedAt: string | null
+        latestPublishedAt: string | null
+        filterDateFrom: string | null
+        filterDateTo: string | null
+      }
+      dailySeries: Array<{ date: string; total: number }>
+      mentions: MentionRecord[]
+    }
+
+    expect(data.kpis.totalMentions).toBe(125)
+    expect(data.kpis.displayedMentions).toBe(80)
+    expect(data.mentions).toHaveLength(80)
+    expect(data.kpis.positive + data.kpis.neutral + data.kpis.negative).toBe(125)
+    expect(data.dailySeries.reduce((sum, pt) => sum + pt.total, 0)).toBe(125)
+    expect(data.dateRange.earliestPublishedAt).toMatch(/^2026-12-01T/)
+    expect(data.dateRange.latestPublishedAt).toMatch(/^2026-12-14T/)
+    expect(data.dateRange.filterDateFrom).toBeNull()
+    expect(data.dateRange.filterDateTo).toBeNull()
+
+    // Filter by dateFrom / dateTo
+    const filteredRes = await harness.callRoute('/api/social-listening/overview', {
+      query: '?dateFrom=2026-12-05&dateTo=2026-12-07&limit=80',
+    })
+    expect(filteredRes.status).toBe(200)
+    const filtered = filteredRes.json.data as typeof data
+    const expectedFiltered = records.filter(
+      (r) => r.publishedDate >= '2026-12-05' && r.publishedDate <= '2026-12-07',
+    ).length
+    expect(filtered.kpis.totalMentions).toBe(expectedFiltered)
+    expect(filtered.mentions).toHaveLength(expectedFiltered)
+    expect(filtered.dateRange.filterDateFrom).toBe('2026-12-05')
+    expect(filtered.dateRange.filterDateTo).toBe('2026-12-07')
+    expect(filtered.dateRange.earliestPublishedAt).toMatch(/^2026-12-05T/)
+    expect(filtered.dateRange.latestPublishedAt).toMatch(/^2026-12-07T/)
+
+    await harness.storage.close()
+  })
+
+  it('forwards sinceHours=168 to POST /fetch with elevated default limit (100) and dd/MM/yyyy window in message', async () => {
+    const harness = await createTestHarness()
+    const spy = vi.spyOn(harness.runtime.adapters.rss_news, 'fetch')
+
+    const res = await harness.callRoute('/api/social-listening/fetch', {
+      method: 'POST',
+      body: { sinceHours: 168, runTriage: false },
+    })
+    expect(res.status).toBe(200)
+    expect(spy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sinceHours: 168,
+        limit: 100,
+      }),
+    )
+    const data = res.json.data as { message: string }
+    expect(data.message).toContain('7 ngày qua')
+    expect(data.message).toMatch(/\d{2}\/\d{2}\/\d{4}\s–\s\d{2}\/\d{2}\/\d{4}/)
+
     await harness.storage.close()
   })
 })

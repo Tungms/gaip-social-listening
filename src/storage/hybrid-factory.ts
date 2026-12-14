@@ -399,14 +399,15 @@ export async function createHybridStorage(
   async function getEffectiveMentions(
     filter: MentionQueryFilter = {},
   ): Promise<EffectiveMentionsResult> {
-    const limit = Math.max(1, Math.min(200, filter.limit ?? 50))
+    const limit = Math.max(1, Math.min(5000, filter.limit ?? 50))
+    const fetchLimit = Math.max(2000, limit)
     const [baseResult, overrides] = await Promise.all([
       activeMentions.query({
         dateFrom: filter.dateFrom,
         dateTo: filter.dateTo,
         channelType: filter.channelType,
         search: filter.search,
-        limit: 200,
+        limit: fetchLimit,
       }),
       activeWorkflow.listOverrides(),
     ])
@@ -437,7 +438,7 @@ export async function createHybridStorage(
           reportOptions.channelType === 'press' || reportOptions.channelType === 'social'
             ? reportOptions.channelType
             : undefined,
-        limit: 200,
+        limit: 2000,
       }),
       activeWorkflow.listOverrides(),
     ])
