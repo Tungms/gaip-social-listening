@@ -4,7 +4,12 @@ import type { RecentClusterCandidate } from '../storage/repository.ts'
 
 const VN_OFFSET_MS = 7 * 60 * 60 * 1000
 const CLUSTER_WINDOW_MS = 48 * 60 * 60 * 1000
+const MAX_CLUSTER_LOOKBACK_MS = 35 * 24 * 60 * 60 * 1000
 const FUTURE_DRIFT_MS = 24 * 60 * 60 * 1000
+const CLUSTER_SUMMARY_MAX_CHARS = 240
+const DEFAULT_CLUSTER_TITLE_THRESHOLD = 0.6
+const DEFAULT_CLUSTER_COMBINED_THRESHOLD = 0.48
+const CLUSTER_DISTINCTIVE_COVERAGE_THRESHOLD = 0.55
 const TRACKING_PARAMS = new Set([
   'fbclid',
   'gclid',
@@ -26,6 +31,11 @@ const STOP_WORDS = new Set([
   'khi', 'này', 'đã', 'đang', 'sẽ', 'từ', 'về', 'đến', 'theo', 'sau', 'trước', 'bị',
   'là', 'có', 'không', 'nhiều', 'người', 'ngày', 'tháng', 'năm', 'tin', 'bài', 'mới',
   'the', 'and', 'for', 'with', 'from', 'that', 'this', 'into', 'over', 'after',
+])
+
+const GENERIC_CLUSTER_TOKENS = new Set([
+  'sun', 'group', 'world', 'phú', 'quốc', 'việt', 'nam', 'an', 'giang',
+  'đà', 'nẵng', 'apec', 'dự', 'án', 'du', 'lịch',
 ])
 
 const TIER1_PUBLISHERS = [
@@ -287,71 +297,389 @@ export function inferPublisherTier(publisher: string, url?: string): PublisherTi
 
 export function tokenizeTitle(title: string): Set<string> {
   const cleaned = title
+    .normalize('NFC')
     .toLowerCase()
     .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
     .split(/\s+/)
-    .filter(token => token.length >= 2 && !STOP_WORDS.has(token))
+    .filter(token => (token.length >= 2 || /^\d+$/.test(token)) && !STOP_WORDS.has(token))
   return new Set(cleaned)
 }
 
-export function titleOverlapScore(titleA: string, titleB: string): number {
-  const setA = tokenizeTitle(titleA)
-  const setB = tokenizeTitle(titleB)
-  if (setA.size < 3 || setB.size < 3) return 0
-  let intersection = 0
-  for (const token of setA) {
-    if (setB.has(token)) intersection += 1
+function cleanSummaryForClustering(summary: string | null | undefined): string {
+  if (!summary) return ''
+  let text = summary.normalize('NFC').trim()
+  if (!text) return ''
+  text = text
+    .replace(/^Báo\s+[^(\n]{1,40}\(Tier\s*\d\)\s*đưa\s*tin(?:\s+vụ\s+việc)?\s*/i, '')
+    .replace(/^Báo\s+[^\n:,.;]{1,35}\s+đưa\s*tin(?:\s+vụ\s+việc)?\s*/i, '')
+    .replace(/^Cơ\s*quan\s*chức\s*năng\s*/i, '')
+    .trim()
+  return text.slice(0, CLUSTER_SUMMARY_MAX_CHARS)
+}
+
+function canonicalizeClusterText(text: string): string {
+  let normalized = text.normalize('NFC').toLowerCase()
+  const hasIllegalContext = /\b(?:trái\s+phép|hết\s+thị\s+thực)\b/u.test(normalized)
+  if (hasIllegalContext) {
+    normalized = normalized
+      .replace(/\btuyển\s+dụng\b/gu, 'tổ chức')
+      .replace(/\b(?:tuyển|thuê)\b/gu, 'tổ chức')
+      .replace(/\bcông\s+dân\b/gu, 'lao động')
   }
+  return normalized
+}
+
+export interface ClusterArticleInput {
+  title: string
+  summary?: string | null
+  content?: string | null
+  publishedAt: string
+}
+
+export function tokenizeClusterText(
+  article: Pick<ClusterArticleInput, 'title' | 'summary' | 'content'>,
+): Set<string> {
+  const cleanedSummary = cleanSummaryForClustering(article.summary)
+  const combined = cleanedSummary ? `${article.title} ${cleanedSummary}` : article.title
+  return tokenizeTitle(canonicalizeClusterText(combined))
+}
+
+function countIntersection(setA: ReadonlySet<string>, setB: ReadonlySet<string>): number {
+  const [smaller, larger] = setA.size <= setB.size ? [setA, setB] : [setB, setA]
+  let count = 0
+  for (const token of smaller) {
+    if (larger.has(token)) count += 1
+  }
+  return count
+}
+
+function diceFromSets(setA: ReadonlySet<string>, setB: ReadonlySet<string>): number {
+  if (setA.size < 3 || setB.size < 3) return 0
+  const intersection = countIntersection(setA, setB)
   const denom = setA.size + setB.size
   return denom === 0 ? 0 : (2 * intersection) / denom
+}
+
+function extractDistinctiveTokens(tokens: ReadonlySet<string>): Set<string> {
+  const out = new Set<string>()
+  for (const token of tokens) {
+    if (!GENERIC_CLUSTER_TOKENS.has(token)) out.add(token)
+  }
+  return out
+}
+
+interface PrecomputedClusterArticle {
+  ts: number
+  titleTokens: Set<string>
+  combinedTokens: Set<string>
+  distinctiveTokens: Set<string>
+}
+
+function precomputeClusterArticle(article: ClusterArticleInput): PrecomputedClusterArticle {
+  const ts = Date.parse(article.publishedAt)
+  const titleTokens = tokenizeTitle(article.title)
+  const combinedTokens = tokenizeClusterText(article)
+  const distinctiveTokens = extractDistinctiveTokens(combinedTokens)
+  return { ts, titleTokens, combinedTokens, distinctiveTokens }
+}
+
+function areSamePrecomputedArticles(
+  a: PrecomputedClusterArticle,
+  b: PrecomputedClusterArticle,
+  threshold = DEFAULT_CLUSTER_TITLE_THRESHOLD,
+): boolean {
+  if (Number.isNaN(a.ts) || Number.isNaN(b.ts)) return false
+  if (Math.abs(a.ts - b.ts) > CLUSTER_WINDOW_MS) return false
+
+  const sharedDistinctive = countIntersection(a.distinctiveTokens, b.distinctiveTokens)
+  if (sharedDistinctive < 3) return false
+
+  const titleDice = diceFromSets(a.titleTokens, b.titleTokens)
+  if (titleDice >= threshold && sharedDistinctive >= 3) {
+    return true
+  }
+
+  const combinedThreshold = Math.max(
+    DEFAULT_CLUSTER_COMBINED_THRESHOLD,
+    threshold - (DEFAULT_CLUSTER_TITLE_THRESHOLD - DEFAULT_CLUSTER_COMBINED_THRESHOLD),
+  )
+  const combinedDice = diceFromSets(a.combinedTokens, b.combinedTokens)
+  if (combinedDice >= combinedThreshold && sharedDistinctive >= 4) {
+    return true
+  }
+
+  const minDist = Math.min(a.distinctiveTokens.size, b.distinctiveTokens.size)
+  if (sharedDistinctive >= 5 && minDist > 0 && sharedDistinctive / minDist >= CLUSTER_DISTINCTIVE_COVERAGE_THRESHOLD) {
+    return true
+  }
+
+  return false
+}
+
+/**
+ * Determine whether two articles describe the same real-world event within a 48-hour window
+ * around their publication timestamps, using integer-preserving title/summary tokens and
+ * distinctive-token guards to avoid false merges on shared brand/location terms.
+ */
+export function areSameEventArticles(
+  a: ClusterArticleInput,
+  b: ClusterArticleInput,
+  threshold = DEFAULT_CLUSTER_TITLE_THRESHOLD,
+): boolean {
+  return areSamePrecomputedArticles(
+    precomputeClusterArticle(a),
+    precomputeClusterArticle(b),
+    threshold,
+  )
+}
+
+export function titleOverlapScore(titleA: string, titleB: string): number {
+  return diceFromSets(tokenizeTitle(titleA), tokenizeTitle(titleB))
 }
 
 function makeClusterId(seed: string): string {
   return `evt-${createHash('sha256').update(seed).digest('hex').slice(0, 10)}`
 }
 
+class DisjointSet {
+  private readonly parent: number[]
+
+  constructor(size: number) {
+    this.parent = Array.from({ length: size }, (_, i) => i)
+  }
+
+  find(x: number): number {
+    let root = x
+    while (this.parent[root] !== root) {
+      root = this.parent[root]!
+    }
+    let curr = x
+    while (curr !== root) {
+      const next = this.parent[curr]!
+      this.parent[curr] = root
+      curr = next
+    }
+    return root
+  }
+
+  union(a: number, b: number): void {
+    const ra = this.find(a)
+    const rb = this.find(b)
+    if (ra !== rb) {
+      this.parent[rb] = ra
+    }
+  }
+}
+
 /**
- * Group articles whose titles have >= 0.72 Dice token overlap within a 48-hour window into one `eventClusterId`.
+ * Compute the lookback `windowStartIso` for querying recent cluster candidates before
+ * `assignEventClusters`. Uses `min(now, earliest valid publishedAt in records) - 48h`,
+ * capped at 35 days before `now` so multi-day backfills cluster against contemporaneous rows.
+ */
+export function computeClusterWindowStartIso(
+  records: readonly Pick<MentionRecord, 'publishedAt'>[],
+  now: Date = new Date(),
+): string {
+  const nowMs = now.getTime()
+  let earliestMs = nowMs
+  for (const r of records) {
+    const ts = Date.parse(r.publishedAt)
+    if (Number.isFinite(ts) && ts < earliestMs) {
+      earliestMs = ts
+    }
+  }
+  const minAllowedMs = nowMs - MAX_CLUSTER_LOOKBACK_MS
+  const targetMs = Math.max(minAllowedMs, earliestMs - CLUSTER_WINDOW_MS)
+  return toVietnamIso(new Date(targetMs)).iso
+}
+
+/**
+ * Group articles describing the same event within a 48-hour window into one `eventClusterId`
+ * using Union-Find (connected components) across `recentCandidates` and incoming `records`.
  */
 export function assignEventClusters(
   records: MentionRecord[],
   recentCandidates: readonly RecentClusterCandidate[] = [],
-  threshold = 0.72,
+  threshold = DEFAULT_CLUSTER_TITLE_THRESHOLD,
 ): MentionRecord[] {
-  const pool: Array<{ title: string; ts: number; clusterId: string }> = []
+  if (records.length === 0) return records
 
-  for (const c of recentCandidates) {
-    const ts = Date.parse(c.publishedAt)
-    if (Number.isNaN(ts)) continue
-    pool.push({
-      title: c.title,
-      ts,
-      clusterId: c.eventClusterId ?? makeClusterId(`${c.id}:${c.title}`),
-    })
+  const candidateCount = recentCandidates.length
+  const totalCount = candidateCount + records.length
+  const dsu = new DisjointSet(totalCount)
+  const precomputed: PrecomputedClusterArticle[] = []
+  const firstIndexByClusterId = new Map<string, number>()
+
+  for (let i = 0; i < candidateCount; i += 1) {
+    const c = recentCandidates[i]!
+    precomputed.push(precomputeClusterArticle(c))
+    const cid = c.eventClusterId?.trim()
+    if (cid) {
+      const existing = firstIndexByClusterId.get(cid)
+      if (existing !== undefined) dsu.union(existing, i)
+      else firstIndexByClusterId.set(cid, i)
+    }
   }
 
-  for (const record of records) {
-    const ts = Date.parse(record.publishedAt)
-    let matchedCluster: string | null = null
+  for (let r = 0; r < records.length; r += 1) {
+    const idx = candidateCount + r
+    const rec = records[r]!
+    precomputed.push(precomputeClusterArticle(rec))
+    const cid = rec.eventClusterId?.trim()
+    if (cid) {
+      const existing = firstIndexByClusterId.get(cid)
+      if (existing !== undefined) dsu.union(existing, idx)
+      else firstIndexByClusterId.set(cid, idx)
+    }
+  }
 
-    if (!Number.isNaN(ts)) {
-      for (const candidate of pool) {
-        if (Math.abs(ts - candidate.ts) > CLUSTER_WINDOW_MS) continue
-        if (titleOverlapScore(record.title, candidate.title) >= threshold) {
-          matchedCluster = candidate.clusterId
+  for (let j = candidateCount; j < totalCount; j += 1) {
+    const pj = precomputed[j]!
+    if (Number.isNaN(pj.ts)) continue
+    for (let i = 0; i < j; i += 1) {
+      if (dsu.find(i) === dsu.find(j)) continue
+      if (areSamePrecomputedArticles(precomputed[i]!, pj, threshold)) {
+        dsu.union(i, j)
+      }
+    }
+  }
+
+  const componentMembers = new Map<number, number[]>()
+  for (let i = 0; i < totalCount; i += 1) {
+    const root = dsu.find(i)
+    const arr = componentMembers.get(root)
+    if (arr) arr.push(i)
+    else componentMembers.set(root, [i])
+  }
+
+  for (const members of componentMembers.values()) {
+    const recordIndices = members.filter(idx => idx >= candidateCount)
+    if (recordIndices.length === 0) continue
+
+    let chosenClusterId: string | null = null
+    for (const idx of members) {
+      if (idx < candidateCount) {
+        const c = recentCandidates[idx]!
+        chosenClusterId = c.eventClusterId?.trim() || makeClusterId(`${c.id}:${c.title}`)
+        break
+      }
+    }
+    if (!chosenClusterId) {
+      for (const idx of recordIndices) {
+        const rec = records[idx - candidateCount]!
+        const existing = rec.eventClusterId?.trim()
+        if (existing) {
+          chosenClusterId = existing
           break
         }
       }
     }
+    if (!chosenClusterId) {
+      const firstRec = records[recordIndices[0]! - candidateCount]!
+      chosenClusterId = makeClusterId(`${firstRec.publishedDate}:${firstRec.title}`)
+    }
 
-    const clusterId = matchedCluster ?? record.eventClusterId ?? makeClusterId(`${record.publishedDate}:${record.title}`)
-    record.eventClusterId = clusterId
-    if (!Number.isNaN(ts)) {
-      pool.push({ title: record.title, ts, clusterId })
+    for (const idx of recordIndices) {
+      records[idx - candidateCount]!.eventClusterId = chosenClusterId
     }
   }
 
   return records
+}
+
+export interface ConsolidatableMention extends ClusterArticleInput {
+  id: string
+  eventClusterId?: string | null
+}
+
+export interface ConsolidateClusterOptions {
+  /** Cluster IDs already linked to an IncidentCase take priority as the representative ID. */
+  preferredClusterIds?: ReadonlySet<string>
+  threshold?: number
+}
+
+/**
+ * Consolidate stored mentions into unified event clusters using Union-Find.
+ * Preserves existing `eventClusterId` groupings while merging separate clusters whose articles
+ * satisfy `areSameEventArticles`, choosing a deterministic representative `clusterId`.
+ */
+export function consolidateMentionClusters<T extends ConsolidatableMention>(
+  mentions: readonly T[],
+  options?: ConsolidateClusterOptions,
+): Map<string, T[]> {
+  const result = new Map<string, T[]>()
+  if (mentions.length === 0) return result
+
+  const threshold = options?.threshold ?? DEFAULT_CLUSTER_TITLE_THRESHOLD
+  const preferred = options?.preferredClusterIds
+  const dsu = new DisjointSet(mentions.length)
+  const precomputed: PrecomputedClusterArticle[] = []
+  const firstByClusterId = new Map<string, number>()
+
+  for (let i = 0; i < mentions.length; i += 1) {
+    const m = mentions[i]!
+    precomputed.push(precomputeClusterArticle(m))
+    const cid = m.eventClusterId?.trim()
+    if (cid) {
+      const existing = firstByClusterId.get(cid)
+      if (existing !== undefined) dsu.union(existing, i)
+      else firstByClusterId.set(cid, i)
+    }
+  }
+
+  for (let i = 0; i < mentions.length; i += 1) {
+    const pi = precomputed[i]!
+    if (Number.isNaN(pi.ts)) continue
+    for (let j = i + 1; j < mentions.length; j += 1) {
+      if (dsu.find(i) === dsu.find(j)) continue
+      if (areSamePrecomputedArticles(pi, precomputed[j]!, threshold)) {
+        dsu.union(i, j)
+      }
+    }
+  }
+
+  const components = new Map<number, T[]>()
+  for (let i = 0; i < mentions.length; i += 1) {
+    const root = dsu.find(i)
+    const arr = components.get(root)
+    if (arr) arr.push(mentions[i]!)
+    else components.set(root, [mentions[i]!])
+  }
+
+  for (const items of components.values()) {
+    const counts = new Map<string, number>()
+    for (const m of items) {
+      const cid = m.eventClusterId?.trim()
+      if (cid) counts.set(cid, (counts.get(cid) ?? 0) + 1)
+    }
+
+    let chosenId: string | null = null
+    if (preferred && counts.size > 0) {
+      let bestCount = -1
+      for (const [cid, count] of counts.entries()) {
+        if (preferred.has(cid) && count > bestCount) {
+          chosenId = cid
+          bestCount = count
+        }
+      }
+    }
+    if (!chosenId && counts.size > 0) {
+      let bestCount = -1
+      for (const [cid, count] of counts.entries()) {
+        if (count > bestCount) {
+          chosenId = cid
+          bestCount = count
+        }
+      }
+    }
+    if (!chosenId) {
+      chosenId = items[0]!.id
+    }
+
+    result.set(chosenId, items)
+  }
+
+  return result
 }
 
 export function normalizeMention(input: RawMentionInput, now: Date = new Date()): MentionRecord {

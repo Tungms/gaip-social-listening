@@ -1,6 +1,10 @@
 import { formatIsoDatesInText } from '../format-date.ts'
 import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
-import { assignEventClusters, normalizeMention, toVietnamIso } from '../pipeline/normalize.ts'
+import {
+  assignEventClusters,
+  computeClusterWindowStartIso,
+  normalizeMention,
+} from '../pipeline/normalize.ts'
 import type { ListeningRuntime } from '../runtime.ts'
 import type { MentionSource } from '../types.ts'
 
@@ -185,7 +189,7 @@ export function createFetchMentionsTool(runtime: ListeningRuntime): ToolDefiniti
 
       const now = new Date()
       const normalized = rawItems.map(raw => normalizeMention(raw, now))
-      const windowStartIso = toVietnamIso(new Date(now.getTime() - 48 * 3600 * 1000)).iso
+      const windowStartIso = computeClusterWindowStartIso(normalized, now)
       const recentCandidates = runtime.repo.findRecentForClustering(windowStartIso, 300)
       assignEventClusters(normalized, recentCandidates)
 

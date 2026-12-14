@@ -21,7 +21,13 @@ import {
   healthOverrideIds,
   type BrandHealth,
 } from '../pipeline/health-score.ts'
-import { assignEventClusters, normalizeMention, toVietnamIso } from '../pipeline/normalize.ts'
+import {
+  assignEventClusters,
+  computeClusterWindowStartIso,
+  consolidateMentionClusters,
+  normalizeMention,
+  toVietnamIso,
+} from '../pipeline/normalize.ts'
 import type { ListeningRuntime } from '../runtime.ts'
 import { buildDailyPressReportFromMentions } from '../storage/bigquery-repo.ts'
 import { applyOverride } from '../storage/hybrid-factory.ts'
@@ -651,7 +657,7 @@ function buildDailySeries(mentions: readonly MentionWithOverride[]): DailyTrendP
   return [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date))
 }
 
-function buildClusterSummaries(
+export function buildClusterSummaries(
   mentions: readonly MentionWithOverride[],
   cases: readonly IncidentCase[],
 ): OverviewClusterSummary[] {
@@ -662,13 +668,9 @@ function buildClusterSummaries(
     }
   }
 
-  const groups = new Map<string, MentionWithOverride[]>()
-  for (const m of mentions) {
-    const cid = m.eventClusterId || m.id
-    const arr = groups.get(cid)
-    if (arr) arr.push(m)
-    else groups.set(cid, [m])
-  }
+  const groups = consolidateMentionClusters(mentions, {
+    preferredClusterIds: new Set(caseByCluster.keys()),
+  })
 
   const clusters: OverviewClusterSummary[] = []
   for (const [clusterId, items] of groups.entries()) {
@@ -1047,7 +1049,7 @@ export function createSocialListeningRoutes(runtime: ListeningRuntime): Connecti
 
       const now = new Date()
       const normalized = rawItems.map((raw) => normalizeMention(raw, now))
-      const windowStartIso = toVietnamIso(new Date(now.getTime() - 48 * 3600 * 1000)).iso
+      const windowStartIso = computeClusterWindowStartIso(normalized, now)
       const recentCandidates = runtime.mentionsAsync
         ? await runtime.mentionsAsync.findRecentForClustering(windowStartIso, 300)
         : runtime.repo.findRecentForClustering(windowStartIso, 300)

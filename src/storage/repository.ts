@@ -129,6 +129,8 @@ export interface RecentClusterCandidate {
   title: string
   publishedAt: string
   eventClusterId: string | null
+  summary?: string | null
+  content?: string | null
 }
 
 export interface MentionRepository {

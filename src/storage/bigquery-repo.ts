@@ -1,4 +1,5 @@
 import type { HealthSignalGroup } from '../pipeline/health-score.ts'
+import { consolidateMentionClusters } from '../pipeline/normalize.ts'
 import type {
   AnalysisStatus,
   ChannelType,
@@ -423,30 +424,34 @@ export function buildDailyPressReportFromMentions(
       bucket.metricSources.add(m.metricSource)
       allMetricSources.add(m.metricSource)
     }
+  }
 
-    const clusterKey = m.eventClusterId ?? m.id
-    const existing = clusterMap.get(clusterKey)
-    if (!existing) {
-      clusterMap.set(clusterKey, {
-        count: 1,
-        rep: m,
-        engagement: m.engagementTotal,
-        readCount: m.readCount,
-        maxCrisis: m.crisisLevel,
-      })
-    } else {
-      existing.count += 1
-      existing.engagement += m.engagementTotal
+  const consolidated = consolidateMentionClusters(includedMentions)
+  for (const [clusterKey, items] of consolidated.entries()) {
+    const first = items[0]!
+    let rep = first
+    let engagement = 0
+    let readCount: number | null = null
+    let maxCrisis: CrisisLevel = first.crisisLevel
+    for (const m of items) {
+      engagement += m.engagementTotal
       if (m.readCount !== null) {
-        existing.readCount = (existing.readCount ?? 0) + m.readCount
+        readCount = (readCount ?? 0) + m.readCount
       }
-      if (m.crisisLevel > existing.maxCrisis) {
-        existing.maxCrisis = m.crisisLevel
+      if (m.crisisLevel > maxCrisis) {
+        maxCrisis = m.crisisLevel
       }
-      if (m.publisherTier < existing.rep.publisherTier) {
-        existing.rep = m
+      if (m.publisherTier < rep.publisherTier) {
+        rep = m
       }
     }
+    clusterMap.set(clusterKey, {
+      count: items.length,
+      rep,
+      engagement,
+      readCount,
+      maxCrisis,
+    })
   }
 
   const byDate: DailyPressReportRow[] = [...byDateMap.values()]
@@ -1130,7 +1135,7 @@ export class BigQueryMentionRepository implements AsyncMentionRepository {
   ): Promise<RecentClusterCandidate[]> {
     const rows = await this.runQuery(
       `${this.latestMentionsCte()}
-       SELECT id, title, published_at, event_cluster_id
+       SELECT id, title, published_at, event_cluster_id, summary, content
        FROM latest_mentions
        WHERE published_at >= @windowStartIso
        ORDER BY published_at DESC
@@ -1142,6 +1147,8 @@ export class BigQueryMentionRepository implements AsyncMentionRepository {
       title: toStringOrEmpty(r.title),
       publishedAt: toStringOrEmpty(r.published_at),
       eventClusterId: toNullableString(r.event_cluster_id),
+      summary: toNullableString(r.summary),
+      content: toNullableString(r.content),
     }))
   }
 

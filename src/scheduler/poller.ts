@@ -1,7 +1,12 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { credentialRef, resolveCredentialRef } from '@deepseek-ai/dsh-credentials'
 import { countHighRiskHits, evaluateCrisisMetrics } from '../pipeline/crisis-math.ts'
-import { assignEventClusters, normalizeMention, toVietnamIso } from '../pipeline/normalize.ts'
+import {
+  assignEventClusters,
+  computeClusterWindowStartIso,
+  normalizeMention,
+  toVietnamIso,
+} from '../pipeline/normalize.ts'
 import type { ListeningRuntime } from '../runtime.ts'
 import { buildAlertDedupKey } from '../tools/send-alert.ts'
 import type { AlertChannel, AlertHistoryRecord, MentionSource } from '../types.ts'
@@ -57,7 +62,7 @@ export async function runPollerCycle(
 
   const now = new Date()
   const normalized = rawItems.map(item => normalizeMention(item, now))
-  const window48h = toVietnamIso(new Date(now.getTime() - 48 * 3600 * 1000)).iso
+  const window48h = computeClusterWindowStartIso(normalized, now)
   assignEventClusters(normalized, runtime.repo.findRecentForClustering(window48h, 200))
   const summary = runtime.repo.upsertMany(normalized)
 
