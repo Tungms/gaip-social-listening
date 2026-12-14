@@ -140,6 +140,7 @@ export interface FetchApiData {
   inserted?: number
   updated?: number
   analyzed?: number
+  remainingPending?: number
   errors?: string[]
   message?: string
 }

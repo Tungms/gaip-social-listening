@@ -700,6 +700,7 @@ export interface TriageBatchOutput {
   analyzed: number
   skippedUserOverridden: number
   items: TriageBatchItemResult[]
+  remainingPending?: number
 }
 
 export interface AiActionRequest {
@@ -1213,7 +1214,7 @@ export const aiActionRequestSchema: z.ZodType<AiActionRequest> = z.object({
   mentionIds: z.array(z.string().min(1)).optional(),
   channel: socialCareChannelSchema.optional(),
   saveToCase: z.boolean().optional(),
-  maxBatchSize: z.number().int().min(1).max(15).optional(),
+  maxBatchSize: z.number().int().min(1).max(25).optional(),
   customContext: z.string().optional(),
   checklistItemId: z.string().min(1).optional(),
   kind: ChecklistActionKindSchema.optional(),

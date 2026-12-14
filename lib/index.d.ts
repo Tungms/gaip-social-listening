@@ -484,6 +484,7 @@ interface TriageBatchOutput {
   analyzed: number;
   skippedUserOverridden: number;
   items: TriageBatchItemResult[];
+  remainingPending?: number;
 }
 interface AiActionRequest {
   action: AiActionKind;

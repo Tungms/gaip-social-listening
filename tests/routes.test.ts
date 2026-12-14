@@ -1192,4 +1192,199 @@ describe('Hồ sơ sự vụ flow routes', () => {
 
     await harness.storage.close()
   })
+
+  it('triages 35 pending mentions across 2 rolling batches (20 + 15) with zero duplicates and accurate remainingPending', async () => {
+    const harness = await createTestHarness()
+    const baseTime = new Date('2026-12-14T10:00:00+07:00').getTime()
+    const records = Array.from({ length: 35 }, (_, idx) => {
+      const n = idx + 1
+      return normalizeMention({
+        source: 'rss_news',
+        channelType: 'press',
+        publisher: 'VnExpress',
+        url: `https://vnexpress.net/rolling-${n}.html`,
+        title: `Tin Phú Quốc APEC rolling ${n}`,
+        content: `Nội dung chi tiết bài viết Phú Quốc APEC số ${n}.`,
+        publishedAtRaw: new Date(baseTime - idx * 60_000).toISOString(),
+      })
+    })
+    await harness.storage.mentions.upsertMany(records)
+
+    const seenBatches: string[][] = []
+    vi.spyOn(harness.runtime.actionEngine!, 'triageBatch').mockImplementation(async (input) => {
+      const cap = input.maxBatchSize ?? 20
+      const slice = input.mentions.slice(0, cap)
+      seenBatches.push(slice.map((m) => m.id))
+      return {
+        analyzed: slice.length,
+        skippedUserOverridden: 0,
+        items: slice.map((m, idx) => ({
+          id: m.id,
+          isRelevant: true,
+          isOldRecycled: false,
+          sentiment: idx % 3 === 0 ? 'positive' : idx % 3 === 1 ? 'neutral' : 'negative',
+          crisisLevel: 0,
+          topic: 'hạ tầng APEC',
+          summary: `Tóm tắt ${m.title}`,
+        })),
+      }
+    })
+
+    const batch1Res = await harness.callRoute('/api/social-listening/ai-action', {
+      method: 'POST',
+      body: { action: 'triage_batch', maxBatchSize: 20 },
+    })
+    expect(batch1Res.status).toBe(200)
+    const b1 = (batch1Res.json.data as { triageBatch: { analyzed: number; remainingPending: number } }).triageBatch
+    expect(b1.analyzed).toBe(20)
+    expect(b1.remainingPending).toBe(15)
+
+    const batch2Res = await harness.callRoute('/api/social-listening/ai-action', {
+      method: 'POST',
+      body: { action: 'triage_batch', maxBatchSize: 20 },
+    })
+    expect(batch2Res.status).toBe(200)
+    const b2 = (batch2Res.json.data as { triageBatch: { analyzed: number; remainingPending: number } }).triageBatch
+    expect(b2.analyzed).toBe(15)
+    expect(b2.remainingPending).toBe(0)
+
+    expect(seenBatches).toHaveLength(2)
+    expect(seenBatches[0]).toHaveLength(20)
+    expect(seenBatches[1]).toHaveLength(15)
+    const allTriaged = [...seenBatches[0]!, ...seenBatches[1]!]
+    expect(new Set(allTriaged).size).toBe(35)
+
+    await harness.storage.close()
+  })
+
+  it('prevents re-triaging across rolling batches even when base saveAnalysis fails (BigQuery streaming buffer fallback via overrides)', async () => {
+    const harness = await createTestHarness()
+    const baseTime = new Date('2026-12-14T10:00:00+07:00').getTime()
+    const records = Array.from({ length: 35 }, (_, idx) => {
+      const n = idx + 1
+      return normalizeMention({
+        source: 'rss_news',
+        channelType: 'press',
+        publisher: 'Tuổi Trẻ',
+        url: `https://tuoitre.vn/bq-buffer-${n}.html`,
+        title: `Tin Sun Group Phú Quốc ${n}`,
+        content: `Nội dung bài báo Sun Group Phú Quốc ${n}.`,
+        publishedAtRaw: new Date(baseTime - idx * 60_000).toISOString(),
+      })
+    })
+    await harness.storage.mentions.upsertMany(records)
+
+    // Simulate BigQuery streaming buffer rejecting DML UPDATE/MERGE on recently inserted rows
+    vi.spyOn(harness.runtime.mentionsAsync!, 'saveAnalysis').mockRejectedValue(
+      new Error('UPDATE or DELETE statement over table gaip_sl_mentions would affect rows in the streaming buffer'),
+    )
+
+    const seenBatches: string[][] = []
+    vi.spyOn(harness.runtime.actionEngine!, 'triageBatch').mockImplementation(async (input) => {
+      const cap = input.maxBatchSize ?? 20
+      const slice = input.mentions.slice(0, cap)
+      seenBatches.push(slice.map((m) => m.id))
+      return {
+        analyzed: slice.length,
+        skippedUserOverridden: 0,
+        items: slice.map((m) => ({
+          id: m.id,
+          isRelevant: true,
+          isOldRecycled: false,
+          sentiment: 'positive',
+          crisisLevel: 0,
+          topic: 'thương hiệu',
+          summary: `AI fallback summary ${m.title}`,
+        })),
+      }
+    })
+
+    const b1Res = await harness.callRoute('/api/social-listening/ai-action', {
+      method: 'POST',
+      body: { action: 'triage_batch', maxBatchSize: 20 },
+    })
+    expect(b1Res.status).toBe(200)
+    const b1 = (b1Res.json.data as { triageBatch: { analyzed: number; remainingPending: number } }).triageBatch
+    expect(b1.analyzed).toBe(20)
+    expect(b1.remainingPending).toBe(15)
+
+    const b2Res = await harness.callRoute('/api/social-listening/ai-action', {
+      method: 'POST',
+      body: { action: 'triage_batch', maxBatchSize: 20 },
+    })
+    expect(b2Res.status).toBe(200)
+    const b2 = (b2Res.json.data as { triageBatch: { analyzed: number; remainingPending: number } }).triageBatch
+    expect(b2.analyzed).toBe(15)
+    expect(b2.remainingPending).toBe(0)
+
+    const overlap = seenBatches[0]!.filter((id) => seenBatches[1]!.includes(id))
+    expect(overlap).toHaveLength(0)
+    expect(new Set([...seenBatches[0]!, ...seenBatches[1]!]).size).toBe(35)
+
+    // Overview KPI reflects 0 pending and 35 positive via effectiveMentions (overrides applied)
+    const ovRes = await harness.callRoute('/api/social-listening/overview')
+    expect(ovRes.status).toBe(200)
+    const ov = ovRes.json.data as { kpis: { pending: number; positive: number; totalMentions: number } }
+    expect(ov.kpis.totalMentions).toBe(35)
+    expect(ov.kpis.pending).toBe(0)
+    expect(ov.kpis.positive).toBe(35)
+
+    await harness.storage.close()
+  })
+
+  it('auto-triages newly fetched mentions in chunks of 20 when POST /fetch runs with runTriage: true', async () => {
+    const harness = await createTestHarness()
+    const baseTime = new Date('2026-12-14T11:00:00+07:00').getTime()
+    vi.spyOn(harness.runtime.adapters.rss_news, 'fetch').mockResolvedValue({
+      source: 'rss_news',
+      items: Array.from({ length: 25 }, (_, idx) => ({
+        source: 'rss_news' as const,
+        channelType: 'press' as const,
+        publisher: 'VnExpress',
+        url: `https://vnexpress.net/auto-triage-${idx + 1}.html`,
+        title: `Tin mới Phú Quốc ${idx + 1}`,
+        content: `Nội dung tin mới Phú Quốc số ${idx + 1}.`,
+        publishedAtRaw: new Date(baseTime - idx * 60_000).toISOString(),
+      })),
+    })
+
+    const chunkSizes: number[] = []
+    vi.spyOn(harness.runtime.actionEngine!, 'triageBatch').mockImplementation(async (input) => {
+      chunkSizes.push(input.mentions.length)
+      return {
+        analyzed: input.mentions.length,
+        skippedUserOverridden: 0,
+        items: input.mentions.map((m) => ({
+          id: m.id,
+          isRelevant: true,
+          isOldRecycled: false,
+          sentiment: 'neutral',
+          crisisLevel: 0,
+          topic: 'du lịch dịch vụ',
+          summary: `Tóm tắt ${m.title}`,
+        })),
+      }
+    })
+
+    const res = await harness.callRoute('/api/social-listening/fetch', {
+      method: 'POST',
+      body: { sinceHours: 48, runTriage: true },
+    })
+    expect(res.status).toBe(200)
+    const data = res.json.data as {
+      fetched: number
+      inserted: number
+      analyzed: number
+      remainingPending: number
+      message: string
+    }
+    expect(data.fetched).toBe(25)
+    expect(data.inserted).toBe(25)
+    expect(data.analyzed).toBe(25)
+    expect(data.remainingPending).toBe(0)
+    expect(chunkSizes).toEqual([20, 5])
+    expect(data.message).toContain('AI đã phân tích 25 bài')
+
+    await harness.storage.close()
+  })
 })

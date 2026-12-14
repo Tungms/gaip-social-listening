@@ -423,6 +423,46 @@ html[data-sg-style-dark] .gaip-sl-root,
   min-width: 118px;
 }
 
+.gaip-sl-triage-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+
+.gaip-sl-triage-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--sl-accent-border);
+  background-color: var(--sl-accent-bg);
+}
+
+.gaip-sl-triage-banner-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.gaip-sl-triage-progress-track {
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background-color: var(--sl-border-subtle);
+  overflow: hidden;
+}
+
+.gaip-sl-triage-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background-color: var(--sl-accent-solid);
+  transition: width 240ms ease;
+}
+
 .gaip-sl-charts-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr);

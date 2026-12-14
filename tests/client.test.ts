@@ -1454,4 +1454,35 @@ describe('lib/client.js bundle & slot registration tests', () => {
     expect(html).toContain('aria-label="Chọn tầm quét tin"')
     expect(html).toContain('aria-label="Bộ lọc khoảng ngày"')
   })
+
+  it('renders v0.7.1 pending count on triage button and disabled "Đã phân tích đủ" when pending === 0', () => {
+    const h = React.createElement
+
+    const withPending: OverviewResponse = {
+      ...SAMPLE_OVERVIEW,
+      kpis: {
+        ...SAMPLE_OVERVIEW.kpis,
+        pending: 42,
+      },
+    }
+    const pendingHtml = renderToStaticMarkup(h(OverviewTab, { initialData: withPending }))
+    expect(pendingHtml).toContain('Phân tích AI (42 bài chờ)')
+    expect(pendingHtml).not.toContain('Đã phân tích đủ')
+    expect(pendingHtml).toMatch(/data-testid="triage-batch-btn"[^>]*>Phân tích AI \(42 bài chờ\)</)
+    expect(pendingHtml).not.toMatch(/data-testid="triage-batch-btn"[^>]*disabled/)
+
+    const noPending: OverviewResponse = {
+      ...SAMPLE_OVERVIEW,
+      kpis: {
+        ...SAMPLE_OVERVIEW.kpis,
+        pending: 0,
+      },
+    }
+    const doneHtml = renderToStaticMarkup(h(OverviewTab, { initialData: noPending }))
+    expect(doneHtml).toContain('Đã phân tích đủ')
+    expect(doneHtml).toMatch(/data-testid="triage-batch-btn"[^>]*disabled/)
+
+    expect(DASHBOARD_CSS).toContain('.gaip-sl-triage-banner')
+    expect(DASHBOARD_CSS).toContain('.gaip-sl-triage-progress-fill')
+  })
 })

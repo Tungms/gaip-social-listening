@@ -66,6 +66,7 @@ import {
   type Sentiment,
   type SocialCareChannel,
   type StorageBackendStatus,
+  type TriageBatchItemResult,
   type WatchlistRecord,
 } from '../types.ts'
 
@@ -110,6 +111,9 @@ const WEBHOOK_TIMEOUT_MS = 10_000
 const TEAMS_WORKFLOW_URL_RE = /logic\.azure\.com|powerplatform\.com|environment\.api\.powerplatform/i
 const OVERVIEW_DEFAULT_DISPLAY_LIMIT = 200
 const OVERVIEW_AGGREGATION_LIMIT = 2000
+const DEFAULT_TRIAGE_BATCH_SIZE = 20
+const MAX_TRIAGE_BATCH_SIZE = 25
+const MAX_FETCH_AUTO_TRIAGE = 60
 
 // ---------------------------------------------------------------------------
 // Input validation schemas
@@ -402,6 +406,103 @@ async function queryEffectiveMentions(
     }
     return true
   })
+}
+
+async function queryEffectivePendingMentions(
+  runtime: ListeningRuntime,
+  limit: number,
+): Promise<{ items: MentionWithOverride[]; totalPending: number }> {
+  let effectiveItems: MentionWithOverride[]
+  if (runtime.storage) {
+    const res = await runtime.storage.getEffectiveMentions({
+      analysisStatus: 'pending',
+      limit: OVERVIEW_AGGREGATION_LIMIT,
+    })
+    effectiveItems = res.items
+  } else {
+    const base = runtime.mentionsAsync
+      ? await runtime.mentionsAsync.query({
+          analysisStatus: 'pending',
+          limit: OVERVIEW_AGGREGATION_LIMIT,
+        })
+      : runtime.repo.query({
+          analysisStatus: 'pending',
+          limit: OVERVIEW_AGGREGATION_LIMIT,
+        })
+    const overrides = runtime.workflow ? await runtime.workflow.listOverrides() : []
+    const overrideMap = new Map(overrides.map((o) => [o.mentionId, o]))
+    effectiveItems = base.items
+      .map((m) => applyOverride(m, overrideMap.get(m.id)))
+      .filter((m) => m.analysisStatus === 'pending')
+  }
+
+  const eligible = effectiveItems.filter(
+    (m) => m.analysisStatus === 'pending' && m.userOverridden !== true,
+  )
+  const cap = Math.max(0, limit)
+  return {
+    items: cap > 0 ? eligible.slice(0, cap) : [],
+    totalPending: eligible.length,
+  }
+}
+
+async function persistTriageItems(
+  runtime: ListeningRuntime,
+  items: readonly TriageBatchItemResult[],
+  overrideMap: Map<string, LabelOverride>,
+  nowIso: string,
+): Promise<void> {
+  if (items.length === 0) return
+
+  const updates = items.map((item) => ({
+    id: item.id,
+    isRelevant: item.isRelevant,
+    isOldRecycled: item.isOldRecycled,
+    sentiment: item.sentiment,
+    crisisLevel: item.crisisLevel,
+    topic: item.topic,
+    summary: item.summary,
+  }))
+
+  let needsOverrideFallback = false
+  try {
+    const saveResult = runtime.mentionsAsync
+      ? await runtime.mentionsAsync.saveAnalysis(updates)
+      : runtime.repo.saveAnalysis(updates)
+    if (saveResult.updated < updates.length) {
+      needsOverrideFallback = true
+    }
+  } catch (err) {
+    if (!runtime.workflow) throw err
+    needsOverrideFallback = true
+  }
+
+  const workflow = runtime.workflow
+  if (!workflow) return
+
+  for (const item of items) {
+    const existing = overrideMap.get(item.id)
+    if (existing?.userOverridden) continue
+
+    const hasNonNormalTag = Boolean(item.socialCareTag && item.socialCareTag !== 'normal')
+    if (needsOverrideFallback || existing || hasNonNormalTag) {
+      const nextOverride: LabelOverride = {
+        ...(existing ?? {}),
+        mentionId: item.id,
+        isRelevant: item.isRelevant,
+        isOldRecycled: item.isOldRecycled,
+        sentiment: item.sentiment,
+        crisisLevel: item.crisisLevel,
+        topic: item.topic,
+        summary: item.summary,
+        ...(hasNonNormalTag ? { socialCareTag: item.socialCareTag } : {}),
+        userOverridden: false,
+        updatedAt: nowIso,
+      }
+      const saved = await workflow.upsertOverride(nextOverride)
+      overrideMap.set(item.id, saved)
+    }
+  }
 }
 
 function computeDateRange(
@@ -960,38 +1061,60 @@ export function createSocialListeningRoutes(runtime: ListeningRuntime): Connecti
         : runtime.repo.upsertMany(normalized)
 
       let analyzed = 0
+      let remainingPending = 0
       if (args.runTriage && runtime.actionEngine && summary.pendingIds.length > 0) {
+        const targetIds = summary.pendingIds.slice(0, MAX_FETCH_AUTO_TRIAGE)
         const pendingRecords = runtime.mentionsAsync
-          ? await runtime.mentionsAsync.getByIds(summary.pendingIds.slice(0, 15))
-          : runtime.repo.getByIds(summary.pendingIds.slice(0, 15))
+          ? await runtime.mentionsAsync.getByIds(targetIds)
+          : runtime.repo.getByIds(targetIds)
         const existingOverrides = runtime.workflow ? await runtime.workflow.listOverrides() : []
-        const triageRes = await runtime.actionEngine.triageBatch({
-          mentions: pendingRecords,
-          existingOverrides,
-          signal: req.signal,
-        })
-        if (triageRes.items.length > 0) {
-          const updates = triageRes.items.map((item) => ({
-            id: item.id,
-            isRelevant: item.isRelevant,
-            isOldRecycled: item.isOldRecycled,
-            sentiment: item.sentiment,
-            crisisLevel: item.crisisLevel,
-            topic: item.topic,
-            summary: item.summary,
-          }))
-          if (runtime.mentionsAsync) {
-            await runtime.mentionsAsync.saveAnalysis(updates)
-          } else {
-            runtime.repo.saveAnalysis(updates)
+        const overrideMap = new Map(existingOverrides.map((o) => [o.mentionId, o]))
+        const effectiveQueue = pendingRecords
+          .map((m) => applyOverride(m, overrideMap.get(m.id)))
+          .filter((m) => m.analysisStatus === 'pending' && m.userOverridden !== true)
+
+        for (let offset = 0; offset < effectiveQueue.length; offset += DEFAULT_TRIAGE_BATCH_SIZE) {
+          const abortedInTriage = checkAborted(req.signal)
+          if (abortedInTriage) return abortedInTriage
+          const chunk = effectiveQueue.slice(offset, offset + DEFAULT_TRIAGE_BATCH_SIZE)
+          if (chunk.length === 0) break
+          try {
+            const triageRes = await runtime.actionEngine.triageBatch({
+              mentions: chunk,
+              existingOverrides,
+              maxBatchSize: DEFAULT_TRIAGE_BATCH_SIZE,
+              signal: req.signal,
+            })
+            if (triageRes.items.length > 0) {
+              await persistTriageItems(
+                runtime,
+                triageRes.items,
+                overrideMap,
+                toVietnamIso(new Date()).iso,
+              )
+              analyzed += triageRes.analyzed
+            }
+          } catch (err) {
+            if (isAbortError(err, req.signal)) {
+              return jsonError(499, 'ABORTED', 'Đã hủy thao tác quét tin & phân tích AI theo yêu cầu.')
+            }
+            warnings.push(
+              `Phân tích AI tự động tạm dừng: ${err instanceof Error ? err.message : String(err)}`,
+            )
+            break
           }
-          analyzed = triageRes.analyzed
         }
+        const pendingAfter = await queryEffectivePendingMentions(runtime, 0)
+        remainingPending = pendingAfter.totalPending
       }
 
       const scanFromDate = formatIsoDateVn(toVietnamIso(new Date(now.getTime() - sinceHours * 3600 * 1000)).date)
       const scanToDate = formatIsoDateVn(toVietnamIso(now).date)
       const windowLabel = formatScanWindowLabel(sinceHours)
+
+      const fetchMessage = args.runTriage
+        ? `Đã quét tin ${windowLabel} (${scanFromDate} – ${scanToDate}) từ [${sourcesRun.join(', ')}]: thu thập ${normalized.length} bài, lưu mới ${summary.inserted} bài, AI đã phân tích ${analyzed} bài${remainingPending > 0 ? ` (còn ${remainingPending} bài chờ phân tích)` : ''}.`
+        : `Đã quét tin ${windowLabel} (${scanFromDate} – ${scanToDate}) từ [${sourcesRun.join(', ')}]: thu thập ${normalized.length} bài, lưu mới ${summary.inserted} bài, cập nhật ${summary.updated} bài.`
 
       return jsonOk({
         fetched: normalized.length,
@@ -999,10 +1122,11 @@ export function createSocialListeningRoutes(runtime: ListeningRuntime): Connecti
         updated: summary.updated,
         deduplicated: summary.deduplicated,
         analyzed,
+        ...(args.runTriage ? { remainingPending } : {}),
         sourcesRun,
         warnings,
         errors: warnings,
-        message: `Đã quét tin ${windowLabel} (${scanFromDate} – ${scanToDate}) từ [${sourcesRun.join(', ')}]: thu thập ${normalized.length} bài, lưu mới ${summary.inserted} bài, cập nhật ${summary.updated} bài.`,
+        message: fetchMessage,
       })
     } catch (error) {
       if (isAbortError(error, req.signal)) {
@@ -1643,19 +1767,21 @@ export function createSocialListeningRoutes(runtime: ListeningRuntime): Connecti
       }
 
       if (args.action === 'triage_batch') {
+        const requestedBatchSize = Math.max(
+          1,
+          Math.min(args.maxBatchSize ?? DEFAULT_TRIAGE_BATCH_SIZE, MAX_TRIAGE_BATCH_SIZE),
+        )
         let candidates = await resolveMentions()
         if (candidates.length === 0) {
-          const pending = runtime.mentionsAsync
-            ? await runtime.mentionsAsync.query({ analysisStatus: 'pending', limit: args.maxBatchSize ?? 15 })
-            : runtime.repo.query({ analysisStatus: 'pending', limit: args.maxBatchSize ?? 15 })
-          candidates = pending.items.map((m) => applyOverride(m, overrideMap.get(m.id)))
+          const pending = await queryEffectivePendingMentions(runtime, requestedBatchSize)
+          candidates = pending.items
         }
 
         const triageBatch = await runtime.actionEngine.triageBatch({
           mentions: candidates,
           existingOverrides,
           watchlistContext: args.customContext,
-          maxBatchSize: args.maxBatchSize,
+          maxBatchSize: requestedBatchSize,
           signal: req.signal,
         })
 
@@ -1663,39 +1789,17 @@ export function createSocialListeningRoutes(runtime: ListeningRuntime): Connecti
         if (abortedAfterTriage) return abortedAfterTriage
 
         if (triageBatch.items.length > 0) {
-          const updates = triageBatch.items.map((item) => ({
-            id: item.id,
-            isRelevant: item.isRelevant,
-            isOldRecycled: item.isOldRecycled,
-            sentiment: item.sentiment,
-            crisisLevel: item.crisisLevel,
-            topic: item.topic,
-            summary: item.summary,
-          }))
-          if (runtime.mentionsAsync) {
-            await runtime.mentionsAsync.saveAnalysis(updates)
-          } else {
-            runtime.repo.saveAnalysis(updates)
-          }
-
-          if (workflow) {
-            for (const item of triageBatch.items) {
-              if (item.socialCareTag && item.socialCareTag !== 'normal' && !overrideMap.get(item.id)?.userOverridden) {
-                await workflow.upsertOverride({
-                  mentionId: item.id,
-                  socialCareTag: item.socialCareTag,
-                  userOverridden: false,
-                  updatedAt: nowIso,
-                })
-              }
-            }
-          }
+          await persistTriageItems(runtime, triageBatch.items, overrideMap, nowIso)
         }
 
+        const pendingAfter = await queryEffectivePendingMentions(runtime, 0)
         const response: AiActionResponse = {
           action: 'triage_batch',
           ...(modelLabel ? { model: modelLabel } : {}),
-          triageBatch,
+          triageBatch: {
+            ...triageBatch,
+            remainingPending: pendingAfter.totalPending,
+          },
         }
         return jsonOk(response)
       }

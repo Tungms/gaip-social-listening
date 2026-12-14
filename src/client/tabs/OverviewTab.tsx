@@ -13,6 +13,7 @@ import type {
   SocialCareTag,
 } from '../../types.ts'
 import {
+  ClientApiError,
   deleteMentions,
   fetchOverview,
   runAiAction,
@@ -47,6 +48,16 @@ import {
   todayIsoVietnam,
   type MentionSortMode,
 } from '../utils.ts'
+
+const TRIAGE_ROLLING_BATCH_SIZE = 20
+const TRIAGE_MAX_BATCHES = 25
+
+interface TriageProgressState {
+  done: number
+  total: number
+  remaining: number
+  batch: number
+}
 
 export interface OverviewTabProps {
   ctx?: ClientContext
@@ -207,6 +218,8 @@ export function OverviewTab({
   const [error, setError] = useState<string | null>(initialError ?? null)
   const [notice, setNotice] = useState<{ tone: 'ok' | 'error' | 'info'; text: string } | null>(null)
   const [busyAction, setBusyAction] = useState<string | null>(null)
+  const [triageProgress, setTriageProgress] = useState<TriageProgressState | null>(null)
+  const triageAbortRef = useRef<AbortController | null>(null)
 
   const [datePreset, setDatePreset] = useState<DateRangePreset>('all')
   const [customDateFrom, setCustomDateFrom] = useState<string>(() => shiftDaysIso(todayIsoVietnam(), -6))
@@ -301,16 +314,24 @@ export function OverviewTab({
     return () => ac.abort()
   }, [initialData, initialError, loadData])
 
+  useEffect(() => {
+    return () => {
+      triageAbortRef.current?.abort()
+    }
+  }, [])
+
   const handleScanNow = async () => {
     setBusyAction('fetch')
     setNotice(null)
     try {
-      const res = await triggerFetchMentions({ sinceHours: scanSinceHours, runTriage: false })
+      const res = await triggerFetchMentions({ sinceHours: scanSinceHours, runTriage: true })
+      const analyzedCount = res.analyzed ?? 0
+      const remainingCount = res.remainingPending ?? 0
       setNotice({
         tone: 'ok',
         text:
           res.message ??
-          `Đã quét tin thành công: thu thập ${formatNumber(res.fetched ?? 0)} bài, lưu mới ${formatNumber(res.inserted ?? 0)} bài.`,
+          `Đã quét tin thành công: thu thập ${formatNumber(res.fetched ?? 0)} bài, lưu mới ${formatNumber(res.inserted ?? 0)} bài, AI đã phân tích ${formatNumber(analyzedCount)} bài${remainingCount > 0 ? ` (còn ${formatNumber(remainingCount)} bài chờ)` : ''}.`,
       })
       await loadData()
     } catch (err) {
@@ -323,24 +344,119 @@ export function OverviewTab({
     }
   }
 
+  const handleStopTriage = () => {
+    triageAbortRef.current?.abort()
+  }
+
   const handleTriageBatch = async () => {
+    const initialPending = data?.kpis.pending ?? 0
+    const ac = new AbortController()
+    triageAbortRef.current = ac
     setBusyAction('triage')
     setNotice(null)
+    setTriageProgress({
+      done: 0,
+      total: initialPending,
+      remaining: initialPending,
+      batch: 1,
+    })
+
+    let totalAnalyzed = 0
+    let totalSkipped = 0
+    let prevRemaining: number | null = initialPending > 0 ? initialPending : null
+    let lastRemaining = initialPending
+    let stoppedByUser = false
+
     try {
-      const res = await runAiAction({ action: 'triage_batch', maxBatchSize: 15 })
-      const analyzed = res.triageBatch?.analyzed ?? 0
-      const skipped = res.triageBatch?.skippedUserOverridden ?? 0
-      setNotice({
-        tone: 'ok',
-        text: `Phân tích AI hoàn tất: đã chấm ${formatNumber(analyzed)} bài mới${skipped > 0 ? ` (bảo toàn ${formatNumber(skipped)} bài đã chỉnh tay)` : ''}.`,
-      })
-      await loadData()
+      for (let batchIdx = 1; batchIdx <= TRIAGE_MAX_BATCHES; batchIdx += 1) {
+        if (ac.signal.aborted) {
+          stoppedByUser = true
+          break
+        }
+
+        setTriageProgress({
+          done: totalAnalyzed,
+          total: Math.max(initialPending, totalAnalyzed + lastRemaining),
+          remaining: lastRemaining,
+          batch: batchIdx,
+        })
+
+        const res = await runAiAction(
+          { action: 'triage_batch', maxBatchSize: TRIAGE_ROLLING_BATCH_SIZE },
+          ac.signal,
+        )
+        const batchAnalyzed = res.triageBatch?.analyzed ?? 0
+        const batchSkipped = res.triageBatch?.skippedUserOverridden ?? 0
+        const nextRemaining =
+          res.triageBatch?.remainingPending ?? Math.max(0, lastRemaining - batchAnalyzed)
+
+        totalAnalyzed += batchAnalyzed
+        totalSkipped += batchSkipped
+        lastRemaining = nextRemaining
+
+        setTriageProgress({
+          done: totalAnalyzed,
+          total: Math.max(initialPending, totalAnalyzed + nextRemaining),
+          remaining: nextRemaining,
+          batch: batchIdx,
+        })
+
+        if (!ac.signal.aborted) {
+          await loadData()
+        }
+
+        if (ac.signal.aborted) {
+          stoppedByUser = true
+          break
+        }
+        if (nextRemaining === 0 || batchAnalyzed === 0) {
+          break
+        }
+        if (prevRemaining !== null && nextRemaining >= prevRemaining) {
+          break
+        }
+        prevRemaining = nextRemaining
+      }
+
+      if (stoppedByUser) {
+        await loadData()
+        setNotice({
+          tone: 'info',
+          text: `Đã dừng phân tích AI: đã chấm ${formatNumber(totalAnalyzed)} bài (còn ${formatNumber(lastRemaining)} bài chờ).`,
+        })
+      } else {
+        setNotice({
+          tone: 'ok',
+          text: `Hoàn tất phân tích AI: đã chấm ${formatNumber(totalAnalyzed)} bài (còn ${formatNumber(lastRemaining)} bài chờ)${totalSkipped > 0 ? ` · bảo toàn ${formatNumber(totalSkipped)} bài đã chỉnh tay` : ''}.`,
+        })
+      }
     } catch (err) {
-      setNotice({
-        tone: 'error',
-        text: err instanceof Error ? err.message : 'Phân tích AI thất bại.',
-      })
+      const isAbort =
+        ac.signal.aborted ||
+        (err instanceof ClientApiError && err.code === 'ABORTED') ||
+        (err instanceof Error && err.name === 'AbortError')
+      if (isAbort) {
+        await loadData()
+        setNotice({
+          tone: 'info',
+          text: `Đã dừng phân tích AI: đã chấm ${formatNumber(totalAnalyzed)} bài (còn ${formatNumber(lastRemaining)} bài chờ).`,
+        })
+      } else {
+        if (totalAnalyzed > 0) {
+          await loadData()
+        }
+        const detail = err instanceof Error ? err.message : 'Phân tích AI thất bại.'
+        setNotice({
+          tone: 'error',
+          text:
+            totalAnalyzed > 0
+              ? `Phân tích AI tạm dừng sau khi đã chấm ${formatNumber(totalAnalyzed)} bài (còn ${formatNumber(lastRemaining)} bài chờ): ${detail}`
+              : detail,
+        })
+      }
     } finally {
+      triageAbortRef.current = null
+      setTriageProgress(null)
       setBusyAction(null)
     }
   }
@@ -623,20 +739,44 @@ export function OverviewTab({
               }}
             >
               {busyAction === 'fetch' ? <SpinnerIcon /> : null}
-              {busyAction === 'fetch' ? 'Đang quét tin...' : 'Quét tin ngay'}
+              {busyAction === 'fetch' ? 'Đang quét & phân tích AI...' : 'Quét tin ngay'}
             </button>
           </div>
-          <button
-            type="button"
-            className="gaip-sl-btn"
-            disabled={busyAction !== null}
-            onClick={() => {
-              void handleTriageBatch()
-            }}
-          >
-            {busyAction === 'triage' ? <SpinnerIcon /> : null}
-            {busyAction === 'triage' ? 'Đang phân tích AI...' : 'Phân tích AI bài mới'}
-          </button>
+          <div className="gaip-sl-triage-group">
+            <button
+              type="button"
+              className="gaip-sl-btn"
+              data-testid="triage-batch-btn"
+              disabled={busyAction !== null || (data !== null && (kpis?.pending ?? 0) === 0)}
+              title={
+                data !== null && (kpis?.pending ?? 0) === 0
+                  ? 'Tất cả bài viết trong kỳ đã được AI phân tích'
+                  : 'Tự động phân tích AI cuốn chiếu toàn bộ bài đang chờ'
+              }
+              onClick={() => {
+                void handleTriageBatch()
+              }}
+            >
+              {busyAction === 'triage' ? <SpinnerIcon /> : null}
+              {busyAction === 'triage'
+                ? 'Đang phân tích AI...'
+                : (kpis?.pending ?? 0) > 0
+                  ? `Phân tích AI (${formatNumber(kpis?.pending ?? 0)} bài chờ)`
+                  : data !== null
+                    ? 'Đã phân tích đủ'
+                    : 'Phân tích AI bài mới'}
+            </button>
+            {busyAction === 'triage' ? (
+              <button
+                type="button"
+                className="gaip-sl-btn gaip-sl-btn-danger gaip-sl-btn-sm"
+                data-testid="triage-stop-btn"
+                onClick={handleStopTriage}
+              >
+                Dừng
+              </button>
+            ) : null}
+          </div>
           <button
             type="button"
             className="gaip-sl-btn"
@@ -667,7 +807,36 @@ export function OverviewTab({
       </Reveal>
 
       <Reveal open={busyAction === 'triage'}>
-        {busyAction === 'triage' ? <AiWorking label="AI đang phân tích các bài mới" /> : null}
+        {busyAction === 'triage' ? (
+          <div className="gaip-sl-triage-banner" data-testid="triage-progress-banner">
+            <div className="gaip-sl-triage-banner-row">
+              <AiWorking
+                label={
+                  triageProgress && triageProgress.total > 0
+                    ? `Đang phân tích AI: đã chấm ${formatNumber(triageProgress.done)} / ${formatNumber(triageProgress.total)} bài (còn ${formatNumber(triageProgress.remaining)} bài chờ)...`
+                    : 'Đang phân tích AI các bài chờ...'
+                }
+              />
+              <button
+                type="button"
+                className="gaip-sl-btn gaip-sl-btn-danger gaip-sl-btn-sm"
+                onClick={handleStopTriage}
+              >
+                Dừng
+              </button>
+            </div>
+            {triageProgress && triageProgress.total > 0 ? (
+              <div className="gaip-sl-triage-progress-track" aria-hidden="true">
+                <div
+                  className="gaip-sl-triage-progress-fill"
+                  style={{
+                    width: `${Math.min(100, Math.round((triageProgress.done / Math.max(1, triageProgress.total)) * 100))}%`,
+                  }}
+                />
+              </div>
+            ) : null}
+          </div>
+        ) : null}
       </Reveal>
 
       {error ? (

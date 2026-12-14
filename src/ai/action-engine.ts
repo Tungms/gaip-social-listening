@@ -24,7 +24,8 @@ import {
 } from '../types.ts'
 
 const DEFAULT_TIMEOUT_MS = 45_000
-const MAX_TRIAGE_BATCH_SIZE = 15
+const DEFAULT_TRIAGE_BATCH_SIZE = 20
+const MAX_TRIAGE_BATCH_SIZE = 25
 
 export type ActionEngineErrorCode =
   | 'LLM_UNAVAILABLE'
@@ -651,7 +652,7 @@ export class ActionEngine {
   }
 
   /**
-   * Semantic batch triage (up to 15 mentions/call) using the Phú Quốc & APEC rubric.
+   * Semantic batch triage (up to 25 mentions/call, default 20) using the Phú Quốc & APEC rubric.
    * Strictly skips any mention already marked `userOverridden === true`.
    */
   async triageBatch(input: TriageBatchInput): Promise<TriageBatchOutput> {
@@ -679,7 +680,7 @@ export class ActionEngine {
       eligible.push(mention)
     }
 
-    const cap = Math.max(1, Math.min(input.maxBatchSize ?? MAX_TRIAGE_BATCH_SIZE, MAX_TRIAGE_BATCH_SIZE))
+    const cap = Math.max(1, Math.min(input.maxBatchSize ?? DEFAULT_TRIAGE_BATCH_SIZE, MAX_TRIAGE_BATCH_SIZE))
     const batch = eligible.slice(0, cap)
 
     if (batch.length === 0) {
@@ -718,7 +719,7 @@ export class ActionEngine {
       prompt,
       schema: triageBatchEnvelopeSchema,
       temperature: 0.1,
-      maxTokens: 3072,
+      maxTokens: 4608,
       signal: input.signal,
     })
 
