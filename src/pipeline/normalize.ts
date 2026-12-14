@@ -34,8 +34,9 @@ const STOP_WORDS = new Set([
 ])
 
 const GENERIC_CLUSTER_TOKENS = new Set([
-  'sun', 'group', 'world', 'phú', 'quốc', 'việt', 'nam', 'an', 'giang',
+  'sun', 'group', 'world', 'tập', 'đoàn', 'phú', 'quốc', 'việt', 'nam', 'an', 'giang',
   'đà', 'nẵng', 'apec', 'dự', 'án', 'du', 'lịch',
+  'viết', 'đưa', 'đề', 'cập', 'trực', 'tiếp', 'liên', 'quan',
 ])
 
 const TIER1_PUBLISHERS = [
@@ -313,6 +314,8 @@ function cleanSummaryForClustering(summary: string | null | undefined): string {
     .replace(/^Báo\s+[^(\n]{1,40}\(Tier\s*\d\)\s*đưa\s*tin(?:\s+vụ\s+việc)?\s*/i, '')
     .replace(/^Báo\s+[^\n:,.;]{1,35}\s+đưa\s*tin(?:\s+vụ\s+việc)?\s*/i, '')
     .replace(/^Cơ\s*quan\s*chức\s*năng\s*/i, '')
+    .replace(/^Bài\s+(?:viết|báo)\s+(?:đưa\s+tin|thông\s+tin|đề\s+cập(?:\s+đến)?|nhắc\s+đến|phản\s+ánh|so\s+sánh|nêu|giới\s+thiệu)\s*/i, '')
+    .replace(/[\s,;(–-]*(?:là\s+tin\s+[^,.;)\n]{1,40}\s+)?(?:không|chưa)\s+(?:đề\s+cập|nêu|liên\s+quan|có\s+thông\s+tin)[^.\n]*\.?\)?\s*$/i, '')
     .trim()
   return text.slice(0, CLUSTER_SUMMARY_MAX_CHARS)
 }
@@ -371,6 +374,7 @@ function extractDistinctiveTokens(tokens: ReadonlySet<string>): Set<string> {
 interface PrecomputedClusterArticle {
   ts: number
   titleTokens: Set<string>
+  titleDistinctiveTokens: Set<string>
   combinedTokens: Set<string>
   distinctiveTokens: Set<string>
 }
@@ -378,9 +382,10 @@ interface PrecomputedClusterArticle {
 function precomputeClusterArticle(article: ClusterArticleInput): PrecomputedClusterArticle {
   const ts = Date.parse(article.publishedAt)
   const titleTokens = tokenizeTitle(article.title)
+  const titleDistinctiveTokens = extractDistinctiveTokens(titleTokens)
   const combinedTokens = tokenizeClusterText(article)
   const distinctiveTokens = extractDistinctiveTokens(combinedTokens)
-  return { ts, titleTokens, combinedTokens, distinctiveTokens }
+  return { ts, titleTokens, titleDistinctiveTokens, combinedTokens, distinctiveTokens }
 }
 
 function areSamePrecomputedArticles(
@@ -390,6 +395,10 @@ function areSamePrecomputedArticles(
 ): boolean {
   if (Number.isNaN(a.ts) || Number.isNaN(b.ts)) return false
   if (Math.abs(a.ts - b.ts) > CLUSTER_WINDOW_MS) return false
+
+  // Require at least 2 distinctive tokens shared directly in the titles so
+  // boilerplate AI summaries can never bridge unrelated events.
+  if (countIntersection(a.titleDistinctiveTokens, b.titleDistinctiveTokens) < 2) return false
 
   const sharedDistinctive = countIntersection(a.distinctiveTokens, b.distinctiveTokens)
   if (sharedDistinctive < 3) return false
@@ -409,7 +418,12 @@ function areSamePrecomputedArticles(
   }
 
   const minDist = Math.min(a.distinctiveTokens.size, b.distinctiveTokens.size)
-  if (sharedDistinctive >= 5 && minDist > 0 && sharedDistinctive / minDist >= CLUSTER_DISTINCTIVE_COVERAGE_THRESHOLD) {
+  if (
+    sharedDistinctive >= 5 &&
+    minDist > 0 &&
+    sharedDistinctive / minDist >= CLUSTER_DISTINCTIVE_COVERAGE_THRESHOLD &&
+    combinedDice >= 0.42
+  ) {
     return true
   }
 

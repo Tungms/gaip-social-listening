@@ -422,6 +422,58 @@ describe('normalize pipeline', () => {
     expect(areSameEventArticles(noiseArticles[3]!, diepChiArticles[1]!)).toBe(false)
   })
 
+  it('does not bridge unrelated Sun Group articles sharing AI relevance-disclaimer boilerplate in summaries', () => {
+    const refNow = new Date('2026-12-12T10:00:00+07:00')
+    const mk = (id: string, title: string, summary: string): MentionWithOverride => ({
+      ...normalizeMention({
+        source: 'rss_news',
+        channelType: 'press',
+        publisher: 'VnExpress',
+        url: `https://example.vn/${id}`,
+        title,
+        content: summary,
+        publishedAtRaw: '2026-12-11T10:00:00+07:00',
+      }, refNow),
+      analysisStatus: 'analyzed',
+      isRelevant: true,
+      sentiment: 'positive',
+      crisisLevel: 0,
+      summary,
+      eventClusterId: `evt-legacy-${id}`,
+    })
+
+    const articles = [
+      mk(
+        'dc',
+        'MC Diệp Chi giám đốc cấp cao tại Sun Group',
+        'Bài viết đưa tin MC Diệp Chi giữ chức giám đốc cấp cao tại Sun Group, là tin nhân sự không liên quan đến Phú Quốc.',
+      ),
+      mk(
+        'dth',
+        'Nguyên Phó Tổng giám đốc VTV Đỗ Thanh Hải làm Tổng giám đốc điện ảnh tại Sun Group',
+        'Bài viết đưa tin nguyên Phó Tổng giám đốc VTV Đỗ Thanh Hải làm Tổng giám đốc điện ảnh tại Sun Group, không liên quan đến Phú Quốc.',
+      ),
+      mk(
+        'v17',
+        'Loạt dự án của Vingroup, Sun Group, Masterise cần hơn 1,7 triệu tỷ đồng',
+        'Bài viết thông tin về nhu cầu vốn hơn 1,7 triệu tỷ đồng cho loạt dự án của Vingroup, Sun Group, Masterise, không đề cập cụ thể đến Phú Quốc.',
+      ),
+      mk(
+        'opera',
+        'Nhà hát Opera 12.756 tỷ đồng và tham vọng mới của Sun Group',
+        'Bài viết đề cập đến dự án Nhà hát Opera 12.756 tỷ đồng và tham vọng mới của Sun Group, không nêu rõ thông tin liên quan trực tiếp đến Phú Quốc.',
+      ),
+      mk(
+        'cnvh',
+        'Sun Group cam kết đầu tư dài hạn cho công nghiệp văn hóa',
+        'Bài viết đưa tin Sun Group cam kết đầu tư dài hạn cho công nghiệp văn hóa hưởng ứng Nghị quyết 80, không đề cập trực tiếp đến Phú Quốc hay APEC 2027.',
+      ),
+    ]
+
+    const groups = consolidateMentionClusters(articles)
+    expect(groups.size).toBe(5)
+  })
+
   it('computes clustering lookback window around earliest backfilled article (capped at 35 days)', () => {
     const now = new Date('2026-12-14T10:00:00+07:00')
 
