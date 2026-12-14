@@ -146,19 +146,67 @@ function alertLevel(level: CrisisLevel): 1 | 2 | 3 {
 }
 
 function DayBars({ byDay }: { byDay: QuickViewDayCount[] }): React.ReactElement {
+  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null)
+
   if (byDay.length === 0) {
     return <div className="gaip-sl-empty">Chưa có bài trong bộ lọc hiện tại để vẽ biểu đồ ngày.</div>
   }
+  const activeIdx = hoveredIdx !== null && hoveredIdx >= 0 && hoveredIdx < byDay.length ? hoveredIdx : null
+  const activeDay = activeIdx !== null ? byDay[activeIdx]! : null
   const max = Math.max(1, ...byDay.map((d) => d.count))
+  const centerPct = activeIdx !== null ? ((activeIdx + 0.5) / byDay.length) * 100 : 50
+  const align = centerPct <= 24 ? 'left' : centerPct >= 76 ? 'right' : 'center'
+  const left =
+    align === 'left'
+      ? `${Math.max(1, centerPct - 4).toFixed(1)}%`
+      : align === 'right'
+        ? `${Math.min(99, centerPct + 4).toFixed(1)}%`
+        : `${centerPct.toFixed(1)}%`
+
   return (
-    <div className="gaip-qv-bars" role="img" aria-label="Số bài theo ngày đăng">
-      {byDay.map((d) => (
-        <div key={d.date} className="gaip-qv-bar">
-          <span className="gaip-qv-bar-count">{d.count}</span>
-          <i style={{ height: `${Math.max(6, Math.round((d.count / max) * 56))}px` }} />
-          <span className="gaip-qv-bar-date">{formatVnDate(d.date).slice(0, 5)}</span>
+    <div
+      className="gaip-qv-bars-stage"
+      onMouseLeave={() => setHoveredIdx(null)}
+      onPointerLeave={() => setHoveredIdx(null)}
+    >
+      <div className="gaip-qv-bars" role="img" aria-label="Số bài theo ngày đăng">
+        {byDay.map((d, idx) => {
+          const fullDate = formatVnDate(d.date)
+          const isHovered = activeIdx === idx
+          return (
+            <div
+              key={d.date}
+              className="gaip-qv-bar"
+              tabIndex={0}
+              data-qv-day={d.date}
+              data-active={isHovered ? 'true' : undefined}
+              aria-label={`${fullDate}: ${formatNumber(d.count)} bài`}
+              onMouseEnter={() => setHoveredIdx(idx)}
+              onPointerEnter={() => setHoveredIdx(idx)}
+              onFocus={() => setHoveredIdx(idx)}
+              onBlur={() => setHoveredIdx((cur) => (cur === idx ? null : cur))}
+            >
+              <span className="gaip-qv-bar-count">{d.count}</span>
+              <i style={{ height: `${Math.max(6, Math.round((d.count / max) * 56))}px` }} />
+              <span className="gaip-qv-bar-date">{fullDate.slice(0, 5)}</span>
+            </div>
+          )
+        })}
+      </div>
+      {activeDay !== null ? (
+        <div
+          role="tooltip"
+          data-testid="quickview-day-tooltip"
+          data-align={align}
+          className="gaip-chart-tooltip gaip-chart-tooltip-compact gaip-chart-tooltip-above"
+          style={{ left }}
+        >
+          <div className="gaip-chart-tooltip-row">
+            <strong>{formatVnDate(activeDay.date)}</strong>
+            <strong>{`${formatNumber(activeDay.count)} bài`}</strong>
+          </div>
         </div>
-      ))}
+      ) : null}
     </div>
   )
 }
