@@ -11,12 +11,16 @@ import {
   registerSocialListeningRoutes,
   type ConnectionContextLike,
 } from './api/routes.ts'
+import {
+  registerListeningRoutingPrompt,
+  type SystemPromptContextLike,
+} from './routing-prompt.ts'
 import type { ListeningRuntime } from './runtime.ts'
 import { startBackgroundPoller } from './scheduler/poller.ts'
 import { registerListeningSkills } from './skills-provider.ts'
 import { createHybridStorage } from './storage/hybrid-factory.ts'
 import { SqliteMentionRepository } from './storage/sqlite-repo.ts'
-import { openWatchlistStore } from './storage/watchlist-domain.ts'
+import { ensureDefaultWatchlists, openWatchlistStore } from './storage/watchlist-domain.ts'
 import { registerListeningTools } from './tools/index.ts'
 import type { MentionSource, PluginConfig, StorageMode } from './types.ts'
 
@@ -99,6 +103,7 @@ export const Config: Schema<PluginConfig> = Schema.object({
     'Sun World',
     'Sun Property',
     'Sun Hospitality',
+    'Sun PhuQuoc Airways',
     'Sun Premier Village',
   ]),
   brandLocations: Schema.array(Schema.string()).default(['Phú Quốc', 'APEC']),
@@ -118,6 +123,14 @@ export async function apply(ctx: Context, config: PluginConfig): Promise<void> {
     sqliteRepo,
     watchlists,
   })
+
+  if (storage.status.mode === 'gcp') {
+    try {
+      await ensureDefaultWatchlists(storage.workflow)
+    } catch (error) {
+      ctx.logger?.warn?.('gaip-social-listening: failed to seed default cloud watchlists:', error)
+    }
+  }
 
   // Ensure async teardown awaits storageDomain.close() before hot-reload remounts.
   ctx.effect(
@@ -152,6 +165,10 @@ export async function apply(ctx: Context, config: PluginConfig): Promise<void> {
   }
 
   registerListeningTools(ctx, runtime)
+
+  ctx.inject(['systemPrompt' as never], (subCtx) => {
+    registerListeningRoutingPrompt(subCtx as unknown as SystemPromptContextLike)
+  })
 
   ctx.inject(['skills'], (subCtx) => {
     registerListeningSkills(subCtx)

@@ -28,7 +28,8 @@ function assertValidIsoDate(value: string, fieldName: string): string {
 export function createQueryMentionsTool(runtime: ListeningRuntime): ToolDefinition {
   return defineTool({
     name: 'listening_query_mentions',
-    description: 'Truy vấn linh hoạt các bài báo và bài đăng MXH đã lưu trong SQLite theo ngày đăng gốc, kênh, sắc thái, mức khủng hoảng, chủ đề hoặc từ khóa FTS5.',
+    description:
+      'Truy vấn và lọc linh hoạt các bài báo, bài đăng MXH về Sun Group (Tập đoàn Sun Group, Sun World, Sun Property, Sun Hospitality, Sun PhuQuoc Airways, Phú Quốc, APEC 2027) đã lưu trong kho dữ liệu Lắng nghe MXH theo ngày đăng gốc (+07:00), kênh, sắc thái, mức khủng hoảng, chủ đề hoặc từ khóa. Dùng khi cần lọc sâu dữ liệu đã lưu; nếu người dùng hỏi "hôm nay có thông tin/tin tức gì mới về Sun Group", hãy ưu tiên gọi listening_quick_brief để quét tin mới nhất trước.',
     environment: 'independent',
     isConcurrencySafe: () => true,
     parameters: {
@@ -40,7 +41,11 @@ export function createQueryMentionsTool(runtime: ListeningRuntime): ToolDefiniti
       onlyRelevant: { type: 'boolean', description: 'Chỉ lấy bài đúng trọng tâm (is_relevant = 1).' },
       excludeOldRecycled: { type: 'boolean', description: 'Loại bỏ tin cũ đào lại (is_old_recycled = 0).' },
       topic: { type: 'string', description: 'Lọc theo nhóm chủ đề.' },
-      search: { type: 'string', description: 'Từ khóa tìm kiếm toàn văn FTS5.' },
+      search: {
+        type: 'string',
+        description:
+          'Từ khóa tìm kiếm toàn văn trong kho dữ liệu Lắng nghe MXH (vd: "Sun Group", "Sun World", "Sun PhuQuoc Airways", "APEC 2027").',
+      },
       limit: { type: 'integer', description: 'Số bài tối đa trả về (mặc định 30, tối đa 200).' },
     },
     output: {

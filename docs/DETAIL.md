@@ -1,8 +1,8 @@
 # Trung tâm Lắng nghe Mạng xã hội & Báo chí
 
-Plugin dành cho **GenAI Platform** giúp đội ngũ truyền thông và Ban Lãnh đạo tổng hợp, lọc nhiễu, báo cáo và nhận cảnh báo dư luận từ báo chí Việt Nam cùng mạng xã hội (ưu tiên Phú Quốc & APEC), xuất báo cáo lãnh đạo theo ngày đăng gốc.
+Plugin dành cho **GenAI Platform** giúp đội ngũ truyền thông và Ban Lãnh đạo tổng hợp, lọc nhiễu, báo cáo và nhận cảnh báo dư luận từ báo chí Việt Nam cùng mạng xã hội cho **Sun Group** (toàn Tập đoàn, Sun World, Sun Property, Sun Hospitality, Sun PhuQuoc Airways, Phú Quốc & APEC 2027), hỗ trợ bản tin nhanh 1 bước trong Chat và báo cáo lãnh đạo theo ngày đăng gốc.
 
-## Tính năng nổi bật (v0.6.0)
+## Tính năng nổi bật (v0.8.0)
 
 - **Dashboard 3 tab ngay trên thanh bên trái GenAI Platform:**
   1. **Tổng quan & Luồng tin:** 4 thẻ KPI (Tổng tin đề cập, Điểm sức khỏe thương hiệu `/100`, Điểm nóng cần lưu ý — số cụm/tin rủi ro Cấp 2–3 trong kỳ, Tỷ lệ đột biến 24h), biểu đồ xu hướng Báo chí vs Mạng xã hội theo ngày đăng gốc `+07:00`, thanh phân bổ sắc thái, bộ lọc đa chiều (kênh, sắc thái, cấp độ, ẩn tin cũ đào lại, ẩn bài lan man, sắp xếp, tìm kiếm), lọc nhanh Rủi ro / Phản hồi khách / Tích cực và chỉnh nhanh nhãn AI tại chỗ (Human-in-the-loop). Điểm sức khỏe thương hiệu tính trên mọi bài đăng trong 7 ngày gần nhất, hiển thị `Dựa trên X/Y bài đã phân tích (7 ngày)`; dưới 20 bài đã phân tích thì hiển thị `Chưa đủ dữ liệu`.

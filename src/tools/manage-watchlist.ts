@@ -17,7 +17,7 @@ function normalizeStringList(items: readonly string[]): string[] {
 export function createManageWatchlistTool(runtime: ListeningRuntime): ToolDefinition {
   return defineTool({
     name: 'listening_manage_watchlist',
-    description: 'Xem, thêm mới, cập nhật hoặc xóa các bộ từ khóa theo dõi (watchlist) và ngưỡng cảnh báo khủng hoảng (lưu trong storageDomain).',
+    description: 'Xem, thêm mới, cập nhật hoặc xóa các bộ từ khóa theo dõi (watchlist như "sun-group", "phu-quoc", "apec-phu-quoc") và ngưỡng cảnh báo khủng hoảng trong kho dữ liệu Lắng nghe MXH.',
     environment: 'independent',
     parameters: {
       action: {

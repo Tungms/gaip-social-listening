@@ -249,7 +249,7 @@ export function createGenerateActionTool(runtime: ListeningRuntime): ToolDefinit
         args.title?.trim() ||
         targetCase?.title ||
         mentions[0]?.title ||
-        'Sự vụ truyền thông Phú Quốc & APEC'
+        'Sự vụ truyền thông Sun Group'
 
       const nowIso = toVietnamIso(new Date()).iso
       const draftId = `draft-${randomUUID().slice(0, 8)}`

@@ -5,7 +5,7 @@ import type { CrisisLevel, Sentiment } from '../types.ts'
 export function createSaveAnalysisTool(runtime: ListeningRuntime): ToolDefinition {
   return defineTool({
     name: 'listening_save_analysis',
-    description: 'Lưu kết quả lọc ngữ nghĩa và chấm điểm khủng hoảng của AI (isRelevant, isOldRecycled, sentiment, crisisLevel, topic, summary) ngược vào SQLite.',
+    description: 'Lưu kết quả lọc ngữ nghĩa và chấm điểm khủng hoảng của AI (isRelevant, isOldRecycled, sentiment, crisisLevel, topic, summary) ngược vào kho dữ liệu Lắng nghe MXH.',
     environment: 'independent',
     parameters: {
       items: {
@@ -65,7 +65,8 @@ export function createSaveAnalysisTool(runtime: ListeningRuntime): ToolDefinitio
         summary: item.summary.trim(),
       }))
       exec.signal.throwIfAborted()
-      return runtime.repo.saveAnalysis(normalized)
+      const mentionRepo = runtime.mentionsAsync ?? runtime.repo
+      return await mentionRepo.saveAnalysis(normalized)
     },
   })
 }

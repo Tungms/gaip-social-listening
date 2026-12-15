@@ -119,20 +119,20 @@ describe('All 7 tools, skills provider & poller', () => {
     }
 
     const tools = createListeningTools(runtime)
-    expect(tools).toHaveLength(9)
+    expect(tools).toHaveLength(10)
     const byName = new Map<string, ToolDefinition>(tools.map(t => [t.name, t]))
     const exec = makeExec()
 
     // 1. listening_manage_watchlist
     const wlTool = byName.get('listening_manage_watchlist')!
     const wlList = await wlTool.execute({ action: 'list' }, exec) as { watchlists: Array<{ id: string }> }
-    expect(wlList.watchlists.map(w => w.id)).toEqual(['phu-quoc', 'apec-phu-quoc'])
+    expect(wlList.watchlists.map(w => w.id)).toEqual(['sun-group', 'phu-quoc', 'apec-phu-quoc'])
     await wlTool.execute({
       action: 'upsert',
       watchlist: { id: 'custom-test', name: 'Test', keywords: ['Phú Quốc'] },
     }, exec)
     const wlAfterDel = await wlTool.execute({ action: 'delete', watchlistId: 'custom-test' }, exec) as { watchlists: Array<{ id: string }> }
-    expect(wlAfterDel.watchlists).toHaveLength(2)
+    expect(wlAfterDel.watchlists).toHaveLength(3)
 
     // 2. listening_fetch_mentions
     const fetchTool = byName.get('listening_fetch_mentions')!
@@ -277,6 +277,7 @@ describe('All 7 tools, skills provider & poller', () => {
     const abortedExec = makeExec(ac.signal)
 
     const calls: Array<[string, Record<string, unknown>]> = [
+      ['listening_quick_brief', { query: 'Sun Group' }],
       ['listening_manage_watchlist', { action: 'upsert', watchlist: { id: 'aborted-wl', name: 'A', keywords: ['Phú Quốc'] } }],
       ['listening_fetch_mentions', { keywords: ['Phú Quốc'] }],
       ['listening_enrich_article', { mentionIds: ['m1'] }],
@@ -337,6 +338,7 @@ describe('All 7 tools, skills provider & poller', () => {
     await expect(reportTool.execute({ watchlistId: 'non-existent-id' }, exec)).rejects.toThrow(/Không tìm thấy watchlist/)
 
     // Empty enabled watchlists & no keywords -> skips safely without throwing
+    await watchlists.deleteWatchlist('sun-group')
     await watchlists.deleteWatchlist('phu-quoc')
     await watchlists.deleteWatchlist('apec-phu-quoc')
     const emptyFetch = await fetchTool.execute({}, exec) as { inserted: number; warnings: string[] }

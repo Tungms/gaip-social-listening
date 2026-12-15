@@ -60,7 +60,8 @@ function formatMetricSummary(
 export function createDailyPressReportTool(runtime: ListeningRuntime): ToolDefinition {
   return defineTool({
     name: 'listening_daily_press_report',
-    description: 'Chạy SQL tổng hợp Báo cáo báo chí lãnh đạo gom theo ngày đăng gốc (published_date) trên tập bài đúng chủ đề và không phải tin cũ đào lại (is_relevant = 1 AND is_old_recycled = 0). Hiển thị minh bạch nguồn chỉ số lượt đọc/tương tác và phân bổ hạng đầu báo Tier 1/2/3.',
+    description:
+      'Tổng hợp Báo cáo báo chí lãnh đạo (điểm báo hôm nay, theo ngày, theo tuần) về Sun Group (Tập đoàn Sun Group, Sun World, Sun Property, Sun Hospitality, Sun PhuQuoc Airways, Phú Quốc, APEC 2027) từ kho dữ liệu Lắng nghe MXH, gom theo ngày đăng gốc (published_date, +07:00) trên tập bài đúng chủ đề và không phải tin cũ đào lại (is_relevant = 1 AND is_old_recycled = 0). Hiển thị minh bạch nguồn chỉ số lượt đọc/tương tác và phân bổ hạng đầu báo Tier 1/2/3. Dùng cho yêu cầu điểm báo có bảng số liệu; với câu hỏi nhanh ad-hoc, dùng listening_quick_brief.',
     environment: 'independent',
     isConcurrencySafe: () => true,
     parameters: {
@@ -74,7 +75,8 @@ export function createDailyPressReportTool(runtime: ListeningRuntime): ToolDefin
       },
       watchlistId: {
         type: 'string',
-        description: 'Lọc theo bộ từ khóa của 1 watchlist cụ thể (vd: "phu-quoc", "apec-phu-quoc").',
+        description:
+          'Lọc theo bộ từ khóa của 1 watchlist cụ thể (vd: "sun-group", "phu-quoc", "apec-phu-quoc").',
       },
       includeUnanalyzed: {
         type: 'boolean',
@@ -220,7 +222,9 @@ export function createDailyPressReportTool(runtime: ListeningRuntime): ToolDefin
       let keywords: string[] | undefined
       if (args.watchlistId !== undefined) {
         const watchlistId = args.watchlistId.trim()
-        const wl = runtime.watchlists.getWatchlist(watchlistId)
+        const wl =
+          (runtime.workflow ? await runtime.workflow.getWatchlist(watchlistId) : undefined) ??
+          runtime.watchlists.getWatchlist(watchlistId)
         if (!wl) {
           throw new Error(`Không tìm thấy watchlist '${watchlistId}'.`)
         }

@@ -27,7 +27,27 @@ const alertHistorySchema = z.object({
   mentionIds: z.array(z.string()),
 })
 
+export const SUN_GROUP_WATCHLIST: WatchlistRecord = {
+  id: 'sun-group',
+  name: 'Sun Group (Tập đoàn) — Thương hiệu, Dự án & Dư luận',
+  keywords: [
+    'Sun Group',
+    'Sun World',
+    'Sun Property',
+    'Sun Hospitality',
+    'Sun PhuQuoc Airways',
+    'Sungroup',
+    'Sun Premier Village',
+  ],
+  excludeKeywords: ['tuyển dụng', 'bán vé máy bay giá rẻ', 'combo giá sốc', 'rao vặt'],
+  sources: ['rss_news', 'apify'] as MentionSource[],
+  enabled: true,
+  crisisNegativeRatio: 0.3,
+  crisisSpikeMultiplier: 2.5,
+}
+
 export const DEFAULT_WATCHLISTS: readonly WatchlistRecord[] = [
+  SUN_GROUP_WATCHLIST,
   {
     id: 'phu-quoc',
     name: 'Phú Quốc — Du lịch, Hạ tầng & Dư luận',
@@ -49,6 +69,37 @@ export const DEFAULT_WATCHLISTS: readonly WatchlistRecord[] = [
     crisisSpikeMultiplier: 2.0,
   },
 ]
+
+export interface WatchlistSeedTarget {
+  listWatchlists(): Promise<WatchlistRecord[]> | WatchlistRecord[]
+  getWatchlist(id: string): Promise<WatchlistRecord | undefined> | WatchlistRecord | undefined
+  upsertWatchlist(record: WatchlistRecord): Promise<WatchlistRecord>
+}
+
+/**
+ * Idempotently seeds default watchlists on both fresh and existing persisted stores:
+ * - On an empty store: inserts all `DEFAULT_WATCHLISTS` (`sun-group`, `phu-quoc`, `apec-phu-quoc`).
+ * - On an existing populated store: inserts `sun-group` only if missing so existing user
+ *   edits to `phu-quoc`, `apec-phu-quoc`, or custom watchlists are never overwritten.
+ */
+export async function ensureDefaultWatchlists(store: WatchlistSeedTarget): Promise<string[]> {
+  const existing = await store.listWatchlists()
+  const added: string[] = []
+  if (existing.length === 0) {
+    for (const w of DEFAULT_WATCHLISTS) {
+      await store.upsertWatchlist(structuredClone(w))
+      added.push(w.id)
+    }
+    return added
+  }
+
+  const existingIds = new Set(existing.map((w) => w.id))
+  if (!existingIds.has(SUN_GROUP_WATCHLIST.id)) {
+    await store.upsertWatchlist(structuredClone(SUN_GROUP_WATCHLIST))
+    added.push(SUN_GROUP_WATCHLIST.id)
+  }
+  return added
+}
 
 export interface WatchlistStore {
   listWatchlists(): WatchlistRecord[]
@@ -133,14 +184,7 @@ export async function openWatchlistStore(ctx: Context): Promise<WatchlistStore> 
   const watchlistsTable = domain.table('watchlists')
   const alertsTable = domain.table('alert_history')
 
-  // Seed default watchlists only when the table is completely empty so user edits are preserved.
-  if (watchlistsTable.size === 0) {
-    for (const w of DEFAULT_WATCHLISTS) {
-      await watchlistsTable.put(w.id, w)
-    }
-  }
-
-  return {
+  const store: WatchlistStore = {
     listWatchlists(): WatchlistRecord[] {
       return [...watchlistsTable.entries()].map(([, value]) => value as WatchlistRecord)
     },
@@ -176,4 +220,7 @@ export async function openWatchlistStore(ctx: Context): Promise<WatchlistStore> 
       return domain.close()
     },
   }
+
+  await ensureDefaultWatchlists(store)
+  return store
 }

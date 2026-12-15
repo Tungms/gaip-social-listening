@@ -118,7 +118,7 @@ export function createSendAlertTool(runtime: ListeningRuntime): ToolDefinition {
         type: 'array',
         items: { type: 'string' },
         required: true,
-        description: 'Danh sách ID bài viết liên quan trong SQLite.',
+        description: 'Danh sách ID bài viết liên quan trong kho dữ liệu Lắng nghe MXH.',
       },
       clusterId: {
         type: 'string',
@@ -178,7 +178,8 @@ export function createSendAlertTool(runtime: ListeningRuntime): ToolDefinition {
 
       const now = new Date()
       const vn = toVietnamIso(now)
-      const mentions = runtime.repo.getByIds(args.mentionIds)
+      const mentionRepo = runtime.mentionsAsync ?? runtime.repo
+      const mentions = await mentionRepo.getByIds(args.mentionIds)
       const clusterId =
         args.clusterId?.trim() ||
         mentions[0]?.eventClusterId ||

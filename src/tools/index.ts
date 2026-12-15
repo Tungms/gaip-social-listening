@@ -8,11 +8,13 @@ import { createGenerateActionTool } from './generate-action.ts'
 import { createManageCaseTool } from './manage-case.ts'
 import { createManageWatchlistTool } from './manage-watchlist.ts'
 import { createQueryMentionsTool } from './query-mentions.ts'
+import { createQuickBriefTool } from './quick-brief.ts'
 import { createSaveAnalysisTool } from './save-analysis.ts'
 import { createSendAlertTool } from './send-alert.ts'
 
 export function createListeningTools(runtime: ListeningRuntime): ToolDefinition[] {
   return [
+    createQuickBriefTool(runtime),
     createFetchMentionsTool(runtime),
     createEnrichArticleTool(runtime),
     createSaveAnalysisTool(runtime),

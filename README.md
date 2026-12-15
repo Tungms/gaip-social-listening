@@ -1,6 +1,6 @@
 # @sungroup/gaip-social-listening
 
-Plugin **Trung tâm Lắng nghe Mạng xã hội & Báo chí** dành cho **GenAI Platform** — tổng hợp, lọc nhiễu, báo cáo và cảnh báo dư luận trên báo chí và mạng xã hội (ưu tiên từ khóa Phú Quốc & APEC) với Dashboard 3 tab, khung xem nhanh cụm sự vụ (chỉ đọc) và báo cáo lãnh đạo theo ngày đăng gốc.
+Plugin **Trung tâm Lắng nghe Mạng xã hội & Báo chí** dành cho **GenAI Platform** — tổng hợp, lọc nhiễu, báo cáo và cảnh báo dư luận **Sun Group** (toàn Tập đoàn, Sun World, Sun Property, Sun Hospitality, Sun PhuQuoc Airways, Phú Quốc & APEC 2027) với bản tin nhanh 1 bước trong Chat, Dashboard 3 tab, khung xem nhanh cụm sự vụ (chỉ đọc) và báo cáo lãnh đạo theo ngày đăng gốc.
 
 ## Cài đặt vào GenAI Platform
 
