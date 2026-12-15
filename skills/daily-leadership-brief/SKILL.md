@@ -1,17 +1,19 @@
 ---
 name: daily-leadership-brief
-description: Quy trình tổng hợp Báo cáo báo chí lãnh đạo theo ngày đăng gốc (đọc trong 2 phút), đảm bảo số liệu từ kho lưu trữ chính xác 100%, minh bạch nguồn chỉ số và điểm nóng cần lưu ý cùng đề xuất hành động.
+description: Quy trình tổng hợp điểm báo và Báo cáo báo chí lãnh đạo theo ngày đăng gốc (đọc trong 2 phút) cho Sun Group (toàn Tập đoàn, Sun World, Sun Property, Sun Hospitality, Sun PhuQuoc Airways, Phú Quốc & APEC 2027), đảm bảo số liệu từ kho dữ liệu Lắng nghe MXH chính xác 100%, minh bạch nguồn chỉ số và điểm nóng cần lưu ý cùng đề xuất hành động.
 ---
 
-# Quy trình Tổng hợp Báo cáo Báo chí Lãnh đạo theo Ngày
+# Quy trình Tổng hợp Báo cáo Báo chí Lãnh đạo theo Ngày (Sun Group, Phú Quốc & APEC)
 
-Sử dụng quy trình này khi người dùng yêu cầu tổng hợp báo cáo báo chí/dư luận theo ngày, theo tuần, theo quý hoặc chạy bản tin sáng 07:30 cho lãnh đạo.
+Sử dụng quy trình này khi người dùng yêu cầu tổng hợp báo cáo báo chí/dư luận theo ngày, theo tuần, theo quý hoặc chạy bản tin sáng 07:30 cho lãnh đạo về **Sun Group** (Tập đoàn Sun Group, Sun World, Sun Property, Sun Hospitality, Sun PhuQuoc Airways, Phú Quốc, APEC 2027 hoặc các dự án/thương hiệu trực thuộc).
+
+> **Lưu ý chọn công cụ nhanh:** Nếu người dùng chỉ hỏi nhanh ad-hoc như *"hôm nay có thông tin/tin tức gì mới về Sun Group?"* mà không yêu cầu bảng báo cáo lãnh đạo đầy đủ, hãy ưu tiên gọi 1 bước **`listening_quick_brief`** trước. Khi cần bản tin lãnh đạo chuẩn theo ngày có bảng số liệu chính xác, chạy quy trình đầy đủ bên dưới.
 
 ## 1. Quy trình bắt buộc (Không bỏ bước)
 
-1. Gọi `listening_fetch_mentions` để cập nhật tin bài mới nhất cho khoảng thời gian yêu cầu (ví dụ 24h cho báo cáo ngày, 168h cho báo cáo 7 ngày).
-2. Nếu có bài `pending`, áp dụng tiêu chí của skill `social-crisis-triage` để chấm điểm ngữ nghĩa và gọi `listening_save_analysis` lưu vào kho lưu trữ.
-3. Gọi `listening_daily_press_report` với đúng `dateFrom` và `dateTo` (định dạng `YYYY-MM-DD`, múi giờ `Asia/Ho_Chi_Minh`).
+1. Gọi `listening_fetch_mentions` (hoặc `listening_quick_brief` với `refresh: true`) để cập nhật tin bài mới nhất cho khoảng thời gian và phạm vi yêu cầu (ví dụ `watchlistId: "sun-group"`, `"phu-quoc"`, `"apec-phu-quoc"`, hoặc bỏ trống để quét toàn bộ watchlist đang bật; 24h–48h cho báo cáo ngày, 168h cho báo cáo 7 ngày).
+2. Nếu có bài `pending`, áp dụng tiêu chí của skill `social-crisis-triage` để chấm điểm ngữ nghĩa và gọi `listening_save_analysis` lưu vào kho dữ liệu Lắng nghe MXH.
+3. Gọi `listening_daily_press_report` với đúng `dateFrom` và `dateTo` (định dạng `YYYY-MM-DD`, múi giờ `Asia/Ho_Chi_Minh`) và `watchlistId` nếu người dùng lọc theo phạm vi cụ thể.
    - Mọi số đếm trong báo cáo PHẢI lấy đúng từ kết quả truy vấn của `listening_daily_press_report` (tập `is_relevant = 1 AND is_old_recycled = 0`), tuyệt đối không tự ước lượng hay cộng tay sai lệch.
    - Kiểm tra trường `dateUncertainExcluded`: nếu `dateUncertainExcluded > 0`, ghi chú rõ trong báo cáo số bài chưa xác định được ngày đăng gốc đã bị loại khỏi bảng thống kê theo ngày.
 4. Nếu người dùng yêu cầu kèm phương án triển khai ngay trong bản tin:
@@ -25,7 +27,7 @@ Sử dụng quy trình này khi người dùng yêu cầu tổng hợp báo cáo
 
 ## 3. Cấu trúc bản tin lãnh đạo (Đọc trong 2 phút)
 
-1. **Tóm tắt điều hành (3–5 gạch đầu dòng):** Xu hướng chính, điểm sáng truyền thông và rủi ro đáng chú ý nhất.
+1. **Tóm tắt điều hành (3–5 gạch đầu dòng):** Xu hướng chính, điểm sáng truyền thông (Sun Group, Sun World, Sun Property, Sun Hospitality, Sun PhuQuoc Airways, Phú Quốc & APEC) và rủi ro đáng chú ý nhất.
 2. **Bảng thống kê theo ngày đăng gốc:**
    - Cột: `Ngày đăng` | `Tổng số bài` | `Tích cực / Trung lập / Tiêu cực` | `Lượt đọc / Tương tác & Hạng báo (kèm nguồn)`.
 3. **Top cụm sự kiện nổi bật:**

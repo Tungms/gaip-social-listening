@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Social & Press Listening Studio",
-    "description": "Aggregate, de-noise, report and alert on Phu Quoc & APEC public opinion: 3 tabs, a read-only cluster quick view and daily leadership press reports in GenAI Platform.",
+    "description": "Aggregate, de-noise, report and alert on Sun Group public opinion (Group-wide, Phu Quoc & APEC): 3 tabs, 1-step quick briefings, a read-only cluster quick view and daily leadership press reports in GenAI Platform.",
     "detail": "docs/DETAIL.md"
   },
   "nav": {

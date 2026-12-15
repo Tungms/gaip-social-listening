@@ -13,7 +13,7 @@ export function createEnrichArticleTool(runtime: ListeningRuntime): ToolDefiniti
         type: 'array',
         items: { type: 'string' },
         required: true,
-        description: 'Danh sách ID bài viết trong SQLite cần làm giàu nội dung (tối đa 10 bài/lượt).',
+        description: 'Danh sách ID bài viết trong kho dữ liệu Lắng nghe MXH cần làm giàu nội dung (tối đa 10 bài/lượt).',
       },
       fetchFullText: {
         type: 'boolean',
@@ -70,7 +70,8 @@ export function createEnrichArticleTool(runtime: ListeningRuntime): ToolDefiniti
       exec.signal.throwIfAborted()
 
       const ids = args.mentionIds.slice(0, 10)
-      const records = runtime.repo.getByIds(ids)
+      const mentionRepo = runtime.mentionsAsync ?? runtime.repo
+      const records = await mentionRepo.getByIds(ids)
       const byId = new Map(records.map(r => [r.id, r]))
       const fetchFullText = args.fetchFullText !== false
 
@@ -99,7 +100,7 @@ export function createEnrichArticleTool(runtime: ListeningRuntime): ToolDefiniti
         if (args.mediaTextOverride && ids.length === 1) {
           const text = args.mediaTextOverride.trim()
           exec.signal.throwIfAborted()
-          runtime.repo.updateMediaText(id, text)
+          await mentionRepo.updateMediaText(id, text)
           enriched.push({
             id,
             title: record.title,
@@ -131,7 +132,7 @@ export function createEnrichArticleTool(runtime: ListeningRuntime): ToolDefiniti
             errors.push(`${id}: Nội dung trích xuất quá ngắn hoặc không hợp lệ (${cleanedText.length} ký tự); giữ nguyên dữ liệu gốc.`)
             continue
           }
-          runtime.repo.updateMediaText(id, cleanedText, cleanedText)
+          await mentionRepo.updateMediaText(id, cleanedText, cleanedText)
           enriched.push({
             id,
             title: record.title,

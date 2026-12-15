@@ -2,7 +2,7 @@ import React, { useState } from 'react'
 import { createConfigComponent } from './slots/ConfigForm.tsx'
 import { slideDirection, SlideIndicator, type SlideDirection } from './components/Transitions.tsx'
 import { CrisisAlertToast } from './slots/CrisisToast.tsx'
-import { DailyPressReportCard, QueryMentionsCard } from './slots/ToolCards.tsx'
+import { DailyPressReportCard, QueryMentionsCard, QuickBriefCard } from './slots/ToolCards.tsx'
 import { mountDashboardStyles } from './styles.ts'
 import { OverviewTab } from './tabs/OverviewTab.tsx'
 import { ReportTab } from './tabs/ReportTab.tsx'
@@ -31,7 +31,7 @@ export {
 export { DASHBOARD_CSS } from './styles.ts'
 export { ConfigEditorView, ConfigSummaryView, createConfigComponent } from './slots/ConfigForm.tsx'
 export { CrisisAlertToast } from './slots/CrisisToast.tsx'
-export { DailyPressReportCard, QueryMentionsCard } from './slots/ToolCards.tsx'
+export { DailyPressReportCard, QueryMentionsCard, QuickBriefCard } from './slots/ToolCards.tsx'
 export {
   buildClusterQuickView,
   buildQuickViewChatPrompt,
@@ -115,7 +115,7 @@ export function SocialListeningDashboard({
           <div className="gaip-sl-title-group">
             <h1 className="gaip-sl-title">Trung tâm Lắng nghe Mạng xã hội &amp; Báo chí</h1>
             <span className="gaip-sl-subtitle">
-              Tổng hợp, lọc nhiễu, báo cáo &amp; cảnh báo dư luận Phú Quốc &amp; APEC trên báo chí và mạng xã hội
+              Tổng hợp, lọc nhiễu, báo cáo &amp; cảnh báo dư luận Sun Group (toàn Tập đoàn, Phú Quốc &amp; APEC) trên báo chí và mạng xã hội
             </span>
           </div>
         </div>
@@ -207,6 +207,13 @@ export function apply(ctx: ClientContext): void {
   )
 
   ctx.slots.inject('tool.call.toolview', function* () {
+    yield ctx.slots.register(
+      {
+        name: 'tool.call.toolview',
+        key: 'listening_quick_brief',
+      },
+      QuickBriefCard,
+    )
     yield ctx.slots.register(
       {
         name: 'tool.call.toolview',

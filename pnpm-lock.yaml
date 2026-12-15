@@ -17,6 +17,9 @@ importers:
       '@deepseek-ai/dsh-llm':
         specifier: '>=0.2.3-alpha.4 <0.3.0'
         version: 0.2.3-alpha.4(@deepseek-ai/cordis@4.2.0-alpha.3)(@deepseek-ai/dsh-error@0.2.3-alpha.4(@deepseek-ai/cordis@4.2.0-alpha.3))
+      '@deepseek-ai/dsh-system-prompt':
+        specifier: '>=0.2.3-alpha.4 <0.3.0'
+        version: 0.2.3-alpha.4(783f252ca2416d39f8c933fe5c179656)
       zod:
         specifier: 4.6.6
         version: 4.6.6

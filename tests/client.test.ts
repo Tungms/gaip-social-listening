@@ -326,8 +326,8 @@ describe('lib/client.js bundle & slot registration tests', () => {
       unset: async () => ({ ok: true, value: undefined }),
     })
 
-    // 6 registrations across 5 slot names
-    expect(registered).toHaveLength(6)
+    // 7 registrations across 5 slot names (including listening_quick_brief tool card)
+    expect(registered).toHaveLength(7)
     expect(registered.find((r) => r.name === 'main' && r.key === 'social-listening')).toBeDefined()
     const navSlot = registered.find((r) => r.name === 'sidebar.panellist' && r.id === 'social-listening')
     expect(navSlot).toBeDefined()
@@ -342,6 +342,9 @@ describe('lib/client.js bundle & slot registration tests', () => {
       registered.find((r) => r.name === 'plugins.bundle.config' && r.key === '@sungroup/gaip-social-listening'),
     ).toBeDefined()
     expect(
+      registered.find((r) => r.name === 'tool.call.toolview' && r.key === 'listening_quick_brief'),
+    ).toBeDefined()
+    expect(
       registered.find((r) => r.name === 'tool.call.toolview' && r.key === 'listening_query_mentions'),
     ).toBeDefined()
     expect(
@@ -349,17 +352,20 @@ describe('lib/client.js bundle & slot registration tests', () => {
     ).toBeDefined()
 
     // Verify non-null tool cards on preparing / start / isError / missing meta
+    const quickBriefSlot = registered.find((r) => r.key === 'listening_quick_brief')!
     const querySlot = registered.find((r) => r.key === 'listening_query_mentions')!
     const reportSlot = registered.find((r) => r.key === 'listening_daily_press_report')!
 
     for (const props of [
       { phase: 'start', block: {} },
       { phase: 'preparing', block: {} },
-      { phase: 'result', block: { isError: true, content: 'Lỗi SQL' } },
+      { phase: 'result', block: { isError: true, content: 'Lỗi kết nối' } },
       { phase: 'result', block: {} },
     ]) {
+      const qbHtml = renderToStaticMarkup(quickBriefSlot.component(props) as React.ReactElement)
       const qHtml = renderToStaticMarkup(querySlot.component(props) as React.ReactElement)
       const rHtml = renderToStaticMarkup(reportSlot.component(props) as React.ReactElement)
+      expect(qbHtml.length).toBeGreaterThan(20)
       expect(qHtml.length).toBeGreaterThan(20)
       expect(rHtml.length).toBeGreaterThan(20)
     }
@@ -539,8 +545,43 @@ describe('lib/client.js bundle & slot registration tests', () => {
       set: async () => ({ ok: true, value: undefined }),
       unset: async () => ({ ok: true, value: undefined }),
     })
+    const quickBriefSlot = realSlots.find((r) => r.key === 'listening_quick_brief')!
     const querySlot = realSlots.find((r) => r.key === 'listening_query_mentions')!
     const reportSlot = realSlots.find((r) => r.key === 'listening_daily_press_report')!
+
+    const qbHtml = renderToStaticMarkup(
+      quickBriefSlot.component({
+        phase: 'result',
+        block: {
+          meta: {
+            kind: 'quick_brief',
+            scope: { query: 'Sun Group', sinceHours: 48, refreshed: true },
+            scan: { fetched: 3, inserted: 2, deduplicated: 1, warnings: [] },
+            stats: { totalMatched: 2, clusterCount: 2, positive: 1, neutral: 0, negative: 0, pending: 1, maxCrisisLevel: 0 },
+            highlights: [
+              {
+                clusterId: 'c-xss',
+                mentionId: 'qb-xss-1',
+                articleCount: 2,
+                title: 'Sun Group XSS Test',
+                publisher: undefined,
+                publisherTier: undefined,
+                publishedDate: '2026-12-09',
+                url: 'javascript:alert(3)',
+                sentiment: 'positive',
+                crisisLevel: 0,
+                snippet: null,
+              },
+            ],
+          },
+        },
+      }) as React.ReactElement,
+    )
+    expect(qbHtml).toContain('Sun Group')
+    expect(qbHtml).not.toContain('<a ')
+    expect(qbHtml).not.toContain('javascript:')
+    expect(qbHtml).not.toContain('undefined')
+    expect(qbHtml).not.toContain('null')
 
     const qHtml = renderToStaticMarkup(
       querySlot.component({

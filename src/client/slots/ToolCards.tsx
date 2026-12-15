@@ -450,3 +450,214 @@ export function DailyPressReportCard({ phase, block }: ToolCardProps): React.Rea
     </div>
   )
 }
+
+export function QuickBriefCard({ phase, block }: ToolCardProps): React.ReactElement {
+  if (phase === 'preparing' || phase === 'start') {
+    return renderStatusCard('Bản tin nhanh Lắng nghe MXH', 'Đang quét tin mới và tổng hợp bản tin nhanh...', false)
+  }
+  if (block && block.isError) {
+    const errText = extractFallbackText(block) || 'Không thể tổng hợp bản tin nhanh trên GenAI Platform.'
+    return renderStatusCard('Quét bản tin nhanh không thành công', errText, true)
+  }
+  if (phase !== 'result' || !block || !block.meta || typeof block.meta !== 'object') {
+    const fallbackText = extractFallbackText(block) || 'Đã hoàn tất tổng hợp bản tin nhanh.'
+    return renderStatusCard('Bản tin nhanh Lắng nghe MXH', fallbackText, false)
+  }
+
+  const meta = block.meta as {
+    kind?: string
+    scope?: {
+      query?: unknown
+      watchlistId?: unknown
+      sinceHours?: unknown
+      refreshed?: unknown
+    }
+    scan?: {
+      fetched?: unknown
+      inserted?: unknown
+      deduplicated?: unknown
+      warnings?: unknown[]
+    }
+    stats?: {
+      totalMatched?: unknown
+      clusterCount?: unknown
+      positive?: unknown
+      neutral?: unknown
+      negative?: unknown
+      pending?: unknown
+      maxCrisisLevel?: unknown
+      highCrisisCount?: unknown
+    }
+    highlights?: Array<{
+      clusterId?: string
+      mentionId?: string
+      articleCount?: unknown
+      title?: unknown
+      publisher?: unknown
+      publisherTier?: unknown
+      publishedDate?: unknown
+      url?: unknown
+      snippet?: unknown
+      sentiment?: unknown
+      crisisLevel?: unknown
+    }>
+  }
+
+  if (meta.kind !== 'quick_brief' || !Array.isArray(meta.highlights)) {
+    const fallbackText = extractFallbackText(block) || 'Đã hoàn tất tổng hợp bản tin nhanh.'
+    return renderStatusCard('Bản tin nhanh Lắng nghe MXH', fallbackText, false)
+  }
+
+  const stats = meta.stats ?? {}
+  const scan = meta.scan ?? {}
+  const scope = meta.scope ?? {}
+  const maxBadge = getCrisisBadge(stats.maxCrisisLevel)
+  const visibleHighlights = meta.highlights.slice(0, 8)
+  const remainingCount = meta.highlights.length - visibleHighlights.length
+  const scopeTitle =
+    typeof scope.query === 'string' && scope.query.trim()
+      ? scope.query.trim()
+      : typeof scope.watchlistId === 'string' && scope.watchlistId.trim()
+        ? scope.watchlistId.trim()
+        : 'Sun Group'
+
+  return (
+    <div
+      style={{
+        border: '1px solid rgba(128,128,128,0.25)',
+        borderRadius: '10px',
+        padding: '12px 14px',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: '10px',
+        fontSize: '13px',
+      }}
+    >
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          gap: '8px',
+          flexWrap: 'wrap',
+        }}
+      >
+        <strong>
+          {`Bản tin nhanh Lắng nghe MXH · ${scopeTitle} (${formatNumber(stats.totalMatched)} bài / ${formatNumber(stats.clusterCount)} cụm)`}
+        </strong>
+        <span
+          style={{
+            fontSize: '11px',
+            fontWeight: 600,
+            padding: '2px 8px',
+            borderRadius: '999px',
+            background: maxBadge.bg,
+            color: maxBadge.fg,
+            border: `1px solid ${maxBadge.border}`,
+          }}
+        >
+          {maxBadge.label}
+        </span>
+      </div>
+
+      <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', fontSize: '12px', opacity: 0.85 }}>
+        {scope.refreshed !== false ? (
+          <span>{`Quét mới: ${formatNumber(scan.fetched)} (lưu mới ${formatNumber(scan.inserted)}, trùng ${formatNumber(scan.deduplicated)})`}</span>
+        ) : null}
+        <span>{`Tích cực: ${formatNumber(stats.positive)}`}</span>
+        <span>{`Trung tính: ${formatNumber(stats.neutral)}`}</span>
+        <span>{`Tiêu cực: ${formatNumber(stats.negative)}`}</span>
+        {typeof stats.pending === 'number' && stats.pending > 0 ? (
+          <span>{`Chờ phân tích: ${formatNumber(stats.pending)}`}</span>
+        ) : null}
+      </div>
+
+      {meta.highlights.length === 0 ? (
+        <div style={{ opacity: 0.7 }}>Chưa ghi nhận bài viết mới phù hợp trong khung thời gian quét.</div>
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+          {visibleHighlights.map((item, idx) => {
+            const cBadge = getCrisisBadge(item.crisisLevel)
+            const sBadge = getSentimentBadge(item.sentiment)
+            const safeUrl = safeHttpUrl(item.url)
+            const titleText = safeText(item.title, '(Không có tiêu đề)')
+            const snippetText = typeof item.snippet === 'string' ? item.snippet.trim() : ''
+            const countNum = typeof item.articleCount === 'number' && item.articleCount > 1 ? item.articleCount : null
+
+            return (
+              <div
+                key={item.mentionId || item.clusterId || `qb-${idx}`}
+                style={{
+                  padding: '8px 10px',
+                  borderRadius: '8px',
+                  border: '1px solid rgba(128,128,128,0.18)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '4px',
+                }}
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    gap: '6px',
+                    alignItems: 'center',
+                    flexWrap: 'wrap',
+                    fontSize: '11px',
+                  }}
+                >
+                  <span
+                    style={{
+                      padding: '1px 6px',
+                      borderRadius: '4px',
+                      background: cBadge.bg,
+                      color: cBadge.fg,
+                      border: `1px solid ${cBadge.border}`,
+                    }}
+                  >
+                    {cBadge.label}
+                  </span>
+                  <span
+                    style={{
+                      padding: '1px 6px',
+                      borderRadius: '4px',
+                      background: sBadge.bg,
+                      color: sBadge.fg,
+                    }}
+                  >
+                    {sBadge.label}
+                  </span>
+                  <span className="gaip-sl-muted" style={{ color: 'var(--sl-muted)' }}>
+                    {`${formatVnDate(item.publishedDate)} · ${safeText(item.publisher)} (Tier ${safeText(item.publisherTier)})${countNum ? ` · ${formatNumber(countNum)} bài` : ''}`}
+                  </span>
+                </div>
+
+                {safeUrl !== null ? (
+                  <a
+                    href={safeUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{ fontWeight: 600, color: 'inherit', textDecoration: 'underline' }}
+                  >
+                    {titleText}
+                  </a>
+                ) : (
+                  <span style={{ fontWeight: 600 }}>{titleText}</span>
+                )}
+
+                {snippetText ? (
+                  <div style={{ fontSize: '12px', opacity: 0.8 }}>{formatIsoDatesInText(snippetText)}</div>
+                ) : null}
+              </div>
+            )
+          })}
+
+          {remainingCount > 0 ? (
+            <div style={{ fontSize: '12px', opacity: 0.72, fontStyle: 'italic' }}>
+              {`+${formatNumber(remainingCount)} cụm tin khác...`}
+            </div>
+          ) : null}
+        </div>
+      )}
+    </div>
+  )
+}

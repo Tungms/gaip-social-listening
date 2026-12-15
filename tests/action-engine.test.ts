@@ -616,7 +616,7 @@ describe('listening_manage_case & listening_generate_action tools (schema + E2E)
     }
 
     const tools = createListeningTools(runtime)
-    expect(tools).toHaveLength(9)
+    expect(tools).toHaveLength(10)
     const byName = new Map<string, ToolDefinition>(tools.map((t) => [t.name, t]))
 
     const manageCaseTool = byName.get('listening_manage_case')!
