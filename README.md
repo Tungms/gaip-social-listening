@@ -36,3 +36,5 @@ pnpm pack --dry-run
 ```
 
 Catalog treg mở từ mục Nguồn thu thập dữ liệu trong tab Từ khóa, Nguồn & Cảnh báo, cho phép duyệt các nhóm và nền tảng công khai, tìm kiếm và xem chi tiết năng lực, nhà cung cấp và giá tham khảo. Catalog chỉ đọc metadata, không cần tài khoản và không gọi API tính phí.
+
+Catalog platform marks are bundled from [Simple Icons](https://github.com/simple-icons/simple-icons) (CC0-1.0; trademarks remain with their owners) and the official Douyin site favicon. Platforms without a verified mark use a generic icon.

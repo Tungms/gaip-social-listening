@@ -1,3 +1,4 @@
+import { douyinLogo, platformLogos } from './platformLogos.ts'
 import type React from 'react'
 import { useEffect, useState } from 'react'
 import { fetchTregDetail, fetchTregPlatforms, type TregDetail, type TregEndpoint, type TregPlatform, type TregPrice } from '../api.ts'
@@ -12,6 +13,7 @@ function Endpoint({ endpoint }: { endpoint: TregEndpoint }): React.ReactElement 
 }
 
 export function TregCatalog({ onClose }: { onClose: () => void }): React.ReactElement {
+  const [douyinFailed, setDouyinFailed] = useState(false)
   const [platforms, setPlatforms] = useState<TregPlatform[] | null>(null)
   const [group, setGroup] = useState('Social')
   const [query, setQuery] = useState('')
@@ -52,7 +54,7 @@ export function TregCatalog({ onClose }: { onClose: () => void }): React.ReactEl
           {['all', ...groups].map((name) => <button type="button" key={name} className="gaip-sl-catalog-group" aria-pressed={group === name} onClick={() => setGroup(name)}>{name === 'all' ? 'Tất cả' : groupLabel(name)}</button>)}
         </nav>
         <div className="gaip-sl-catalog-results"><h3>{group === 'all' ? 'Tất cả' : groupLabel(group)}</h3>
-          {error ? <div role="alert">Không thể tải catalog treg. <button type="button" className="gaip-sl-btn" onClick={() => setAttempt((v) => v + 1)}>Thử lại</button></div> : !platforms ? <p>Đang tải catalog…</p> : <><div className="gaip-sl-catalog-rows">{filtered.map((platform) => <button type="button" className="gaip-sl-catalog-row" key={platform.slug} onClick={() => setSelected(platform)}><span><strong>{platform.label}</strong><span className="gaip-sl-muted">{platform.summary}</span></span><span className="gaip-sl-catalog-count">{platform.endpoints} endpoint</span><span aria-hidden="true">›</span></button>)}</div>{!filtered.length ? <p>Không tìm thấy nền tảng phù hợp.</p> : null}</>}
+          {error ? <div role="alert">Không thể tải catalog treg. <button type="button" className="gaip-sl-btn" onClick={() => setAttempt((v) => v + 1)}>Thử lại</button></div> : !platforms ? <p>Đang tải catalog…</p> : <><div className="gaip-sl-catalog-rows">{filtered.map((platform) => <button type="button" className="gaip-sl-catalog-row" key={platform.slug} onClick={() => setSelected(platform)}>{platform.slug === 'douyin' && !douyinFailed ? <img className="gaip-sl-catalog-logo" src={douyinLogo} alt="" onError={() => setDouyinFailed(true)} /> : <svg className="gaip-sl-catalog-logo" viewBox="0 0 24 24" aria-hidden="true">{platformLogos[platform.slug] ? <path d={platformLogos[platform.slug]} /> : <><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" strokeWidth="1.5" /><path d="M3 12h18M12 3c-4 4-4 14 0 18M12 3c4 4 4 14 0 18" fill="none" stroke="currentColor" strokeWidth="1.5" /></>}</svg>}<span className="gaip-sl-catalog-row-text"><strong>{platform.label}</strong><span className="gaip-sl-muted">{platform.summary}</span></span><span className="gaip-sl-catalog-count">{platform.endpoints} endpoint</span><span aria-hidden="true">›</span></button>)}</div>{!filtered.length ? <p>Không tìm thấy nền tảng phù hợp.</p> : null}</>}
         </div>
       </div>
     </>}
