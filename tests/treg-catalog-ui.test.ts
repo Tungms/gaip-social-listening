@@ -22,13 +22,14 @@ it('opens the catalog, filters platforms, loads details and retries errors', asy
   const button = (name: string) => Array.from(container.querySelectorAll('button')).find((item) => item.textContent?.includes(name))!
   try {
     await act(async () => root.render(React.createElement(SocialListeningDashboard)))
-    await act(async () => button('Catalog treg').click())
+    expect(container.querySelector('.gaip-sl-topbar')?.textContent).not.toContain('Catalog treg')
+    await act(async () => button('Từ khóa, Nguồn & Cảnh báo').click())
+    await act(async () => button('Xem catalog treg').click())
     expect(container.textContent).toContain('TikTok')
     expect(container.textContent).not.toContain('Web search')
-    const select = container.querySelector('select')!
-    await act(async () => { select.value = 'all'; select.dispatchEvent(new Event('change', { bubbles: true })) })
+    await act(async () => button('Tất cả').click())
     expect(container.textContent).toContain('Web search')
-    const input = container.querySelector('input')!
+    const input = container.querySelector('.gaip-sl-catalog-search input')!
     await act(async () => { const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!; setter.call(input, 'web'); input.dispatchEvent(new Event('input', { bubbles: true })) })
     expect(container.textContent).not.toContain('TikTok')
     expect(container.textContent).toContain('Web search')

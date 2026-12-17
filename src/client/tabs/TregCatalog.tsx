@@ -36,17 +36,25 @@ export function TregCatalog({ onClose }: { onClose: () => void }): React.ReactEl
   }, [selected, detailAttempt])
   const groups = [...new Set(platforms?.map((p) => p.category) ?? [])]
   const filtered = platforms?.filter((p) => (group === 'all' || p.category === group) && `${p.label} ${p.summary ?? ''} ${p.providers.join(' ')}`.toLowerCase().includes(query.trim().toLowerCase())) ?? []
-  return <section className="gaip-sl-card" aria-label="Catalog treg">
-    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center', justifyContent: 'space-between' }}><div><h2>Catalog treg</h2><span className="gaip-sl-muted">Dữ liệu công khai chỉ để tham khảo. Xem catalog không cần tài khoản và không phát sinh phí.</span></div><button type="button" className="gaip-sl-btn" onClick={onClose}>Đóng</button></div>
+  const groupLabel = (name: string) => name === 'Social' ? 'Mạng xã hội' : name
+  return <section className="gaip-sl-catalog" aria-label="Catalog treg">
+    <nav aria-label="Đường dẫn"><button type="button" className="gaip-sl-catalog-back" onClick={onClose}>Lắng nghe MXH</button> / <span>Catalog treg</span></nav>
+    <h2>Catalog treg</h2><p className="gaip-sl-muted">Danh mục nền tảng và API công khai. Xem catalog không cần tài khoản và không phát sinh phí.</p>
     {selected ? <><button type="button" className="gaip-sl-btn" onClick={() => setSelected(null)}>← Tất cả nền tảng</button><h3>{selected.label}</h3><p>{selected.summary}</p>
       {detailError ? <div role="alert">Không thể tải chi tiết. <button type="button" className="gaip-sl-btn" onClick={() => setDetailAttempt((v) => v + 1)}>Thử lại</button></div> : !detail ? <p>Đang tải chi tiết…</p> : <div className="gaip-sl-list">
         {detail.capabilities.map((capability) => <section key={capability.id}><h4>{capability.description}</h4><div className="gaip-sl-list">{capability.endpoints.map((endpoint) => <Endpoint key={endpoint.id} endpoint={endpoint} />)}</div></section>)}
         {detail.extended.length ? <section><h4>Endpoint khác</h4><div className="gaip-sl-list">{detail.extended.map((endpoint) => <Endpoint key={endpoint.id} endpoint={endpoint} />)}</div></section> : null}
         {!detail.capabilities.length && !detail.extended.length ? <p>Chưa có thông tin endpoint.</p> : null}
       </div>}</> : <>
-      <label>Tìm nền tảng hoặc nhà cung cấp<input className="gaip-sl-input" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Ví dụ: TikTok" /></label>
-      <label>Nhóm <select className="gaip-sl-input" value={group} onChange={(event) => setGroup(event.target.value)}><option value="all">Tất cả nhóm</option>{groups.map((name) => <option value={name} key={name}>{name === 'Social' ? 'Mạng xã hội' : name}</option>)}</select></label>
-      {error ? <div role="alert">Không thể tải catalog treg. <button type="button" className="gaip-sl-btn" onClick={() => setAttempt((v) => v + 1)}>Thử lại</button></div> : !platforms ? <p>Đang tải catalog…</p> : <><p>{filtered.length} nền tảng</p><div className="gaip-sl-list">{filtered.map((platform) => <button type="button" className="gaip-sl-item" style={{ textAlign: 'left', cursor: 'pointer' }} key={platform.slug} onClick={() => setSelected(platform)}><strong>{platform.label}</strong><span>{platform.summary}</span><span>{platform.endpoints} endpoint · {platform.capabilities} năng lực · {platform.providers.length} nhà cung cấp</span><span>Từ {priceLabel(platform.price_from)}</span></button>)}</div>{!filtered.length ? <p>Không tìm thấy nền tảng phù hợp.</p> : null}</>}
+      <label className="gaip-sl-catalog-search"><span className="gaip-sl-catalog-sr">Tìm nền tảng hoặc nhà cung cấp</span><input className="gaip-sl-input" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Tìm nền tảng hoặc nhà cung cấp" /></label>
+      <div className="gaip-sl-catalog-layout">
+        <nav className="gaip-sl-catalog-groups" aria-label="Nhóm catalog">
+          {['all', ...groups].map((name) => <button type="button" key={name} className="gaip-sl-catalog-group" aria-pressed={group === name} onClick={() => setGroup(name)}>{name === 'all' ? 'Tất cả' : groupLabel(name)}</button>)}
+        </nav>
+        <div className="gaip-sl-catalog-results"><h3>{group === 'all' ? 'Tất cả' : groupLabel(group)}</h3>
+          {error ? <div role="alert">Không thể tải catalog treg. <button type="button" className="gaip-sl-btn" onClick={() => setAttempt((v) => v + 1)}>Thử lại</button></div> : !platforms ? <p>Đang tải catalog…</p> : <><div className="gaip-sl-catalog-rows">{filtered.map((platform) => <button type="button" className="gaip-sl-catalog-row" key={platform.slug} onClick={() => setSelected(platform)}><span><strong>{platform.label}</strong><span className="gaip-sl-muted">{platform.summary}</span></span><span className="gaip-sl-catalog-count">{platform.endpoints} endpoint</span><span aria-hidden="true">›</span></button>)}</div>{!filtered.length ? <p>Không tìm thấy nền tảng phù hợp.</p> : null}</>}
+        </div>
+      </div>
     </>}
   </section>
 }

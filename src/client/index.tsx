@@ -121,7 +121,6 @@ export function SocialListeningDashboard({
               Tổng hợp, lọc nhiễu, báo cáo &amp; cảnh báo dư luận Sun Group (toàn Tập đoàn, Phú Quốc &amp; APEC) trên báo chí và mạng xã hội
             </span>
           </div>
-          <button type="button" className="gaip-sl-btn gaip-sl-btn-primary" onClick={() => setCatalogOpen(true)}>Catalog treg</button>
         </div>
 
         <div
@@ -150,7 +149,7 @@ export function SocialListeningDashboard({
 
           {activeTab === 'report' ? <ReportTab ctx={ctx} /> : null}
 
-          {activeTab === 'sources' ? <SourcesTab ctx={ctx} /> : null}
+          {activeTab === 'sources' ? <SourcesTab ctx={ctx} onOpenCatalog={() => setCatalogOpen(true)} /> : null}
         </div>}
       </div>
     </div>
