@@ -237,3 +237,13 @@ export async function importBackup(
 
 /** Case with its articles; cases stored before v0.5 come back with a derived flow. */
 /** Runs one step of the case handling flow; `flow` is the operation, e.g. `{ op: 'confirm_issue' }`. */
+
+export interface TregCatalog {
+  platform: 'facebook' | 'threads'
+  capability: { description: string; endpoints: Array<{ id: string; name: string; provider_display: string; input?: { queryParams?: Record<string, TregInput>; body?: Record<string, TregInput> } | null }> }
+}
+interface TregInput { type?: string; required?: boolean; note?: string }
+
+export function fetchTregCatalog(platform: 'facebook' | 'threads', signal?: AbortSignal): Promise<TregCatalog> {
+  return requestJson<TregCatalog>(`treg-catalog?platform=${platform}`, { signal })
+}

@@ -235,14 +235,33 @@ const crisisPackJson = JSON.stringify({
 })
 
 describe('Host API Routes (/api/social-listening/*)', () => {
-  it('registers all 9 exact-path routes and disposes them cleanly', async () => {
+  it('registers all 10 exact-path routes and disposes them cleanly', async () => {
     const harness = await createTestHarness()
-    expect(harness.routeMap.size).toBe(9)
+    expect(harness.routeMap.size).toBe(10)
     for (const path of SOCIAL_LISTENING_ROUTE_PATHS) {
       expect(harness.routeMap.has(path)).toBe(true)
     }
     await harness.dispose()
     expect(harness.routeMap.size).toBe(0)
+    await harness.storage.close()
+  })
+
+  it('reads only keyword post-search metadata and reports upstream failures', async () => {
+    const fetchMock = vi.fn<typeof fetch>(async (url) => {
+      if (String(url).endsWith('/threads')) return new Response('unavailable', { status: 503 })
+      return Response.json({ capabilities: [
+        { id: 'facebook.search.posts', description: 'Search posts', endpoints: [{ id: 'one', name: 'Search', provider_display: 'Provider', input: { queryParams: { keyword: { type: 'string', required: true } } } }] },
+        { id: 'facebook.search.events', description: 'Events', endpoints: [] },
+      ] })
+    })
+    const harness = await createTestHarness({ fetchMock })
+    const good = await harness.callRoute('/api/social-listening/treg-catalog', { query: '?platform=facebook' })
+    expect(good.status).toBe(200)
+    expect(good.json.data).toMatchObject({ platform: 'facebook', capability: { endpoints: [{ provider_display: 'Provider' }] } })
+    expect((await harness.callRoute('/api/social-listening/treg-catalog', { query: '?platform=threads' })).status).toBe(502)
+    expect((await harness.callRoute('/api/social-listening/treg-catalog', { query: '?platform=other' })).status).toBe(400)
+    expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual(['https://treg.to/catalog/platforms/facebook', 'https://treg.to/catalog/platforms/threads'])
+    await harness.dispose()
     await harness.storage.close()
   })
 

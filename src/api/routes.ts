@@ -101,6 +101,7 @@ export interface ConnectionContextLike {
 }
 
 export const SOCIAL_LISTENING_ROUTE_PATHS = [
+  '/api/social-listening/treg-catalog',
   '/api/social-listening/overview',
   '/api/social-listening/fetch',
   '/api/social-listening/override',
@@ -859,6 +860,32 @@ function buildWebhookPayload(
 // ---------------------------------------------------------------------------
 
 export function createSocialListeningRoutes(runtime: ListeningRuntime): ConnectionFetchRoute[] {
+  const handleTregCatalog = async (req: Request): Promise<Response> => {
+    const platform = new URL(req.url).searchParams.get('platform')
+    if (platform !== 'facebook' && platform !== 'threads') {
+      return jsonError(400, 'INVALID_PLATFORM', 'Nền tảng không được hỗ trợ.')
+    }
+    const inputField = z.object({ type: z.string().optional(), required: z.boolean().optional(), note: z.string().optional() })
+    const schema = z.object({ capabilities: z.array(z.object({
+      id: z.string(), description: z.string(), endpoints: z.array(z.object({
+        id: z.string(), name: z.string(), provider_display: z.string(),
+        input: z.object({ queryParams: z.record(z.string(), inputField).optional(), body: z.record(z.string(), inputField).optional() }).nullable().optional(),
+      })),
+    })) })
+    try {
+      const response = await runtime.fetchImpl(`https://treg.to/catalog/platforms/${platform}`, {
+        method: 'GET', redirect: 'error', signal: AbortSignal.any([req.signal, AbortSignal.timeout(10000)]),
+      })
+      if (!response.ok) throw new Error('Catalog unavailable')
+      const parsed = schema.parse(await response.json())
+      const capability = parsed.capabilities.find((item) => item.id === `${platform}.search.posts`)
+      if (!capability) throw new Error('Catalog missing search capability')
+      return jsonOk({ platform, capability })
+    } catch {
+      return jsonError(502, 'TREG_CATALOG_UNAVAILABLE', 'Không thể tải catalog treg. Vui lòng thử lại.')
+    }
+  }
+
   const handleOverview = async (req: Request): Promise<Response> => {
     const aborted = checkAborted(req.signal)
     if (aborted) return aborted
@@ -2422,6 +2449,7 @@ export function createSocialListeningRoutes(runtime: ListeningRuntime): Connecti
   }
 
   return [
+    { path: '/api/social-listening/treg-catalog', methods: ['GET'], requestBody: 'buffered', fetch: handleTregCatalog },
     {
       path: '/api/social-listening/overview',
       methods: ['GET'],
