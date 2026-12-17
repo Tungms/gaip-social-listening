@@ -238,12 +238,14 @@ export async function importBackup(
 /** Case with its articles; cases stored before v0.5 come back with a derived flow. */
 /** Runs one step of the case handling flow; `flow` is the operation, e.g. `{ op: 'confirm_issue' }`. */
 
-export interface TregCatalog {
-  platform: 'facebook' | 'threads'
-  capability: { description: string; endpoints: Array<{ id: string; name: string; provider_display: string; input?: { queryParams?: Record<string, TregInput>; body?: Record<string, TregInput> } | null }> }
+export interface TregPrice { value?: number | null; currency?: string | null; unit?: string | null; per?: number | null; type?: string | null; usd?: number | null }
+export interface TregInput { type?: string; required?: boolean; note?: string }
+export interface TregEndpoint { id: string; name: string; provider_display: string; summary?: string | null; cost?: TregPrice | null; input?: { queryParams?: Record<string, TregInput>; body?: Record<string, TregInput> } | null }
+export interface TregPlatform { slug: string; label: string; category: string; summary?: string | null; capabilities: number; endpoints: number; providers: string[]; price_from?: TregPrice | null }
+export interface TregDetail { platform: { slug: string; label: string; category: string }; capabilities: Array<{ id: string; description: string; endpoints: TregEndpoint[] }>; extended: TregEndpoint[] }
+export function fetchTregPlatforms(signal?: AbortSignal): Promise<{ platforms: TregPlatform[] }> {
+  return requestJson('treg-catalog', { signal })
 }
-interface TregInput { type?: string; required?: boolean; note?: string }
-
-export function fetchTregCatalog(platform: 'facebook' | 'threads', signal?: AbortSignal): Promise<TregCatalog> {
-  return requestJson<TregCatalog>(`treg-catalog?platform=${platform}`, { signal })
+export function fetchTregDetail(platform: string, signal?: AbortSignal): Promise<TregDetail> {
+  return requestJson(`treg-catalog?platform=${encodeURIComponent(platform)}`, { signal })
 }

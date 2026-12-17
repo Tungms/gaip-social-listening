@@ -246,21 +246,19 @@ describe('Host API Routes (/api/social-listening/*)', () => {
     await harness.storage.close()
   })
 
-  it('reads only keyword post-search metadata and reports upstream failures', async () => {
+  it('reads public catalog lists and platform details and rejects invalid slugs', async () => {
     const fetchMock = vi.fn<typeof fetch>(async (url) => {
       if (String(url).endsWith('/threads')) return new Response('unavailable', { status: 503 })
-      return Response.json({ capabilities: [
-        { id: 'facebook.search.posts', description: 'Search posts', endpoints: [{ id: 'one', name: 'Search', provider_display: 'Provider', input: { queryParams: { keyword: { type: 'string', required: true } } } }] },
-        { id: 'facebook.search.events', description: 'Events', endpoints: [] },
-      ] })
+      if (String(url).endsWith('/platforms')) return Response.json({ platforms: [{ slug: 'tiktok', label: 'TikTok', category: 'Social', capabilities: 1, endpoints: 1, providers: ['one'] }] })
+      return Response.json({ platform: { slug: 'tiktok', label: 'TikTok', category: 'Social' }, capabilities: [{ id: 'tiktok.search', description: 'Search posts', endpoints: [{ id: 'one', name: 'Search', provider_display: 'Provider' }] }], extended: [] })
     })
     const harness = await createTestHarness({ fetchMock })
-    const good = await harness.callRoute('/api/social-listening/treg-catalog', { query: '?platform=facebook' })
-    expect(good.status).toBe(200)
-    expect(good.json.data).toMatchObject({ platform: 'facebook', capability: { endpoints: [{ provider_display: 'Provider' }] } })
+    expect((await harness.callRoute('/api/social-listening/treg-catalog')).json.data).toMatchObject({ platforms: [{ slug: 'tiktok' }] })
+    const detail = await harness.callRoute('/api/social-listening/treg-catalog', { query: '?platform=tiktok' })
+    expect(detail.json.data).toMatchObject({ capabilities: [{ endpoints: [{ provider_display: 'Provider' }] }] })
     expect((await harness.callRoute('/api/social-listening/treg-catalog', { query: '?platform=threads' })).status).toBe(502)
-    expect((await harness.callRoute('/api/social-listening/treg-catalog', { query: '?platform=other' })).status).toBe(400)
-    expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual(['https://treg.to/catalog/platforms/facebook', 'https://treg.to/catalog/platforms/threads'])
+    expect((await harness.callRoute('/api/social-listening/treg-catalog', { query: '?platform=..%2Fcall' })).status).toBe(400)
+    expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual(['https://treg.to/catalog/platforms', 'https://treg.to/catalog/platforms/tiktok', 'https://treg.to/catalog/platforms/threads'])
     await harness.dispose()
     await harness.storage.close()
   })

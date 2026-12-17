@@ -1,7 +1,7 @@
 import type React from 'react'
 import { useCallback, useEffect, useState } from 'react'
 import type { BackupBundle, MentionSource, WatchlistRecord } from '../../types.ts'
-import { exportBackup, fetchTregCatalog, fetchWatchlists, importBackup, mutateWatchlist, type TregCatalog } from '../api.ts'
+import { exportBackup, fetchWatchlists, importBackup, mutateWatchlist } from '../api.ts'
 import { SpinnerIcon } from '../components/Motion.tsx'
 import { ChangeBadge, Reveal } from '../components/Transitions.tsx'
 import { SourceGridSkeleton, WatchlistSkeleton } from '../components/Skeletons.tsx'
@@ -33,28 +33,6 @@ export function SourcesTab({
   const [loaded, setLoaded] = useState<boolean>(initialWatchlists !== undefined)
   const [notice, setNotice] = useState<{ tone: 'ok' | 'error' | 'info'; text: string } | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
-
-  const [catalog, setCatalog] = useState<Partial<Record<'facebook' | 'threads', TregCatalog>>>({})
-  const [catalogErrors, setCatalogErrors] = useState<Partial<Record<'facebook' | 'threads', boolean>>>({})
-  const [catalogLoading, setCatalogLoading] = useState<Partial<Record<'facebook' | 'threads', boolean>>>({})
-  const loadCatalog = useCallback(async (platform: 'facebook' | 'threads', signal?: AbortSignal) => {
-    setCatalogLoading((prev) => ({ ...prev, [platform]: true }))
-    setCatalogErrors((prev) => ({ ...prev, [platform]: false }))
-    try {
-      const data = await fetchTregCatalog(platform, signal)
-      if (!signal?.aborted) setCatalog((prev) => ({ ...prev, [platform]: data }))
-    } catch {
-      if (!signal?.aborted) setCatalogErrors((prev) => ({ ...prev, [platform]: true }))
-    } finally {
-      if (!signal?.aborted) setCatalogLoading((prev) => ({ ...prev, [platform]: false }))
-    }
-  }, [])
-  useEffect(() => {
-    const controller = new AbortController()
-    void loadCatalog('facebook', controller.signal)
-    void loadCatalog('threads', controller.signal)
-    return () => controller.abort()
-  }, [loadCatalog])
 
   const [wlName, setWlName] = useState('')
   const [wlKeywords, setWlKeywords] = useState('')
@@ -396,27 +374,6 @@ export function SourcesTab({
             })}
           </div>
         )}
-      </div>
-
-      <div className="gaip-sl-card">
-        <strong>Catalog treg: tìm bài theo từ khóa</strong>
-        <span className="gaip-sl-muted">Thông tin công khai để tham khảo; không cần tài khoản. Chưa thực hiện tìm bài hoặc thu phí.</span>
-        {(['facebook', 'threads'] as const).map((platform) => (
-          <section className="gaip-sl-list" key={platform} aria-label={`Catalog ${platform === 'facebook' ? 'Facebook' : 'Threads'}`}>
-            <strong>{platform === 'facebook' ? 'Facebook' : 'Threads'}</strong>
-            {catalogLoading[platform] ? <div>Đang tải catalog…</div> : null}
-            {catalogErrors[platform] ? <div role="alert">Không thể tải catalog treg. <button type="button" className="gaip-sl-btn gaip-sl-btn-sm" onClick={() => void loadCatalog(platform)}>Thử lại</button></div> : null}
-            {catalog[platform]?.capability.endpoints.length === 0 ? <div>Chưa có nguồn tìm bài.</div> : null}
-            {catalog[platform]?.capability.endpoints.map((endpoint) => (
-              <div className="gaip-sl-item" key={endpoint.id}>
-                <strong>{endpoint.name}</strong>
-                <span>Nhà cung cấp: {endpoint.provider_display}</span>
-                <span>Tác vụ: {catalog[platform]?.capability.description}</span>
-                <span>Dữ liệu đầu vào: {Object.entries({ ...endpoint.input?.queryParams, ...endpoint.input?.body }).map(([name, field]) => `${name}${field.required ? ' (bắt buộc)' : ''}${field.note ? ` — ${field.note}` : ''}`).join('; ') || 'Chưa có thông tin'}</span>
-              </div>
-            ))}
-          </section>
-        ))}
       </div>
 
       <div className="gaip-sl-card">

@@ -1,3 +1,4 @@
+import { TregCatalog } from './tabs/TregCatalog.tsx'
 import React, { useState } from 'react'
 import { createConfigComponent } from './slots/ConfigForm.tsx'
 import { slideDirection, SlideIndicator, type SlideDirection } from './components/Transitions.tsx'
@@ -90,6 +91,7 @@ export function SocialListeningDashboard({
   initialTab = 'overview',
 }: SocialListeningDashboardProps): React.ReactElement {
   const [activeTab, setActiveTab] = useState<DashboardTabId>(initialTab)
+  const [catalogOpen, setCatalogOpen] = useState(false)
   const [direction, setDirection] = useState<SlideDirection>('forward')
 
   const tabs: Array<{ id: DashboardTabId; label: string }> = [
@@ -105,6 +107,7 @@ export function SocialListeningDashboard({
         tabs.findIndex((t) => t.id === next),
       ),
     )
+    setCatalogOpen(false)
     setActiveTab(next)
   }
 
@@ -118,6 +121,7 @@ export function SocialListeningDashboard({
               Tổng hợp, lọc nhiễu, báo cáo &amp; cảnh báo dư luận Sun Group (toàn Tập đoàn, Phú Quốc &amp; APEC) trên báo chí và mạng xã hội
             </span>
           </div>
+          <button type="button" className="gaip-sl-btn gaip-sl-btn-primary" onClick={() => setCatalogOpen(true)}>Catalog treg</button>
         </div>
 
         <div
@@ -141,13 +145,13 @@ export function SocialListeningDashboard({
           <SlideIndicator variant="line" />
         </div>
 
-        <div key={activeTab} className="gaip-tab-panel" data-dir={direction}>
+        {catalogOpen ? <TregCatalog onClose={() => setCatalogOpen(false)} /> : <div key={activeTab} className="gaip-tab-panel" data-dir={direction}>
           {activeTab === 'overview' ? <OverviewTab ctx={ctx} /> : null}
 
           {activeTab === 'report' ? <ReportTab ctx={ctx} /> : null}
 
           {activeTab === 'sources' ? <SourcesTab ctx={ctx} /> : null}
-        </div>
+        </div>}
       </div>
     </div>
   )
