@@ -862,25 +862,23 @@ function buildWebhookPayload(
 export function createSocialListeningRoutes(runtime: ListeningRuntime): ConnectionFetchRoute[] {
   const handleTregCatalog = async (req: Request): Promise<Response> => {
     const platform = new URL(req.url).searchParams.get('platform')
-    if (platform !== 'facebook' && platform !== 'threads') {
-      return jsonError(400, 'INVALID_PLATFORM', 'Nền tảng không được hỗ trợ.')
+    if (platform !== null && !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(platform)) {
+      return jsonError(400, 'INVALID_PLATFORM', 'Nền tảng không hợp lệ.')
     }
-    const inputField = z.object({ type: z.string().optional(), required: z.boolean().optional(), note: z.string().optional() })
-    const schema = z.object({ capabilities: z.array(z.object({
-      id: z.string(), description: z.string(), endpoints: z.array(z.object({
-        id: z.string(), name: z.string(), provider_display: z.string(),
-        input: z.object({ queryParams: z.record(z.string(), inputField).optional(), body: z.record(z.string(), inputField).optional() }).nullable().optional(),
-      })),
-    })) })
+    const price = z.object({ value: z.number().nullish().catch(undefined), currency: z.string().nullish().catch(undefined), unit: z.string().nullish().catch(undefined), per: z.number().nullish().catch(undefined), type: z.string().nullish().catch(undefined), usd: z.number().nullish().catch(undefined) }).nullable().optional()
+    const inputField = z.object({ type: z.string().optional().catch(undefined), required: z.boolean().optional().catch(undefined), note: z.string().optional().catch(undefined) })
+    const fields = z.record(z.string(), z.unknown()).transform((data) => Object.fromEntries(Object.entries(data).flatMap(([key, value]) => { const parsed = inputField.safeParse(value); return parsed.success ? [[key, parsed.data]] : [] })))
+    const endpoint = z.object({ id: z.string(), name: z.string(), provider_display: z.string(), summary: z.string().nullable().optional(), cost: price, input: z.object({ queryParams: fields.optional(), body: fields.optional() }).nullable().optional() })
+    const schema = platform === null
+      ? z.object({ platforms: z.array(z.object({ slug: z.string(), label: z.string(), category: z.string(), summary: z.string().nullable().optional(), capabilities: z.number(), endpoints: z.number(), providers: z.array(z.string()), price_from: price })) })
+      : z.object({ platform: z.object({ slug: z.string(), label: z.string(), category: z.string() }), capabilities: z.array(z.object({ id: z.string(), description: z.string(), endpoints: z.array(endpoint) })), extended: z.array(endpoint) })
     try {
-      const response = await runtime.fetchImpl(`https://treg.to/catalog/platforms/${platform}`, {
+      const url = `https://treg.to/catalog/platforms${platform === null ? '' : `/${platform}`}`
+      const response = await runtime.fetchImpl(url, {
         method: 'GET', redirect: 'error', signal: AbortSignal.any([req.signal, AbortSignal.timeout(10000)]),
       })
       if (!response.ok) throw new Error('Catalog unavailable')
-      const parsed = schema.parse(await response.json())
-      const capability = parsed.capabilities.find((item) => item.id === `${platform}.search.posts`)
-      if (!capability) throw new Error('Catalog missing search capability')
-      return jsonOk({ platform, capability })
+      return jsonOk(schema.parse(await response.json()))
     } catch {
       return jsonError(502, 'TREG_CATALOG_UNAVAILABLE', 'Không thể tải catalog treg. Vui lòng thử lại.')
     }

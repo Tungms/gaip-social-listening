@@ -1707,6 +1707,27 @@ html[data-sg-style-dark] .gaip-sl-root,
   animation: gaip-toast-in 220ms var(--gaip-ease-out) both;
 }
 
+ .gaip-sl-catalog-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.gaip-sl-catalog { min-width: 0; padding: 16px 0; }
+.gaip-sl-catalog h2, .gaip-sl-catalog h3 { margin: 12px 0 4px; }
+.gaip-sl-catalog-back { border: 0; background: transparent; color: inherit; cursor: pointer; padding: 0; text-decoration: underline; }
+.gaip-sl-catalog-search { display: block; margin: 20px 0 16px; }
+.gaip-sl-catalog-search input { width: 100%; box-sizing: border-box; }
+.gaip-sl-catalog-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); }
+.gaip-sl-catalog-layout { display: grid; grid-template-columns: minmax(160px, 220px) minmax(0, 1fr); gap: 20px; }
+.gaip-sl-catalog-groups { display: flex; flex-direction: column; gap: 4px; align-self: start; }
+.gaip-sl-catalog-group { border: 0; border-radius: 6px; background: transparent; color: inherit; text-align: left; padding: 10px; cursor: pointer; }
+.gaip-sl-catalog-group[aria-pressed="true"] { background: var(--sl-surface-hover); color: var(--sl-accent); }
+.gaip-sl-catalog-results { min-width: 0; }
+.gaip-sl-catalog-rows { border: 1px solid var(--sl-border-strong); border-radius: 8px; overflow: hidden; }
+.gaip-sl-catalog-row { display: flex; width: 100%; align-items: center; gap: 12px; padding: 12px; border: 0; border-bottom: 1px solid var(--sl-border-strong); background: transparent; color: inherit; text-align: left; cursor: pointer; }
+.gaip-sl-catalog-row:last-child { border-bottom: 0; }
+.gaip-sl-catalog-row:hover { background: var(--sl-surface-hover); }
+.gaip-sl-catalog-logo { width: 24px; height: 24px; flex: none; fill: currentColor; }
+.gaip-sl-catalog-row-text { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 4px; overflow-wrap: anywhere; }
+.gaip-sl-catalog-count { white-space: nowrap; }
+@media (max-width: 640px) { .gaip-sl-catalog-layout { grid-template-columns: minmax(0, 1fr); gap: 12px; } .gaip-sl-catalog-groups { flex-direction: row; flex-wrap: wrap; } .gaip-sl-catalog-row { flex-wrap: wrap; } }
+
 @media (prefers-reduced-motion: reduce) {
   .gaip-live-dot,
   .gaip-crisis-beacon,

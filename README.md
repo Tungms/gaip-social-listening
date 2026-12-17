@@ -22,7 +22,7 @@ Plugin **Trung tâm Lắng nghe Mạng xã hội & Báo chí** dành cho **GenAI
 
 - **Tổng quan & Luồng tin:** 4 KPI (Tổng tin đề cập, Điểm sức khỏe thương hiệu, **Điểm nóng cần lưu ý**, Tỷ lệ đột biến 24h), biểu đồ xu hướng ngày (`+07:00`), phân bổ sắc thái / cấp độ, khối **Điểm nóng & Cụm sự vụ nổi bật** với nút **Xem nhanh** mở khung xem nhanh cụm sự vụ (chỉ đọc: tóm tắt, biểu đồ số bài theo ngày, dòng thời gian bài gốc; bàn giao qua **Mở trong Chat**, **Gửi cảnh báo Webhook** có xem trước, **Sao chép tóm tắt**) và Luồng tin chi tiết với bộ lọc đa chiều, lọc nhanh Rủi ro / Phản hồi khách / Tích cực, chỉnh nhãn AI tại chỗ.
 - **Báo cáo Lãnh đạo & Định kỳ:** Tổng hợp theo ngày đăng gốc `+07:00`, minh bạch nguồn chỉ số & Tier 1/2/3, xuất Markdown / HTML 1 chạm.
-- **Từ khóa, Nguồn & Cảnh báo:** Quản lý Watchlists, bật/tắt nguồn, xem catalog treg công khai cho tìm bài Facebook và Threads theo từ khóa (chỉ đọc, không cần tài khoản), cấu hình Webhook cảnh báo (`CRISIS_WEBHOOK_URL`) và khóa API, Sao lưu / Khôi phục JSON.
+- **Từ khóa, Nguồn & Cảnh báo:** Quản lý Watchlists, bật/tắt nguồn, cấu hình Webhook cảnh báo (`CRISIS_WEBHOOK_URL`) và khóa API, Sao lưu / Khôi phục JSON.
 
 Từ v0.6.0 plugin không còn tab quản lý hồ sơ sự vụ; dữ liệu cũ trong BigQuery `gaip_sl_*` được giữ nguyên.
 
@@ -34,3 +34,7 @@ pnpm run build
 TZ=UTC pnpm test
 pnpm pack --dry-run
 ```
+
+Catalog treg mở từ mục Nguồn thu thập dữ liệu trong tab Từ khóa, Nguồn & Cảnh báo, cho phép duyệt các nhóm và nền tảng công khai, tìm kiếm và xem chi tiết năng lực, nhà cung cấp và giá tham khảo. Catalog chỉ đọc metadata, không cần tài khoản và không gọi API tính phí.
+
+Catalog platform marks are bundled from [Simple Icons](https://github.com/simple-icons/simple-icons) (CC0-1.0; trademarks remain with their owners) and the official Douyin site favicon. Platforms without a verified mark use a generic icon.
