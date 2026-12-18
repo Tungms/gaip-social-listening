@@ -17,19 +17,19 @@ export function startHourlyScan(runtime: ListeningRuntime, options: { now?: () =
       try {
         const hour = (options.now?.() ?? new Date()).toISOString().slice(0, 13)
         if (hour === lastHour) return
-        runtime.ctx.logger.info(`Quét tin tự động bắt đầu: giờ ${hour}, chu kỳ ${minutes} phút`)
+        console.info(`Quét tin tự động bắt đầu: giờ ${hour}, chu kỳ ${minutes} phút`)
         const request = new Request('http://localhost/api/social-listening/fetch', {
           method: 'POST', headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ sinceHours: 6, runTriage: false }), signal: active.signal,
         })
         const response = await createFetchHandler(runtime)(request, hour)
-        if (!response.ok) runtime.ctx.logger.warn(`Quét tin tự động chưa chạy: HTTP ${response.status}`)
+        if (!response.ok) console.warn(`Quét tin tự động thất bại: HTTP ${response.status} ${await response.text()}`)
         else {
           lastHour = hour
-          runtime.ctx.logger.info(`Quét tin tự động giờ ${hour}: ${await response.text()}`)
+          console.info(`Quét tin tự động giờ ${hour}: ${await response.text()}`)
         }
       } catch (error) {
-        if (!active.signal.aborted) runtime.ctx.logger.warn('Quét tin tự động thất bại:', error)
+        if (!active.signal.aborted) console.error('Quét tin tự động thất bại:', error)
       } finally { running = false }
     }
     const configure = (): void => {
@@ -45,7 +45,7 @@ export function startHourlyScan(runtime: ListeningRuntime, options: { now?: () =
       minutes = nextMinutes
       if (!enabled) return
       const active = controller
-      runtime.ctx.logger.info(`Quét tin tự động đã bật: chu kỳ ${minutes} phút`)
+      console.info(`Quét tin tự động đã bật: chu kỳ ${minutes} phút`)
       timer = setInterval(() => { void tick(active) }, options.intervalMs ?? minutes * 60_000)
       timer.unref()
     }
