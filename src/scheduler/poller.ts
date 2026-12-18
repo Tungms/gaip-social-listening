@@ -195,6 +195,8 @@ export function startBackgroundPoller(runtime: ListeningRuntime): void {
   const value = <T>(field: T | { get(): T }): T =>
     typeof field === 'object' && field !== null && 'get' in field ? field.get() : field
 
+  let reconfigure = (): void => {}
+  runtime.ctx.on('loader/volatile-update', () => reconfigure())
   runtime.ctx.effect(() => {
     let timer: ReturnType<typeof setInterval> | undefined
     let controller = new AbortController()
@@ -232,10 +234,10 @@ export function startBackgroundPoller(runtime: ListeningRuntime): void {
       if (typeof timer.unref === 'function') timer.unref()
     }
 
+    reconfigure = configure
     configure()
-    const off = runtime.ctx.on('loader/volatile-update', configure)
     return () => {
-      off()
+      reconfigure = () => {}
       controller.abort()
       if (timer) clearInterval(timer)
     }

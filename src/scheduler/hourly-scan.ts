@@ -4,6 +4,8 @@ import type { ListeningRuntime } from '../runtime.ts'
 /** Start hourly scans against the same handler used by the dashboard. */
 export function startHourlyScan(runtime: ListeningRuntime, options: { now?: () => Date; intervalMs?: number } = {}): void {
   if (!runtime.scanCoordinator) return
+  let reconfigure = (): void => {}
+  runtime.ctx.on('loader/volatile-update', () => reconfigure())
   runtime.ctx.effect(() => {
     let controller = new AbortController()
     let timer: ReturnType<typeof setInterval> | undefined
@@ -49,8 +51,8 @@ export function startHourlyScan(runtime: ListeningRuntime, options: { now?: () =
       timer = setInterval(() => { void tick(active) }, options.intervalMs ?? minutes * 60_000)
       timer.unref()
     }
+    reconfigure = configure
     configure()
-    const off = runtime.ctx.on('loader/volatile-update', configure)
-    return () => { off(); controller.abort(); if (timer) clearInterval(timer) }
+    return () => { reconfigure = () => {}; controller.abort(); if (timer) clearInterval(timer) }
   }, 'gaip-social-listening: hourly scan')
 }
