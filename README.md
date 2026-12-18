@@ -38,3 +38,9 @@ pnpm pack --dry-run
 Catalog treg mở từ mục Nguồn thu thập dữ liệu trong tab Từ khóa, Nguồn & Cảnh báo, cho phép duyệt các nhóm và nền tảng công khai, tìm kiếm và xem chi tiết năng lực, nhà cung cấp và giá tham khảo. Catalog chỉ đọc metadata, không cần tài khoản và không gọi API tính phí.
 
 Catalog platform marks are bundled from [Simple Icons](https://github.com/simple-icons/simple-icons) (CC0-1.0; trademarks remain with their owners) and the official Douyin site favicon. Platforms without a verified mark use a generic icon.
+
+## Quét tin theo giờ trên Cloud Run
+
+Khi biến `PLUGIN_HUB_BUCKET` được cấu hình, plugin chạy lượt quét theo giờ UTC trong tiến trình backend, kể cả khi không mở trình duyệt. Lượt quét dùng cùng watchlist, nguồn và kho dữ liệu như nút **Quét tin ngay**; khoảng quét thủ công vẫn được chọn trên giao diện. Khóa GCS `social-listening/scan-lock.json` ngăn hai lượt quét chạy đồng thời, và các mốc `social-listening/scan-hours/` ngăn chạy lại một giờ đã bắt đầu sau khi khởi động lại. Quét tự động thử lại khi khóa đang bận; lỗi hoặc hủy với kết quả chưa chắc chắn giữ khóa để tránh chạy chồng.
+
+Nếu log báo khóa tồn đọng, kiểm tra nội dung khóa và generation bằng `gcloud storage objects describe gs://BUCKET/social-listening/scan-lock.json` và `gcloud storage cat gs://BUCKET/social-listening/scan-lock.json`. Xác minh revision và tiến trình chủ khóa đã dừng và mọi thao tác quét từ nó đã kết thúc trước khi xóa khóa; không xóa chỉ vì khóa đã cũ. Sau khi xác minh, dùng `gcloud storage rm --if-generation-match=GENERATION gs://BUCKET/social-listening/scan-lock.json`, thay `GENERATION` bằng giá trị vừa kiểm tra; nếu generation thay đổi, kiểm tra lại thay vì xóa khóa mới. Mốc giờ đã ghi không được xóa để chạy lại tùy tiện; lượt quét bị gián đoạn có thể chạy thủ công sau khi xử lý khóa.

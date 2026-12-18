@@ -6,12 +6,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ActionEngine } from '../src/ai/action-engine.ts'
 import {
   SOCIAL_LISTENING_ROUTE_PATHS,
+  createFetchHandler,
   registerSocialListeningRoutes,
   type ConnectionContextLike,
   type ConnectionFetchRoute,
 } from '../src/api/routes.ts'
 import { normalizeMention } from '../src/pipeline/normalize.ts'
 import type { ListeningRuntime } from '../src/runtime.ts'
+import { ScanCoordinator } from '../src/scheduler/scan-coordinator.ts'
+import { startHourlyScan } from '../src/scheduler/hourly-scan.ts'
 import { createHybridStorage } from '../src/storage/hybrid-factory.ts'
 import { SqliteMentionRepository } from '../src/storage/sqlite-repo.ts'
 import { MemoryWatchlistStore } from '../src/storage/watchlist-domain.ts'
@@ -55,6 +58,7 @@ async function createTestHarness(options?: {
   webhookUrl?: string
   fetchMock?: typeof fetch
   rssFetchDelayMs?: number
+  scanCloud?: boolean
 }) {
   const dir = mkdtempSync(join(tmpdir(), 'gaip-sl-routes-'))
   tempDirs.push(dir)
@@ -96,6 +100,7 @@ async function createTestHarness(options?: {
   }
 
   const mockCtx = {
+    logger: { warn: vi.fn(), error: vi.fn(), info: vi.fn() },
     get(name: string) {
       if (name === 'llm') return llmService
       if (name === 'agentDefaultModel') {
@@ -114,7 +119,7 @@ async function createTestHarness(options?: {
     watchlists,
     workflow: storage.workflow,
     mentionsAsync: storage.mentions,
-    storageStatus: storage.status,
+    storageStatus: options?.scanCloud ? { ...storage.status, mentionsBackend: 'bigquery' } : storage.status,
     storage,
     actionEngine,
     enabledSources: [...config.enabledSources],
@@ -261,6 +266,107 @@ describe('Host API Routes (/api/social-listening/*)', () => {
     expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual(['https://treg.to/catalog/platforms', 'https://treg.to/catalog/platforms/tiktok', 'https://treg.to/catalog/platforms/threads'])
     await harness.dispose()
     await harness.storage.close()
+  })
+
+  it('shares scan ownership between an hourly run and the manual route', async () => {
+    const previous = process.env.GCP_ACCESS_TOKEN
+    process.env.GCP_ACCESS_TOKEN = 'test-token'
+    const objects = new Map<string, string>()
+    let next = 0
+    const mock: typeof fetch = async (input, init) => {
+      const url = new URL(String(input))
+      if (init?.method === 'POST') {
+        const name = url.searchParams.get('name')!
+        if (objects.has(name)) return new Response('', { status: 412 })
+        const generation = String(++next)
+        objects.set(name, generation)
+        return Response.json({ generation })
+      }
+      const name = decodeURIComponent(url.pathname.split('/o/')[1]!)
+      if (objects.get(name) !== url.searchParams.get('ifGenerationMatch')) return new Response('', { status: 412 })
+      objects.delete(name)
+      return new Response(null, { status: 204 })
+    }
+    const harness = await createTestHarness({ rssFetchDelayMs: 80, scanCloud: true })
+    harness.runtime.scanCoordinator = new ScanCoordinator('bucket', mock)
+    const fetchRss = harness.runtime.adapters.rss_news.fetch.bind(harness.runtime.adapters.rss_news)
+    vi.spyOn(harness.runtime.adapters.rss_news, 'fetch').mockImplementation(async (args) => ({ ...await fetchRss(args), warning: 'Nguồn chưa cấu hình' }))
+    const request = () => new Request('http://localhost/api/social-listening/fetch', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ sources: ['rss_news'], runTriage: false }),
+    })
+    try {
+      const hourly = createFetchHandler(harness.runtime)(request(), '2026-12-18T04')
+      await new Promise(resolve => setTimeout(resolve, 10))
+      const manual = await harness.callRoute('/api/social-listening/fetch', { method: 'POST', body: { sources: ['rss_news'] } })
+      expect(manual.status).toBe(409)
+      expect((await hourly).status).toBe(200)
+      const repeated = await createFetchHandler(harness.runtime)(request(), '2026-12-18T04')
+      expect(await repeated.json()).toMatchObject({ ok: true, data: { skipped: true } })
+      expect((await harness.callRoute('/api/social-listening/fetch', { method: 'POST', body: { sources: ['rss_news'] } })).status).toBe(200)
+      const abort = new AbortController()
+      const interrupted = harness.callRoute('/api/social-listening/fetch', { method: 'POST', body: { sources: ['rss_news'] }, signal: abort.signal })
+      await new Promise(resolve => setTimeout(resolve, 10))
+      abort.abort()
+      expect((await interrupted).status).toBe(499)
+      expect((await harness.callRoute('/api/social-listening/fetch', { method: 'POST', body: { sources: ['rss_news'] } })).status).toBe(409)
+    } finally {
+      if (previous === undefined) delete process.env.GCP_ACCESS_TOKEN; else process.env.GCP_ACCESS_TOKEN = previous
+      await harness.dispose()
+      await harness.storage.close()
+    }
+  })
+
+  it('runs the real timer, keeps hourly markers across restart, and runs the next hour', async () => {
+    const previous = process.env.GCP_ACCESS_TOKEN
+    process.env.GCP_ACCESS_TOKEN = 'test-token'
+    const objects = new Map<string, string>()
+    let next = 0
+    const mock: typeof fetch = async (input, init) => {
+      const url = new URL(String(input))
+      if (init?.method === 'POST') {
+        const name = url.searchParams.get('name')!
+        if (objects.has(name)) return new Response('', { status: 412 })
+        const generation = String(++next)
+        objects.set(name, generation)
+        return Response.json({ generation })
+      }
+      const name = decodeURIComponent(url.pathname.split('/o/')[1]!)
+      if (objects.get(name) !== url.searchParams.get('ifGenerationMatch')) return new Response('', { status: 412 })
+      objects.delete(name)
+      return new Response(null, { status: 204 })
+    }
+    const harness = await createTestHarness({ scanCloud: true })
+    const fetchSpy = vi.spyOn(harness.runtime.adapters.rss_news, 'fetch')
+    let current = new Date('2026-12-18T04:00:00Z')
+    let dispose: (() => void) | undefined
+    const runtime: ListeningRuntime = {
+      ...harness.runtime,
+      actionEngine: undefined,
+      scanCoordinator: new ScanCoordinator('bucket', mock),
+      ctx: { ...harness.runtime.ctx, effect(callback: () => () => void) { dispose = callback() } } as Context,
+    }
+    const waitUntil = async (predicate: () => boolean) => {
+      for (let n = 0; n < 100 && !predicate(); n++) await new Promise(resolve => setTimeout(resolve, 10))
+      expect(predicate()).toBe(true)
+    }
+    try {
+      startHourlyScan(runtime, { now: () => current, intervalMs: 10 })
+      await waitUntil(() => objects.has('social-listening/scan-hours/2026-12-18T04.json') && !objects.has('social-listening/scan-lock.json'))
+      expect(fetchSpy).toHaveBeenCalledTimes(1)
+      dispose?.()
+      startHourlyScan(runtime, { now: () => current, intervalMs: 10 })
+      await new Promise(resolve => setTimeout(resolve, 60))
+      expect(fetchSpy).toHaveBeenCalledTimes(1)
+      current = new Date('2026-12-18T05:00:00Z')
+      await waitUntil(() => objects.has('social-listening/scan-hours/2026-12-18T05.json') && !objects.has('social-listening/scan-lock.json'))
+      expect(fetchSpy).toHaveBeenCalledTimes(2)
+    } finally {
+      dispose?.()
+      if (previous === undefined) delete process.env.GCP_ACCESS_TOKEN; else process.env.GCP_ACCESS_TOKEN = previous
+      await harness.dispose()
+      await harness.storage.close()
+    }
   })
 
   it('exercises happy paths for all 9 routes with cache-control: no-store', async () => {

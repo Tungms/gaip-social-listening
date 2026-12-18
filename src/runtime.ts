@@ -1,3 +1,4 @@
+import type { ScanCoordinator } from './scheduler/scan-coordinator.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type { MentionSourceAdapter } from './adapters/types.ts'
 import type { ActionEngine } from './ai/action-engine.ts'
@@ -22,5 +23,6 @@ export interface ListeningRuntime {
   readonly storageStatus?: StorageBackendStatus
   readonly mentionsAsync?: AsyncMentionRepository
   readonly storage?: HybridStorageBundle
+  scanCoordinator?: ScanCoordinator
   enabledSources?: MentionSource[]
 }

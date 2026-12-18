@@ -16,7 +16,9 @@ import {
   type SystemPromptContextLike,
 } from './routing-prompt.ts'
 import type { ListeningRuntime } from './runtime.ts'
+import { startHourlyScan } from './scheduler/hourly-scan.ts'
 import { startBackgroundPoller } from './scheduler/poller.ts'
+import { ScanCoordinator } from './scheduler/scan-coordinator.ts'
 import { registerListeningSkills } from './skills-provider.ts'
 import { createHybridStorage } from './storage/hybrid-factory.ts'
 import { SqliteMentionRepository } from './storage/sqlite-repo.ts'
@@ -155,6 +157,8 @@ export async function apply(ctx: Context, config: PluginConfig): Promise<void> {
     storage,
     actionEngine,
     enabledSources: [...config.enabledSources],
+    scanCoordinator: process.env.PLUGIN_HUB_BUCKET
+      ? new ScanCoordinator(process.env.PLUGIN_HUB_BUCKET) : undefined,
     adapters: {
       rss_news: new RssNewsAdapter(),
       apify: new ApifyAdapter(ctx, config),
@@ -178,5 +182,6 @@ export async function apply(ctx: Context, config: PluginConfig): Promise<void> {
     registerSocialListeningRoutes(connCtx as unknown as ConnectionContextLike, runtime)
   })
 
-  startBackgroundPoller(runtime)
+  if (runtime.scanCoordinator) startHourlyScan(runtime)
+  else startBackgroundPoller(runtime)
 }
