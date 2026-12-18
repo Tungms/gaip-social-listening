@@ -515,7 +515,47 @@ interface AiActionResponse {
 type Config = PluginConfig;
 declare const name = "gaip-social-listening";
 declare const inject: readonly ["tools"];
-declare const Config: Schema<PluginConfig>;
+declare const Config: Schema<Schemastery.ObjectS<NoInfer<{
+  apifyTokenEnv: Schema<string, string, "defined">;
+  smccKeyEnv: Schema<string, string, "defined">;
+  socialheatKeyEnv: Schema<string, string, "defined">;
+  webhookUrlEnv: Schema<string, string, "defined">;
+  pollIntervalMinutes: Schema<number, number, "volatile-defined">;
+  enableBackgroundPoller: Schema<boolean, boolean, "volatile-defined">;
+  crisisNegativeThreshold: Schema<number, number, "defined">;
+  crisisSpikeMultiplier: Schema<number, number, "defined">;
+  enabledSources: Schema<MentionSource[], MentionSource[], "defined">;
+  apifyActorIds: Schema<string[], string[], "defined">;
+  smccBaseUrl: Schema<string, string, "defined">;
+  socialheatBaseUrl: Schema<string, string, "defined">;
+  dataDir: Schema<string, string, "defined">;
+  storageMode: Schema<StorageMode, StorageMode, "defined">;
+  gcpProjectId: Schema<string, string, "defined">;
+  gcpBigQueryDataset: Schema<string, string, "defined">;
+  gcpLocation: Schema<string, string, "defined">;
+  brandKeywords: Schema<string[], string[], "defined">;
+  brandLocations: Schema<string[], string[], "defined">;
+}>>, Schemastery.ObjectT<NoInfer<{
+  apifyTokenEnv: Schema<string, string, "defined">;
+  smccKeyEnv: Schema<string, string, "defined">;
+  socialheatKeyEnv: Schema<string, string, "defined">;
+  webhookUrlEnv: Schema<string, string, "defined">;
+  pollIntervalMinutes: Schema<number, number, "volatile-defined">;
+  enableBackgroundPoller: Schema<boolean, boolean, "volatile-defined">;
+  crisisNegativeThreshold: Schema<number, number, "defined">;
+  crisisSpikeMultiplier: Schema<number, number, "defined">;
+  enabledSources: Schema<MentionSource[], MentionSource[], "defined">;
+  apifyActorIds: Schema<string[], string[], "defined">;
+  smccBaseUrl: Schema<string, string, "defined">;
+  socialheatBaseUrl: Schema<string, string, "defined">;
+  dataDir: Schema<string, string, "defined">;
+  storageMode: Schema<StorageMode, StorageMode, "defined">;
+  gcpProjectId: Schema<string, string, "defined">;
+  gcpBigQueryDataset: Schema<string, string, "defined">;
+  gcpLocation: Schema<string, string, "defined">;
+  brandKeywords: Schema<string[], string[], "defined">;
+  brandLocations: Schema<string[], string[], "defined">;
+}>>, "plain">;
 declare function apply(ctx: Context, config: PluginConfig): Promise<void>;
 //#endregion
 export { type AiActionKind, type AiActionRequest, type AiActionResponse, type AlertHistoryRecord, type BackupBundle, type CaseChecklistItem, type CaseDraft, type CaseFlow, type CaseStatus, type CaseStep, type ChannelType, type ChecklistActionKind, type ChecklistActionOutput, Config, type CrisisLevel, type CrisisPackOutput, type IncidentCase, type LabelOverride, type MentionRecord, type MentionSource, type MentionWithOverride, type MetricSource, type OpportunityBriefOutput, type OverviewResponse, type PressDigestRecord, type PublisherTier, type RawMentionInput, type Sentiment, type SocialCareChannel, type SocialCareReplyOutput, type SocialCareTag, type SpreadRadarMention, type SpreadRadarResult, type SpreadRadarTrend, type StorageBackendStatus, type StorageMode, type WatchlistRecord, apply, inject, name };

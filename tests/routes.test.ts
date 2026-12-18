@@ -347,9 +347,10 @@ describe('Host API Routes (/api/social-listening/*)', () => {
     let dispose: (() => void) | undefined
     const runtime: ListeningRuntime = {
       ...harness.runtime,
+      config: { ...harness.runtime.config, enableBackgroundPoller: true },
       actionEngine: undefined,
       scanCoordinator: new ScanCoordinator('bucket', mock),
-      ctx: { ...harness.runtime.ctx, effect(callback: () => () => void) { dispose = callback() } } as Context,
+      ctx: Object.assign(Object.create(harness.runtime.ctx) as Context, { effect(callback: () => () => void) { dispose = callback() }, on() { return () => {} } }),
     }
     const waitUntil = async (predicate: () => boolean) => {
       for (let n = 0; n < 100 && !predicate(); n++) await new Promise(resolve => setTimeout(resolve, 10))

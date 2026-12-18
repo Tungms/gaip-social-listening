@@ -11,11 +11,20 @@ import type { ListeningRuntime } from '../runtime.ts'
 import { buildAlertDedupKey } from '../tools/send-alert.ts'
 import type { AlertChannel, AlertHistoryRecord, MentionSource } from '../types.ts'
 
+declare module '@deepseek-ai/cordis' {
+  interface Events {
+    'loader/volatile-update'(paths: readonly (readonly string[])[]): void
+  }
+}
+
 export interface PollerRunResult {
   fetched: number
   inserted: number
   preliminaryLevel: number
   alertSent: boolean
+  failedSources: MentionSource[]
+  skippedSources: MentionSource[]
+  warningSources: MentionSource[]
 }
 
 /**
@@ -26,9 +35,9 @@ export async function runPollerCycle(
   runtime: ListeningRuntime,
   signal: AbortSignal,
 ): Promise<PollerRunResult> {
-  const watchlists = runtime.watchlists.listWatchlists().filter(w => w.enabled)
+  const watchlists = (await (runtime.workflow ?? runtime.watchlists).listWatchlists()).filter(w => w.enabled)
   if (watchlists.length === 0) {
-    return { fetched: 0, inserted: 0, preliminaryLevel: 0, alertSent: false }
+    return { fetched: 0, inserted: 0, preliminaryLevel: 0, alertSent: false, failedSources: [], skippedSources: [], warningSources: [] }
   }
 
   const kwSet = new Set<string>()
@@ -41,6 +50,9 @@ export async function runPollerCycle(
   }
 
   const rawItems = []
+  const failedSources: MentionSource[] = []
+  const skippedSources: MentionSource[] = []
+  const warningSources: MentionSource[] = []
   for (const source of srcSet) {
     if (signal.aborted) break
     const adapter = runtime.adapters[source]
@@ -53,9 +65,15 @@ export async function runPollerCycle(
         limit: 50,
         signal,
       })
+      if (res.skipped) skippedSources.push(source)
+      if (res.warning) {
+        warningSources.push(source)
+        runtime.ctx.logger.warn(`gaip-social-listening automatic poll source ${source}: ${res.warning}`)
+      }
       rawItems.push(...res.items)
     } catch (error) {
       if (signal.aborted) throw error
+      failedSources.push(source)
       runtime.ctx.logger.warn(`gaip-social-listening poller adapter '${source}' failed:`, error)
     }
   }
@@ -63,18 +81,20 @@ export async function runPollerCycle(
   const now = new Date()
   const normalized = rawItems.map(item => normalizeMention(item, now))
   const window48h = computeClusterWindowStartIso(normalized, now)
-  assignEventClusters(normalized, runtime.repo.findRecentForClustering(window48h, 200))
-  const summary = runtime.repo.upsertMany(normalized)
+  signal.throwIfAborted()
+  const mentionRepo = runtime.mentionsAsync ?? runtime.repo
+  assignEventClusters(normalized, await mentionRepo.findRecentForClustering(window48h, 200))
+  const summary = await mentionRepo.upsertMany(normalized)
 
   // Evaluate spike & high-risk terms purely in code
   const currentFrom = toVietnamIso(new Date(now.getTime() - 6 * 3600 * 1000)).iso
   const currentTo = toVietnamIso(now).iso
   const baselineFrom = toVietnamIso(new Date(now.getTime() - 78 * 3600 * 1000)).iso
-  const currentCount = runtime.repo.countByPublishedWindow(currentFrom, currentTo)
-  const baselineTotal = runtime.repo.countByPublishedWindow(baselineFrom, currentFrom)
+  const currentCount = await mentionRepo.countByPublishedWindow(currentFrom, currentTo)
+  const baselineTotal = await mentionRepo.countByPublishedWindow(baselineFrom, currentFrom)
   const baselineWindowAvg = baselineTotal / 12
 
-  const recentQuery = runtime.repo.query({
+  const recentQuery = await mentionRepo.query({
     dateFrom: toVietnamIso(new Date(now.getTime() - 24 * 3600 * 1000)).date,
     dateTo: toVietnamIso(now).date,
     limit: 100,
@@ -110,7 +130,7 @@ export async function runPollerCycle(
     const vn = toVietnamIso(now)
     const clusterId = `poller-${createHash('sha256').update(`${vn.date}:${metrics.preliminaryLevel}`).digest('hex').slice(0, 8)}`
     const dedupKey = buildAlertDedupKey(clusterId, metrics.preliminaryLevel, vn.date)
-    if (!runtime.watchlists.findAlertByDedupKey(dedupKey)) {
+    if (!await (runtime.workflow ?? runtime.watchlists).findAlertByDedupKey(dedupKey)) {
       const title = `Phát hiện biến động dư luận bất thường (Cấp ${metrics.preliminaryLevel})`
       const summaryText = metrics.reasons.join(' ')
       const webhookUrl = await resolveCredentialRef(runtime.ctx, credentialRef(runtime.config.webhookUrlEnv))
@@ -151,7 +171,7 @@ export async function runPollerCycle(
         dedupKey,
         mentionIds: normalized.slice(0, 5).map(m => m.id),
       }
-      await runtime.watchlists.recordAlert(alert)
+      await (runtime.workflow ?? runtime.watchlists).recordAlert(alert)
       alertSent = true
     }
   }
@@ -161,6 +181,9 @@ export async function runPollerCycle(
     inserted: summary.inserted,
     preliminaryLevel: metrics.preliminaryLevel,
     alertSent,
+    failedSources,
+    skippedSources,
+    warningSources,
   }
 }
 
@@ -169,33 +192,52 @@ export async function runPollerCycle(
  * aborts and clears its interval when the plugin unloads.
  */
 export function startBackgroundPoller(runtime: ListeningRuntime): void {
-  if (!runtime.config.enableBackgroundPoller) return
+  const value = <T>(field: T | { get(): T }): T =>
+    typeof field === 'object' && field !== null && 'get' in field ? field.get() : field
 
-  const intervalMs = Math.max(1, runtime.config.pollIntervalMinutes) * 60 * 1000
   runtime.ctx.effect(() => {
-    const controller = new AbortController()
+    let timer: ReturnType<typeof setInterval> | undefined
+    let controller = new AbortController()
     let running = false
+    let enabled: boolean | undefined
+    let minutes: number | undefined
 
-    const tick = (): void => {
-      if (running || controller.signal.aborted) return
-      running = true
-      void runPollerCycle(runtime, controller.signal)
-        .catch(error => {
-          if (!controller.signal.aborted) {
-            runtime.ctx.logger.warn('gaip-social-listening poller error:', error)
-          }
-        })
-        .finally(() => {
-          running = false
-        })
+    const configure = (): void => {
+      const nextEnabled = value(runtime.config.enableBackgroundPoller)
+      const nextMinutes = value(runtime.config.pollIntervalMinutes)
+      if (nextEnabled === enabled && nextMinutes === minutes) return
+      if (timer) clearInterval(timer)
+      controller.abort()
+      controller = new AbortController()
+      enabled = nextEnabled
+      minutes = nextMinutes
+      if (!enabled) return
+      const activeController = controller
+      const tick = (): void => {
+        if (running || activeController.signal.aborted) return
+        running = true
+        runtime.ctx.logger.info(`gaip-social-listening automatic poll started intervalMinutes=${nextMinutes}`)
+        void runPollerCycle(runtime, activeController.signal)
+          .then(result => {
+            if (!activeController.signal.aborted) {
+              runtime.ctx.logger.info(`gaip-social-listening automatic poll completed fetched=${result.fetched} inserted=${result.inserted} preliminaryLevel=${result.preliminaryLevel} alertSent=${result.alertSent} failedSources=${result.failedSources.join(',') || 'none'} skippedSources=${result.skippedSources.join(',') || 'none'} warningSources=${result.warningSources.join(',') || 'none'}`)
+            }
+          })
+          .catch(error => {
+            if (!activeController.signal.aborted) runtime.ctx.logger.warn('gaip-social-listening automatic poll failed:', error)
+          })
+          .finally(() => { running = false })
+      }
+      timer = setInterval(tick, nextMinutes * 60 * 1000)
+      if (typeof timer.unref === 'function') timer.unref()
     }
 
-    const timer = setInterval(tick, intervalMs)
-    if (typeof timer.unref === 'function') timer.unref()
-
+    configure()
+    const off = runtime.ctx.on('loader/volatile-update', configure)
     return () => {
+      off()
       controller.abort()
-      clearInterval(timer)
+      if (timer) clearInterval(timer)
     }
   }, 'gaip-social-listening: background poller')
 }

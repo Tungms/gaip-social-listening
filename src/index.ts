@@ -70,13 +70,13 @@ export const name = 'gaip-social-listening'
 
 export const inject = ['tools'] as const
 
-export const Config: Schema<PluginConfig> = Schema.object({
+export const Config = Schema.object({
   apifyTokenEnv: Schema.string().default('APIFY_API_TOKEN'),
   smccKeyEnv: Schema.string().default('SMCC_API_KEY'),
   socialheatKeyEnv: Schema.string().default('SOCIALHEAT_API_KEY'),
   webhookUrlEnv: Schema.string().default('CRISIS_WEBHOOK_URL'),
-  pollIntervalMinutes: Schema.number().min(1).max(1440).default(15),
-  enableBackgroundPoller: Schema.boolean().default(false),
+  pollIntervalMinutes: Schema.number().min(1).max(1440).default(15).volatile(),
+  enableBackgroundPoller: Schema.boolean().default(false).volatile(),
   crisisNegativeThreshold: Schema.number().min(0).max(1).default(0.35),
   crisisSpikeMultiplier: Schema.number().min(1).max(20).default(2.5),
   enabledSources: Schema.array(

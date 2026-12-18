@@ -1,5 +1,5 @@
 import type { ScanCoordinator } from './scheduler/scan-coordinator.ts'
-import type { Context } from '@deepseek-ai/cordis'
+import type { Context, Volatile } from '@deepseek-ai/cordis'
 import type { MentionSourceAdapter } from './adapters/types.ts'
 import type { ActionEngine } from './ai/action-engine.ts'
 import type { HybridStorageBundle } from './storage/hybrid-factory.ts'
@@ -13,7 +13,10 @@ import type { MentionSource, PluginConfig, StorageBackendStatus } from './types.
 
 export interface ListeningRuntime {
   readonly ctx: Context
-  readonly config: PluginConfig
+  readonly config: Omit<PluginConfig, 'pollIntervalMinutes' | 'enableBackgroundPoller'> & {
+    pollIntervalMinutes: number | Volatile<number>
+    enableBackgroundPoller: boolean | Volatile<boolean>
+  }
   readonly repo: MentionRepository
   readonly watchlists: WatchlistStore
   readonly adapters: Readonly<Record<MentionSource, MentionSourceAdapter>>
