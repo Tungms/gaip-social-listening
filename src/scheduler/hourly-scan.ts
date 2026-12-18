@@ -12,23 +12,25 @@ export function startHourlyScan(runtime: ListeningRuntime, options: { now?: () =
     let enabled: boolean | undefined
     let minutes: number | undefined
     let running = false
-    let lastHour = ''
+    let lastSlot = ''
     const tick = async (active: AbortController): Promise<void> => {
       if (running || active.signal.aborted) return
       running = true
       try {
-        const hour = (options.now?.() ?? new Date()).toISOString().slice(0, 13)
-        if (hour === lastHour) return
-        console.info(`Quét tin tự động bắt đầu: giờ ${hour}, chu kỳ ${minutes} phút`)
+        const intervalMs = (minutes ?? 1) * 60_000
+        const timestamp = (options.now?.() ?? new Date()).getTime()
+        const slot = `${minutes}m-${new Date(Math.floor(timestamp / intervalMs) * intervalMs).toISOString()}`
+        if (slot === lastSlot) return
+        console.info(`Quét tin tự động bắt đầu: mốc ${slot}, chu kỳ ${minutes} phút`)
         const request = new Request('http://localhost/api/social-listening/fetch', {
           method: 'POST', headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ sinceHours: 6, runTriage: false }), signal: active.signal,
         })
-        const response = await createFetchHandler(runtime)(request, hour)
+        const response = await createFetchHandler(runtime)(request, slot)
         if (!response.ok) console.warn(`Quét tin tự động thất bại: HTTP ${response.status} ${await response.text()}`)
         else {
-          lastHour = hour
-          console.info(`Quét tin tự động giờ ${hour}: ${await response.text()}`)
+          lastSlot = slot
+          console.info(`Quét tin tự động mốc ${slot}: ${await response.text()}`)
         }
       } catch (error) {
         if (!active.signal.aborted) console.error('Quét tin tự động thất bại:', error)

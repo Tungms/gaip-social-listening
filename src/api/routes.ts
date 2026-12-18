@@ -860,7 +860,7 @@ function buildWebhookPayload(
 // ---------------------------------------------------------------------------
 
 export function createFetchHandler(runtime: ListeningRuntime) {
-  return async (req: Request, hour?: string): Promise<Response> => {
+  return async (req: Request, slot?: string): Promise<Response> => {
     const bodyRes = await readJsonBody(req)
     if (!bodyRes.ok) return bodyRes.response
 
@@ -880,7 +880,7 @@ export function createFetchHandler(runtime: ListeningRuntime) {
           safeRelease = true
           return jsonError(503, 'STORAGE_UNAVAILABLE', 'Kho BigQuery chưa sẵn sàng để quét tin.')
         }
-        if (hour && !(await runtime.scanCoordinator.claimHour(hour))) {
+        if (slot && !(await runtime.scanCoordinator.claimSlot(slot))) {
           safeRelease = true
           return jsonOk({ skipped: true })
         }

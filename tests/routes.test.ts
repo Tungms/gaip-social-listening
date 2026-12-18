@@ -322,7 +322,7 @@ describe('Host API Routes (/api/social-listening/*)', () => {
     }
   })
 
-  it('runs the real timer, keeps hourly markers across restart, and runs the next hour', async () => {
+  it('runs the real timer, keeps slot markers across restart, and runs the next slot', async () => {
     const previous = process.env.GCP_ACCESS_TOKEN
     process.env.GCP_ACCESS_TOKEN = 'test-token'
     const objects = new Map<string, string>()
@@ -347,7 +347,7 @@ describe('Host API Routes (/api/social-listening/*)', () => {
     let dispose: (() => void) | undefined
     const runtime: ListeningRuntime = {
       ...harness.runtime,
-      config: { ...harness.runtime.config, enableBackgroundPoller: true },
+      config: { ...harness.runtime.config, enableBackgroundPoller: true, pollIntervalMinutes: 5 },
       actionEngine: undefined,
       scanCoordinator: new ScanCoordinator('bucket', mock),
       ctx: Object.assign(Object.create(harness.runtime.ctx) as Context, { effect(callback: () => () => void) { dispose = callback() }, on() { return () => {} } }),
@@ -358,14 +358,14 @@ describe('Host API Routes (/api/social-listening/*)', () => {
     }
     try {
       startHourlyScan(runtime, { now: () => current, intervalMs: 10 })
-      await waitUntil(() => objects.has('social-listening/scan-hours/2026-12-18T04.json') && !objects.has('social-listening/scan-lock.json'))
+      await waitUntil(() => objects.has('social-listening/scan-slots/5m-2026-12-18T04:00:00.000Z.json') && !objects.has('social-listening/scan-lock.json'))
       expect(fetchSpy).toHaveBeenCalledTimes(1)
       dispose?.()
       startHourlyScan(runtime, { now: () => current, intervalMs: 10 })
       await new Promise(resolve => setTimeout(resolve, 60))
       expect(fetchSpy).toHaveBeenCalledTimes(1)
-      current = new Date('2026-12-18T05:00:00Z')
-      await waitUntil(() => objects.has('social-listening/scan-hours/2026-12-18T05.json') && !objects.has('social-listening/scan-lock.json'))
+      current = new Date('2026-12-18T04:05:00Z')
+      await waitUntil(() => objects.has('social-listening/scan-slots/5m-2026-12-18T04:05:00.000Z.json') && !objects.has('social-listening/scan-lock.json'))
       expect(fetchSpy).toHaveBeenCalledTimes(2)
     } finally {
       dispose?.()

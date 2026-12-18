@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { hostname } from 'node:os'
 import { AccessTokenProvider } from '../storage/gcp-auth.ts'
 
-/** Coordinates scan ownership and completed hourly slots in GCS. */
+/** Coordinates scan ownership and claimed scan slots in GCS. */
 export class ScanCoordinator {
   private readonly tokens = new AccessTokenProvider()
   constructor(private readonly bucket: string, private readonly fetchImpl: typeof fetch = fetch) {}
@@ -34,8 +34,8 @@ export class ScanCoordinator {
     })
   }
 
-  async claimHour(hour: string): Promise<boolean> {
-    return (await this.create(`social-listening/scan-hours/${hour}.json`, { hour, claimedAt: new Date().toISOString() })) !== null
+  async claimSlot(slot: string): Promise<boolean> {
+    return (await this.create(`social-listening/scan-slots/${slot}.json`, { slot, claimedAt: new Date().toISOString() })) !== null
   }
 
   async release(generation: string): Promise<void> {

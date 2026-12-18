@@ -5,7 +5,7 @@ const original = process.env.GCP_ACCESS_TOKEN
 afterEach(() => { if (original === undefined) delete process.env.GCP_ACCESS_TOKEN; else process.env.GCP_ACCESS_TOKEN = original })
 
 describe('scan coordination', () => {
-  it('excludes other instances and only releases the matching generation; hour claims survive new instances', async () => {
+  it('excludes other instances and only releases the matching generation; slot claims survive new instances', async () => {
     process.env.GCP_ACCESS_TOKEN = 'test-token'
     const objects = new Map<string, string>()
     let next = 0
@@ -30,10 +30,10 @@ describe('scan coordination', () => {
     expect(other).toBeNull()
     await expect(second.release('999')).rejects.toThrow()
     expect(await second.acquire()).toBeNull()
-    expect(await first.claimHour('2026-12-18T04')).toBe(true)
+    expect(await first.claimSlot('5m-2026-12-18T04:00:00.000Z')).toBe(true)
     await first.release(owner!)
-    expect(await second.claimHour('2026-12-18T04')).toBe(false)
-    expect(await second.claimHour('2026-12-18T05')).toBe(true)
+    expect(await second.claimSlot('5m-2026-12-18T04:00:00.000Z')).toBe(false)
+    expect(await second.claimSlot('5m-2026-12-18T04:05:00.000Z')).toBe(true)
     expect(await second.acquire()).toBeTruthy()
   })
 })
