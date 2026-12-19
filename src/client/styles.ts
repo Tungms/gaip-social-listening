@@ -1723,7 +1723,8 @@ html[data-sg-style-dark] .gaip-sl-root,
 .gaip-sl-catalog-row { display: flex; width: 100%; align-items: center; gap: 12px; padding: 12px; border: 0; border-bottom: 1px solid var(--sl-border-strong); background: transparent; color: inherit; text-align: left; cursor: pointer; }
 .gaip-sl-catalog-row:last-child { border-bottom: 0; }
 .gaip-sl-catalog-row:hover { background: var(--sl-surface-hover); }
-.gaip-sl-catalog-logo { width: 24px; height: 24px; flex: none; fill: currentColor; }
+.gaip-sl-catalog-logo { width: 24px; height: 24px; flex: none; box-sizing: border-box; padding: 2px; border-radius: 5px; background: #fbfaf7; }
+svg.gaip-sl-catalog-logo { color: #303030; }
 .gaip-sl-catalog-row-text { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 4px; overflow-wrap: anywhere; }
 .gaip-sl-catalog-count { white-space: nowrap; }
 @media (max-width: 640px) { .gaip-sl-catalog-layout { grid-template-columns: minmax(0, 1fr); gap: 12px; } .gaip-sl-catalog-groups { flex-direction: row; flex-wrap: wrap; } .gaip-sl-catalog-row { flex-wrap: wrap; } }

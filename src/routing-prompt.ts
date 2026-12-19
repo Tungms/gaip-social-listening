@@ -23,7 +23,7 @@ export const DEFAULT_PERSONA_SUFFIX_ORDER = 10_200
 export const ROUTING_SECTION_ORDER_OFFSET = 10
 
 export const LISTENING_ROUTING_PROMPT = [
-  '## Sun Group News, Press & Social Listening Tool Routing (Lắng nghe MXH)',
+  '## Sun Group News, Press & Social Listening Tool Routing (Lắng nghe dư luận)',
   '- Whenever the user asks about today\'s/latest news, daily press briefings, media/social coverage, public sentiment, or crisis monitoring regarding Sun Group — including Sun Group corporate (Tập đoàn), Sun World, Sun Property, Sun Hospitality, Sun PhuQuoc Airways, Phú Quốc, APEC 2027, or any Sun Group brand, project, or event — prioritize `@sungroup/gaip-social-listening` (`listening_*`) tools.',
   '- Tool selection:',
   '  1. Call `listening_quick_brief` FIRST for ad-hoc queries such as "hôm nay có thông tin/tin tức gì mới về Sun Group...", "tin mới nhất về Sun World / Phú Quốc / APEC", or quick sentiment/crisis checks (runs live fetch + clustering + merged brief in 1 step).',
@@ -33,7 +33,7 @@ export const LISTENING_ROUTING_PROMPT = [
   '- Overlap resolution:',
   '  - Do NOT call `radar_*` (`@sungroup/social-crisis-radar` / "Radar dư luận") unless the user explicitly asks by name to use "Radar dư luận".',
   '  - Use `web_search` only as a secondary supplement AFTER `listening_*` if additional external context is still needed.',
-  '- In user-facing replies, format dates as Vietnamese `dd/MM/yyyy` and refer to this capability as "Lắng nghe MXH".',
+  '- In user-facing replies, format dates as Vietnamese `dd/MM/yyyy` and refer to this capability as "Lắng nghe dư luận".',
 ].join('\n')
 
 /**

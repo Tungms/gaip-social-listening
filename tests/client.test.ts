@@ -333,7 +333,7 @@ describe('lib/client.js bundle & slot registration tests', () => {
     expect(navSlot).toBeDefined()
     expect(navSlot!.order).toBe(26)
     expect(typeof navSlot!.label).toBe('function')
-    expect((navSlot!.label as () => string)()).toBe('Lắng nghe MXH')
+    expect((navSlot!.label as () => string)()).toBe('Lắng nghe dư luận')
     expect(registered.find((r) => r.name === 'sidebar.panellist.trailing')).toBeUndefined()
     expect(
       registered.find((r) => r.name === 'shell.overlay' && r.id === 'social-listening.crisis-toast'),

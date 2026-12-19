@@ -191,7 +191,7 @@ export function buildContentExcerpt(
 function buildMentionChatPrompt(m: MentionWithOverride): string {
   const safeUrl = safeHttpUrl(m.url)
   return [
-    `Phân tích bài viết từ kho Lắng nghe MXH & Báo chí: "${safeText(m.title)}"`,
+    `Phân tích bài viết từ kho Lắng nghe dư luận: "${safeText(m.title)}"`,
     `- Kênh: ${m.channelType === 'press' ? 'Báo chí' : 'Mạng xã hội'} | Nguồn: ${safeText(m.publisher)} (Tier ${m.publisherTier}) | Ngày đăng: ${safeText(m.publishedDate)}`,
     `- Cấp độ: ${CRISIS_BADGE[m.crisisLevel].label} | Sắc thái: ${SENTIMENT_BADGE[m.sentiment ?? 'pending'].label}`,
     safeUrl ? `- Liên kết gốc: ${safeUrl}` : '',

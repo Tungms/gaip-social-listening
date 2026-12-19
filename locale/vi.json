@@ -1,11 +1,11 @@
 {
   "meta": {
-    "title": "Trung tâm Lắng nghe Mạng xã hội & Báo chí",
+    "title": "Lắng nghe dư luận",
     "description": "Tổng hợp, lọc nhiễu, báo cáo và cảnh báo dư luận Sun Group (toàn Tập đoàn, Phú Quốc & APEC): 3 tab trực quan, bản tin nhanh 1 bước, khung xem nhanh cụm sự vụ và báo cáo lãnh đạo theo ngày trên GenAI Platform.",
     "detail": "docs/DETAIL.md"
   },
   "nav": {
-    "title": "Lắng nghe MXH"
+    "title": "Lắng nghe dư luận"
   },
   "tabs": {
     "overview": "Tổng quan & Luồng tin",

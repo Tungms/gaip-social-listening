@@ -85,7 +85,7 @@ export function createQuickBriefTool(runtime: ListeningRuntime): ToolDefinition 
   return defineTool({
     name: 'listening_quick_brief',
     description:
-      'Quét tin nóng trực tiếp và tổng hợp bản tin nhanh 1 bước cho Sun Group (Tập đoàn Sun Group, Sun World, Sun Property, Sun Hospitality, Sun PhuQuoc Airways, Phú Quốc, APEC 2027 và các thương hiệu/dự án trực thuộc). GỌI CÔNG CỤ NÀY ĐẦU TIÊN cho các câu hỏi như "hôm nay có thông tin/tin tức gì mới về Sun Group", "điểm báo nhanh hôm nay", "tình hình dư luận / báo chí / mạng xã hội". Tự động quét tin mới, khử trùng URL, gom cụm sự kiện, lưu vào kho dữ liệu Lắng nghe MXH và trả về ngay thống kê sắc thái, cảnh báo khủng hoảng Cấp 2–3 cùng các cụm tin nổi bật kèm ngày đăng gốc (+07:00) và link.',
+      'Quét tin nóng trực tiếp và tổng hợp bản tin nhanh 1 bước cho Sun Group (Tập đoàn Sun Group, Sun World, Sun Property, Sun Hospitality, Sun PhuQuoc Airways, Phú Quốc, APEC 2027 và các thương hiệu/dự án trực thuộc). GỌI CÔNG CỤ NÀY ĐẦU TIÊN cho các câu hỏi như "hôm nay có thông tin/tin tức gì mới về Sun Group", "điểm báo nhanh hôm nay", "tình hình dư luận / báo chí / mạng xã hội". Tự động quét tin mới, khử trùng URL, gom cụm sự kiện, lưu vào kho dữ liệu Lắng nghe dư luận và trả về ngay thống kê sắc thái, cảnh báo khủng hoảng Cấp 2–3 cùng các cụm tin nổi bật kèm ngày đăng gốc (+07:00) và link.',
     environment: 'independent',
     timeoutMs: 60_000,
     parameters: {
@@ -122,7 +122,7 @@ export function createQuickBriefTool(runtime: ListeningRuntime): ToolDefinition 
       refresh: {
         type: 'boolean',
         description:
-          'Có chạy quét tin trực tiếp trước khi tổng hợp hay không (mặc định true; đặt false để chỉ tóm tắt nhanh từ kho dữ liệu Lắng nghe MXH).',
+          'Có chạy quét tin trực tiếp trước khi tổng hợp hay không (mặc định true; đặt false để chỉ tóm tắt nhanh từ kho dữ liệu Lắng nghe dư luận).',
       },
     },
     output: {
@@ -235,7 +235,7 @@ export function createQuickBriefTool(runtime: ListeningRuntime): ToolDefinition 
           (sc.keywords.length > 0 ? sc.keywords.slice(0, 3).join(', ') : 'toàn bộ watchlist')
 
         const lines: string[] = [
-          `BẢN TIN NHANH LẮNG NGHE MXH — ${label} (${sc.sinceHours}h gần nhất: ${sc.dateFrom} → ${sc.dateTo})`,
+          `BẢN TIN NHANH LẮNG NGHE DƯ LUẬN — ${label} (${sc.sinceHours}h gần nhất: ${sc.dateFrom} → ${sc.dateTo})`,
         ]
 
         if (sc.refreshed) {
@@ -244,7 +244,7 @@ export function createQuickBriefTool(runtime: ListeningRuntime): ToolDefinition 
           )
         } else {
           lines.push(
-            `Đọc nhanh từ kho dữ liệu Lắng nghe MXH (refresh=false). Khớp bộ lọc: ${s.totalMatched} bài (${s.clusterCount} cụm sự kiện | Báo chí: ${s.pressCount}, MXH: ${s.socialCount}).`,
+            `Đọc nhanh từ kho dữ liệu Lắng nghe dư luận (refresh=false). Khớp bộ lọc: ${s.totalMatched} bài (${s.clusterCount} cụm sự kiện | Báo chí: ${s.pressCount}, MXH: ${s.socialCount}).`,
           )
         }
 

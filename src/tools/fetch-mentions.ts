@@ -7,7 +7,7 @@ export function createFetchMentionsTool(runtime: ListeningRuntime): ToolDefiniti
   return defineTool({
     name: 'listening_fetch_mentions',
     description:
-      'Thu thập tin bài mới về Sun Group (Tập đoàn Sun Group, Sun World, Sun Property, Sun Hospitality, Sun PhuQuoc Airways, Phú Quốc, APEC 2027) từ báo chí VN (RSS/Google News) và các nguồn MXH đã bật (Apify/SMCC/SocialHeat), chuẩn hóa ngày đăng gốc (+07:00), khử trùng URL, gom cụm sự kiện 48h và lưu vào kho dữ liệu Lắng nghe MXH. Dùng khi cần quy trình thu thập + lọc ngữ nghĩa nhiều bước; với câu hỏi nhanh "hôm nay có thông tin/tin tức gì mới về Sun Group", ưu tiên gọi listening_quick_brief.',
+      'Thu thập tin bài mới về Sun Group (Tập đoàn Sun Group, Sun World, Sun Property, Sun Hospitality, Sun PhuQuoc Airways, Phú Quốc, APEC 2027) từ báo chí VN (RSS/Google News) và các nguồn MXH đã bật (Apify/SMCC/SocialHeat), chuẩn hóa ngày đăng gốc (+07:00), khử trùng URL, gom cụm sự kiện 48h và lưu vào kho dữ liệu Lắng nghe dư luận. Dùng khi cần quy trình thu thập + lọc ngữ nghĩa nhiều bước; với câu hỏi nhanh "hôm nay có thông tin/tin tức gì mới về Sun Group", ưu tiên gọi listening_quick_brief.',
     environment: 'independent',
     timeoutMs: 60_000,
     parameters: {

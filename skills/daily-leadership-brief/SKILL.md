@@ -1,6 +1,6 @@
 ---
 name: daily-leadership-brief
-description: Quy trình tổng hợp điểm báo và Báo cáo báo chí lãnh đạo theo ngày đăng gốc (đọc trong 2 phút) cho Sun Group (toàn Tập đoàn, Sun World, Sun Property, Sun Hospitality, Sun PhuQuoc Airways, Phú Quốc & APEC 2027), đảm bảo số liệu từ kho dữ liệu Lắng nghe MXH chính xác 100%, minh bạch nguồn chỉ số và điểm nóng cần lưu ý cùng đề xuất hành động.
+description: Quy trình tổng hợp điểm báo và Báo cáo báo chí lãnh đạo theo ngày đăng gốc (đọc trong 2 phút) cho Sun Group (toàn Tập đoàn, Sun World, Sun Property, Sun Hospitality, Sun PhuQuoc Airways, Phú Quốc & APEC 2027), đảm bảo số liệu từ kho dữ liệu Lắng nghe dư luận chính xác 100%, minh bạch nguồn chỉ số và điểm nóng cần lưu ý cùng đề xuất hành động.
 ---
 
 # Quy trình Tổng hợp Báo cáo Báo chí Lãnh đạo theo Ngày (Sun Group, Phú Quốc & APEC)
@@ -12,7 +12,7 @@ Sử dụng quy trình này khi người dùng yêu cầu tổng hợp báo cáo
 ## 1. Quy trình bắt buộc (Không bỏ bước)
 
 1. Gọi `listening_fetch_mentions` (hoặc `listening_quick_brief` với `refresh: true`) để cập nhật tin bài mới nhất cho khoảng thời gian và phạm vi yêu cầu (ví dụ `watchlistId: "sun-group"`, `"phu-quoc"`, `"apec-phu-quoc"`, hoặc bỏ trống để quét toàn bộ watchlist đang bật; 24h–48h cho báo cáo ngày, 168h cho báo cáo 7 ngày).
-2. Nếu có bài `pending`, áp dụng tiêu chí của skill `social-crisis-triage` để chấm điểm ngữ nghĩa và gọi `listening_save_analysis` lưu vào kho dữ liệu Lắng nghe MXH.
+2. Nếu có bài `pending`, áp dụng tiêu chí của skill `social-crisis-triage` để chấm điểm ngữ nghĩa và gọi `listening_save_analysis` lưu vào kho dữ liệu Lắng nghe dư luận.
 3. Gọi `listening_daily_press_report` với đúng `dateFrom` và `dateTo` (định dạng `YYYY-MM-DD`, múi giờ `Asia/Ho_Chi_Minh`) và `watchlistId` nếu người dùng lọc theo phạm vi cụ thể.
    - Mọi số đếm trong báo cáo PHẢI lấy đúng từ kết quả truy vấn của `listening_daily_press_report` (tập `is_relevant = 1 AND is_old_recycled = 0`), tuyệt đối không tự ước lượng hay cộng tay sai lệch.
    - Kiểm tra trường `dateUncertainExcluded`: nếu `dateUncertainExcluded > 0`, ghi chú rõ trong báo cáo số bài chưa xác định được ngày đăng gốc đã bị loại khỏi bảng thống kê theo ngày.
