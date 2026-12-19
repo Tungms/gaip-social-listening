@@ -29,6 +29,7 @@ import {
   toVietnamIso,
 } from '../pipeline/normalize.ts'
 import type { ListeningRuntime } from '../runtime.ts'
+import { runPollerCycle } from '../scheduler/poller.ts'
 import { buildDailyPressReportFromMentions } from '../storage/bigquery-repo.ts'
 import { applyOverride } from '../storage/hybrid-factory.ts'
 import type { DailyPressReport, WorkflowStateStore } from '../storage/repository.ts'
@@ -859,6 +860,234 @@ function buildWebhookPayload(
 // Route Handlers Factory
 // ---------------------------------------------------------------------------
 
+export function createFetchHandler(runtime: ListeningRuntime) {
+  return async (req: Request, slot?: string): Promise<Response> => {
+    const bodyRes = await readJsonBody(req)
+    if (!bodyRes.ok) return bodyRes.response
+
+    const parsed = fetchRequestSchema.safeParse(bodyRes.value)
+    if (!parsed.success) {
+      return jsonError(400, 'INVALID_INPUT', 'Tham số quét tin không hợp lệ.', formatZodIssues(parsed.error))
+    }
+
+    const args = parsed.data
+    let generation: string | null = null
+    let safeRelease = false
+    try {
+      if (runtime.scanCoordinator) {
+        generation = await runtime.scanCoordinator.acquire()
+        if (!generation) return jsonError(409, 'SCAN_BUSY', 'Một lượt quét khác đang chạy hoặc khóa cần được kiểm tra.')
+        if (runtime.storageStatus && runtime.storageStatus.mentionsBackend !== 'bigquery') {
+          safeRelease = true
+          return jsonError(503, 'STORAGE_UNAVAILABLE', 'Kho BigQuery chưa sẵn sàng để quét tin.')
+        }
+        if (slot && !(await runtime.scanCoordinator.claimSlot(slot))) {
+          safeRelease = true
+          return jsonOk({ skipped: true })
+        }
+        if (slot) {
+          const result = await runPollerCycle(runtime, req.signal)
+          safeRelease = result.failedSources.length === 0
+          return jsonOk(result)
+        }
+      }
+      const sinceHours = args.sinceHours ?? 48
+      const defaultLimit = sinceHours >= 168 ? 100 : 50
+      const limit = args.limit ?? defaultLimit
+
+      const allWatchlists = runtime.workflow
+        ? await runtime.workflow.listWatchlists()
+        : runtime.watchlists.listWatchlists()
+
+      let keywords = args.keywords ? dedupeStrings(args.keywords) : []
+      let excludeKeywords: string[] = []
+      let targetSources: MentionSource[] = []
+
+      if (args.watchlistId) {
+        const wl = allWatchlists.find((w) => w.id === args.watchlistId)
+        if (!wl) {
+          safeRelease = true
+          return jsonError(404, 'NOT_FOUND', `Không tìm thấy Watchlist '${args.watchlistId}'.`)
+        }
+        if (keywords.length === 0) keywords = [...wl.keywords]
+        excludeKeywords = [...wl.excludeKeywords]
+        targetSources = [...wl.sources]
+      } else if (keywords.length === 0) {
+        const enabled = allWatchlists.filter((w) => w.enabled)
+        const kwSet = new Set<string>()
+        const exSet = new Set<string>()
+        const srcSet = new Set<MentionSource>()
+        for (const wl of enabled) {
+          for (const k of wl.keywords) kwSet.add(k)
+          for (const e of wl.excludeKeywords) exSet.add(e)
+          for (const s of wl.sources) srcSet.add(s)
+        }
+        keywords = [...kwSet]
+        excludeKeywords = [...exSet]
+        targetSources = [...srcSet]
+      }
+
+      if (args.sources && args.sources.length > 0) {
+        targetSources = [...new Set(args.sources)]
+      }
+      if (targetSources.length === 0) {
+        targetSources = getEnabledSources(runtime)
+      }
+
+      if (keywords.length === 0) {
+        safeRelease = true
+        return jsonOk({
+          fetched: 0,
+          inserted: 0,
+          updated: 0,
+          deduplicated: 0,
+          analyzed: 0,
+          sourcesRun: [],
+          warnings: ['Chưa có Watchlist hoặc từ khóa nào đang bật.'],
+          errors: [],
+          message: 'Chưa có Watchlist hoặc từ khóa nào đang bật để quét tin.',
+        })
+      }
+
+      const warnings: string[] = []
+      let uncertain = false
+      const sourcesRun: MentionSource[] = []
+      const rawItems = []
+
+      for (const source of targetSources) {
+        const aborted = checkAborted(req.signal)
+        if (aborted) return aborted
+        const adapter = runtime.adapters[source]
+        if (!adapter) continue
+        sourcesRun.push(source)
+        try {
+          const result = await adapter.fetch({
+            keywords,
+            excludeKeywords,
+            sinceHours,
+            limit,
+            signal: req.signal,
+          })
+          if (result.warning) warnings.push(result.warning)
+          rawItems.push(...result.items)
+        } catch (error) {
+          if (isAbortError(error, req.signal)) {
+            return jsonError(499, 'ABORTED', 'Đã hủy thao tác quét tin theo yêu cầu.')
+          }
+          uncertain = true
+          warnings.push(`Nguồn ${source}: ${error instanceof Error ? error.message : String(error)}`)
+        }
+      }
+
+      const abortedBeforeSave = checkAborted(req.signal)
+      if (abortedBeforeSave) return abortedBeforeSave
+
+      const now = new Date()
+      const normalized = rawItems.map((raw) => normalizeMention(raw, now))
+      const windowStartIso = computeClusterWindowStartIso(normalized, now)
+      const recentCandidates = runtime.mentionsAsync
+        ? await runtime.mentionsAsync.findRecentForClustering(windowStartIso, 300)
+        : runtime.repo.findRecentForClustering(windowStartIso, 300)
+      assignEventClusters(normalized, recentCandidates)
+
+      const abortedBeforeUpsert = checkAborted(req.signal)
+      if (abortedBeforeUpsert) return abortedBeforeUpsert
+
+      const summary = runtime.mentionsAsync
+        ? await runtime.mentionsAsync.upsertMany(normalized)
+        : runtime.repo.upsertMany(normalized)
+
+      let analyzed = 0
+      let remainingPending = 0
+      if (args.runTriage && runtime.actionEngine && summary.pendingIds.length > 0) {
+        const targetIds = summary.pendingIds.slice(0, MAX_FETCH_AUTO_TRIAGE)
+        const pendingRecords = runtime.mentionsAsync
+          ? await runtime.mentionsAsync.getByIds(targetIds)
+          : runtime.repo.getByIds(targetIds)
+        const existingOverrides = runtime.workflow ? await runtime.workflow.listOverrides() : []
+        const overrideMap = new Map(existingOverrides.map((o) => [o.mentionId, o]))
+        const effectiveQueue = pendingRecords
+          .map((m) => applyOverride(m, overrideMap.get(m.id)))
+          .filter((m) => m.analysisStatus === 'pending' && m.userOverridden !== true)
+
+        for (let offset = 0; offset < effectiveQueue.length; offset += DEFAULT_TRIAGE_BATCH_SIZE) {
+          const abortedInTriage = checkAborted(req.signal)
+          if (abortedInTriage) return abortedInTriage
+          const chunk = effectiveQueue.slice(offset, offset + DEFAULT_TRIAGE_BATCH_SIZE)
+          if (chunk.length === 0) break
+          try {
+            const triageRes = await runtime.actionEngine.triageBatch({
+              mentions: chunk,
+              existingOverrides,
+              maxBatchSize: DEFAULT_TRIAGE_BATCH_SIZE,
+              signal: req.signal,
+            })
+            if (triageRes.items.length > 0) {
+              await persistTriageItems(
+                runtime,
+                triageRes.items,
+                overrideMap,
+                toVietnamIso(new Date()).iso,
+              )
+              analyzed += triageRes.analyzed
+            }
+          } catch (err) {
+            if (isAbortError(err, req.signal)) {
+              return jsonError(499, 'ABORTED', 'Đã hủy thao tác quét tin & phân tích AI theo yêu cầu.')
+            }
+            uncertain = true
+            warnings.push(
+              `Phân tích AI tự động tạm dừng: ${err instanceof Error ? err.message : String(err)}`,
+            )
+            break
+          }
+        }
+        const pendingAfter = await queryEffectivePendingMentions(runtime, 0)
+        remainingPending = pendingAfter.totalPending
+      }
+
+      const scanFromDate = formatIsoDateVn(toVietnamIso(new Date(now.getTime() - sinceHours * 3600 * 1000)).date)
+      const scanToDate = formatIsoDateVn(toVietnamIso(now).date)
+      const windowLabel = formatScanWindowLabel(sinceHours)
+
+      const fetchMessage = args.runTriage
+        ? `Đã quét tin ${windowLabel} (${scanFromDate} – ${scanToDate}) từ [${sourcesRun.join(', ')}]: thu thập ${normalized.length} bài, lưu mới ${summary.inserted} bài, AI đã phân tích ${analyzed} bài${remainingPending > 0 ? ` (còn ${remainingPending} bài chờ phân tích)` : ''}.`
+        : `Đã quét tin ${windowLabel} (${scanFromDate} – ${scanToDate}) từ [${sourcesRun.join(', ')}]: thu thập ${normalized.length} bài, lưu mới ${summary.inserted} bài, cập nhật ${summary.updated} bài.`
+
+      safeRelease = !uncertain
+      return jsonOk({
+        fetched: normalized.length,
+        inserted: summary.inserted,
+        updated: summary.updated,
+        deduplicated: summary.deduplicated,
+        analyzed,
+        ...(args.runTriage ? { remainingPending } : {}),
+        sourcesRun,
+        warnings,
+        errors: warnings,
+        message: fetchMessage,
+      })
+    } catch (error) {
+      if (isAbortError(error, req.signal)) {
+        return jsonError(499, 'ABORTED', 'Đã hủy thao tác quét tin theo yêu cầu.')
+      }
+      return jsonError(
+        500,
+        'FETCH_ERROR',
+        error instanceof Error ? error.message : 'Quét tin thất bại.',
+      )
+    } finally {
+      if (generation && runtime.scanCoordinator && safeRelease && !req.signal.aborted) {
+        try { await runtime.scanCoordinator.release(generation) }
+        catch (error) { runtime.ctx.logger.error('Không thể giải phóng khóa quét:', error) }
+      } else if (generation) {
+        runtime.ctx.logger.warn(`Giữ khóa quét generation ${generation}: kết quả chưa chắc chắn.`)
+      }
+    }
+  }
+
+}
+
 export function createSocialListeningRoutes(runtime: ListeningRuntime): ConnectionFetchRoute[] {
   const handleTregCatalog = async (req: Request): Promise<Response> => {
     const platform = new URL(req.url).searchParams.get('platform')
@@ -974,198 +1203,7 @@ export function createSocialListeningRoutes(runtime: ListeningRuntime): Connecti
     }
   }
 
-  const handleFetch = async (req: Request): Promise<Response> => {
-    const bodyRes = await readJsonBody(req)
-    if (!bodyRes.ok) return bodyRes.response
-
-    const parsed = fetchRequestSchema.safeParse(bodyRes.value)
-    if (!parsed.success) {
-      return jsonError(400, 'INVALID_INPUT', 'Tham số quét tin không hợp lệ.', formatZodIssues(parsed.error))
-    }
-
-    const args = parsed.data
-    try {
-      const sinceHours = args.sinceHours ?? 48
-      const defaultLimit = sinceHours >= 168 ? 100 : 50
-      const limit = args.limit ?? defaultLimit
-
-      const allWatchlists = runtime.workflow
-        ? await runtime.workflow.listWatchlists()
-        : runtime.watchlists.listWatchlists()
-
-      let keywords = args.keywords ? dedupeStrings(args.keywords) : []
-      let excludeKeywords: string[] = []
-      let targetSources: MentionSource[] = []
-
-      if (args.watchlistId) {
-        const wl = allWatchlists.find((w) => w.id === args.watchlistId)
-        if (!wl) {
-          return jsonError(404, 'NOT_FOUND', `Không tìm thấy Watchlist '${args.watchlistId}'.`)
-        }
-        if (keywords.length === 0) keywords = [...wl.keywords]
-        excludeKeywords = [...wl.excludeKeywords]
-        targetSources = [...wl.sources]
-      } else if (keywords.length === 0) {
-        const enabled = allWatchlists.filter((w) => w.enabled)
-        const kwSet = new Set<string>()
-        const exSet = new Set<string>()
-        const srcSet = new Set<MentionSource>()
-        for (const wl of enabled) {
-          for (const k of wl.keywords) kwSet.add(k)
-          for (const e of wl.excludeKeywords) exSet.add(e)
-          for (const s of wl.sources) srcSet.add(s)
-        }
-        keywords = [...kwSet]
-        excludeKeywords = [...exSet]
-        targetSources = [...srcSet]
-      }
-
-      if (args.sources && args.sources.length > 0) {
-        targetSources = [...new Set(args.sources)]
-      }
-      if (targetSources.length === 0) {
-        targetSources = getEnabledSources(runtime)
-      }
-
-      if (keywords.length === 0) {
-        return jsonOk({
-          fetched: 0,
-          inserted: 0,
-          updated: 0,
-          deduplicated: 0,
-          analyzed: 0,
-          sourcesRun: [],
-          warnings: ['Chưa có Watchlist hoặc từ khóa nào đang bật.'],
-          errors: [],
-          message: 'Chưa có Watchlist hoặc từ khóa nào đang bật để quét tin.',
-        })
-      }
-
-      const warnings: string[] = []
-      const sourcesRun: MentionSource[] = []
-      const rawItems = []
-
-      for (const source of targetSources) {
-        const aborted = checkAborted(req.signal)
-        if (aborted) return aborted
-        const adapter = runtime.adapters[source]
-        if (!adapter) continue
-        sourcesRun.push(source)
-        try {
-          const result = await adapter.fetch({
-            keywords,
-            excludeKeywords,
-            sinceHours,
-            limit,
-            signal: req.signal,
-          })
-          if (result.warning) warnings.push(result.warning)
-          rawItems.push(...result.items)
-        } catch (error) {
-          if (isAbortError(error, req.signal)) {
-            return jsonError(499, 'ABORTED', 'Đã hủy thao tác quét tin theo yêu cầu.')
-          }
-          warnings.push(`Nguồn ${source}: ${error instanceof Error ? error.message : String(error)}`)
-        }
-      }
-
-      const abortedBeforeSave = checkAborted(req.signal)
-      if (abortedBeforeSave) return abortedBeforeSave
-
-      const now = new Date()
-      const normalized = rawItems.map((raw) => normalizeMention(raw, now))
-      const windowStartIso = computeClusterWindowStartIso(normalized, now)
-      const recentCandidates = runtime.mentionsAsync
-        ? await runtime.mentionsAsync.findRecentForClustering(windowStartIso, 300)
-        : runtime.repo.findRecentForClustering(windowStartIso, 300)
-      assignEventClusters(normalized, recentCandidates)
-
-      const abortedBeforeUpsert = checkAborted(req.signal)
-      if (abortedBeforeUpsert) return abortedBeforeUpsert
-
-      const summary = runtime.mentionsAsync
-        ? await runtime.mentionsAsync.upsertMany(normalized)
-        : runtime.repo.upsertMany(normalized)
-
-      let analyzed = 0
-      let remainingPending = 0
-      if (args.runTriage && runtime.actionEngine && summary.pendingIds.length > 0) {
-        const targetIds = summary.pendingIds.slice(0, MAX_FETCH_AUTO_TRIAGE)
-        const pendingRecords = runtime.mentionsAsync
-          ? await runtime.mentionsAsync.getByIds(targetIds)
-          : runtime.repo.getByIds(targetIds)
-        const existingOverrides = runtime.workflow ? await runtime.workflow.listOverrides() : []
-        const overrideMap = new Map(existingOverrides.map((o) => [o.mentionId, o]))
-        const effectiveQueue = pendingRecords
-          .map((m) => applyOverride(m, overrideMap.get(m.id)))
-          .filter((m) => m.analysisStatus === 'pending' && m.userOverridden !== true)
-
-        for (let offset = 0; offset < effectiveQueue.length; offset += DEFAULT_TRIAGE_BATCH_SIZE) {
-          const abortedInTriage = checkAborted(req.signal)
-          if (abortedInTriage) return abortedInTriage
-          const chunk = effectiveQueue.slice(offset, offset + DEFAULT_TRIAGE_BATCH_SIZE)
-          if (chunk.length === 0) break
-          try {
-            const triageRes = await runtime.actionEngine.triageBatch({
-              mentions: chunk,
-              existingOverrides,
-              maxBatchSize: DEFAULT_TRIAGE_BATCH_SIZE,
-              signal: req.signal,
-            })
-            if (triageRes.items.length > 0) {
-              await persistTriageItems(
-                runtime,
-                triageRes.items,
-                overrideMap,
-                toVietnamIso(new Date()).iso,
-              )
-              analyzed += triageRes.analyzed
-            }
-          } catch (err) {
-            if (isAbortError(err, req.signal)) {
-              return jsonError(499, 'ABORTED', 'Đã hủy thao tác quét tin & phân tích AI theo yêu cầu.')
-            }
-            warnings.push(
-              `Phân tích AI tự động tạm dừng: ${err instanceof Error ? err.message : String(err)}`,
-            )
-            break
-          }
-        }
-        const pendingAfter = await queryEffectivePendingMentions(runtime, 0)
-        remainingPending = pendingAfter.totalPending
-      }
-
-      const scanFromDate = formatIsoDateVn(toVietnamIso(new Date(now.getTime() - sinceHours * 3600 * 1000)).date)
-      const scanToDate = formatIsoDateVn(toVietnamIso(now).date)
-      const windowLabel = formatScanWindowLabel(sinceHours)
-
-      const fetchMessage = args.runTriage
-        ? `Đã quét tin ${windowLabel} (${scanFromDate} – ${scanToDate}) từ [${sourcesRun.join(', ')}]: thu thập ${normalized.length} bài, lưu mới ${summary.inserted} bài, AI đã phân tích ${analyzed} bài${remainingPending > 0 ? ` (còn ${remainingPending} bài chờ phân tích)` : ''}.`
-        : `Đã quét tin ${windowLabel} (${scanFromDate} – ${scanToDate}) từ [${sourcesRun.join(', ')}]: thu thập ${normalized.length} bài, lưu mới ${summary.inserted} bài, cập nhật ${summary.updated} bài.`
-
-      return jsonOk({
-        fetched: normalized.length,
-        inserted: summary.inserted,
-        updated: summary.updated,
-        deduplicated: summary.deduplicated,
-        analyzed,
-        ...(args.runTriage ? { remainingPending } : {}),
-        sourcesRun,
-        warnings,
-        errors: warnings,
-        message: fetchMessage,
-      })
-    } catch (error) {
-      if (isAbortError(error, req.signal)) {
-        return jsonError(499, 'ABORTED', 'Đã hủy thao tác quét tin theo yêu cầu.')
-      }
-      return jsonError(
-        500,
-        'FETCH_ERROR',
-        error instanceof Error ? error.message : 'Quét tin thất bại.',
-      )
-    }
-  }
+  const handleFetch = createFetchHandler(runtime)
 
   const handleOverride = async (req: Request): Promise<Response> => {
     const bodyRes = await readJsonBody(req)
@@ -2458,7 +2496,7 @@ export function createSocialListeningRoutes(runtime: ListeningRuntime): Connecti
       path: '/api/social-listening/fetch',
       methods: ['POST'],
       requestBody: 'buffered',
-      fetch: handleFetch,
+      fetch: (req) => handleFetch(req),
     },
     {
       path: '/api/social-listening/override',

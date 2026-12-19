@@ -264,6 +264,32 @@ describe('AccessTokenProvider & resolveGcpProjectId (Task 2.1)', () => {
   })
 })
 
+describe('BigQuery job completion', () => {
+  it.each([
+    ['still running', { jobComplete: false, jobReference: { jobId: 'running-job' } }],
+    ['unknown completion', {}],
+    ['query error', { jobComplete: true, errors: [{ message: 'failed' }] }],
+  ])('rejects %s for mention writes and workflow reads', async (_name, response) => {
+    const fetchMock: typeof fetch = async (input) => String(input).endsWith('/tables')
+      ? Response.json({ id: 'table' }) : Response.json(response)
+    const options = { projectId: 'test-project', tokenProvider: new AccessTokenProvider({ staticToken: 'test' }), fetchImpl: fetchMock }
+    const mentions = new BigQueryMentionRepository(options)
+    const workflow = new BigQueryWorkflowStore(options)
+    await expect(mentions.deleteByIds(['item'])).rejects.toThrow()
+    await expect(workflow.listWatchlists()).rejects.toThrow()
+  })
+  it.each(['http', 'network'])('rejects %s failures without reporting a completed job', async (failure) => {
+    const fetchMock: typeof fetch = async (input) => {
+      if (String(input).endsWith('/tables')) return Response.json({ id: 'table' })
+      if (failure === 'network') throw new Error('connection lost')
+      return new Response('server error', { status: 503 })
+    }
+    const options = { projectId: 'test-project', tokenProvider: new AccessTokenProvider({ staticToken: 'test' }), fetchImpl: fetchMock }
+    await expect(new BigQueryMentionRepository(options).deleteByIds(['item'])).rejects.toThrow()
+    await expect(new BigQueryWorkflowStore(options).listWatchlists()).rejects.toThrow()
+  })
+})
+
 describe('BigQueryMentionRepository (Task 2.2)', () => {
   it('auto-creates gaip_sl_* tables idempotently (ignoring 409), uses DML MERGE + NAMED params, and computes dailyPressReport', async () => {
     const tableInsertCalls: string[] = []

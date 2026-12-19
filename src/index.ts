@@ -16,7 +16,9 @@ import {
   type SystemPromptContextLike,
 } from './routing-prompt.ts'
 import type { ListeningRuntime } from './runtime.ts'
+import { startHourlyScan } from './scheduler/hourly-scan.ts'
 import { startBackgroundPoller } from './scheduler/poller.ts'
+import { ScanCoordinator } from './scheduler/scan-coordinator.ts'
 import { registerListeningSkills } from './skills-provider.ts'
 import { createHybridStorage } from './storage/hybrid-factory.ts'
 import { SqliteMentionRepository } from './storage/sqlite-repo.ts'
@@ -68,13 +70,13 @@ export const name = 'gaip-social-listening'
 
 export const inject = ['tools'] as const
 
-export const Config: Schema<PluginConfig> = Schema.object({
+export const Config = Schema.object({
   apifyTokenEnv: Schema.string().default('APIFY_API_TOKEN'),
   smccKeyEnv: Schema.string().default('SMCC_API_KEY'),
   socialheatKeyEnv: Schema.string().default('SOCIALHEAT_API_KEY'),
   webhookUrlEnv: Schema.string().default('CRISIS_WEBHOOK_URL'),
-  pollIntervalMinutes: Schema.number().min(1).max(1440).default(15),
-  enableBackgroundPoller: Schema.boolean().default(false),
+  pollIntervalMinutes: Schema.number().min(1).max(1440).default(15).volatile(),
+  enableBackgroundPoller: Schema.boolean().default(false).volatile(),
   crisisNegativeThreshold: Schema.number().min(0).max(1).default(0.35),
   crisisSpikeMultiplier: Schema.number().min(1).max(20).default(2.5),
   enabledSources: Schema.array(
@@ -155,6 +157,8 @@ export async function apply(ctx: Context, config: PluginConfig): Promise<void> {
     storage,
     actionEngine,
     enabledSources: [...config.enabledSources],
+    scanCoordinator: process.env.PLUGIN_HUB_BUCKET
+      ? new ScanCoordinator(process.env.PLUGIN_HUB_BUCKET) : undefined,
     adapters: {
       rss_news: new RssNewsAdapter(),
       apify: new ApifyAdapter(ctx, config),
@@ -178,5 +182,6 @@ export async function apply(ctx: Context, config: PluginConfig): Promise<void> {
     registerSocialListeningRoutes(connCtx as unknown as ConnectionContextLike, runtime)
   })
 
-  startBackgroundPoller(runtime)
+  if (runtime.scanCoordinator) startHourlyScan(runtime)
+  else startBackgroundPoller(runtime)
 }

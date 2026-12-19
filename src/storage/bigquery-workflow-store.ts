@@ -275,6 +275,9 @@ export class BigQueryWorkflowStore implements WorkflowStateStore {
         `BigQuery workflow query error: ${payload.errors.map((e) => e.message).join('; ')}`,
       )
     }
+    if (payload.jobComplete !== true) {
+      throw new Error(`BigQuery job chưa xác nhận hoàn tất (${payload.jobReference?.jobId ?? 'không rõ job ID'}); giữ khóa quét để kiểm tra.`)
+    }
     return parseBqRows(payload)
   }
 
