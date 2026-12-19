@@ -46,7 +46,7 @@ export function TregCatalog({ onClose }: { onClose: () => void }): React.ReactEl
   const filtered = platforms?.filter((p) => (group === 'all' || p.category === group) && `${p.label} ${p.summary ?? ''} ${p.providers.join(' ')}`.toLowerCase().includes(query.trim().toLowerCase())) ?? []
   const groupLabel = (name: string) => name === 'Social' ? 'Mạng xã hội' : name
   return <section className="gaip-sl-catalog" aria-label="Catalog treg">
-    <nav aria-label="Đường dẫn"><button type="button" className="gaip-sl-catalog-back" onClick={onClose}>Lắng nghe dư luận</button> / <span>Catalog treg</span></nav>
+    <nav aria-label="Đường dẫn"><button type="button" className="gaip-sl-catalog-back" onClick={onClose}>Từ khóa &amp; cảnh báo</button> / <span>Catalog treg</span></nav>
     <h2>Catalog treg</h2><p className="gaip-sl-muted">Danh mục nền tảng và API công khai. Xem catalog không cần tài khoản và không phát sinh phí.</p>
     {selected ? <><button type="button" className="gaip-sl-btn" onClick={() => setSelected(null)}>← Tất cả nền tảng</button><h3>{selected.label}</h3><p>{selected.summary}</p>
       {detailError ? <div role="alert">Không thể tải chi tiết. <button type="button" className="gaip-sl-btn" onClick={() => setDetailAttempt((v) => v + 1)}>Thử lại</button></div> : !detail ? <p>Đang tải chi tiết…</p> : <div className="gaip-sl-list">

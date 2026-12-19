@@ -897,7 +897,7 @@ describe('lib/client.js bundle & slot registration tests', () => {
   it('shows dashboard navigation and no legacy actions tab', () => {
     const html = renderToStaticMarkup(React.createElement(SocialListeningDashboard, { initialTab: 'overview' }))
     expect(html).toContain('role="navigation"')
-    for (const label of ['Tổng quan &amp; luồng tin', 'Báo cáo', 'Từ khóa &amp; cảnh báo', 'Catalog treg']) {
+    for (const label of ['Tổng quan &amp; luồng tin', 'Báo cáo', 'Từ khóa &amp; cảnh báo']) {
       expect(html).toContain(label)
     }
     expect(html).not.toContain('Xử lý Sự vụ')
