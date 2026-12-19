@@ -533,13 +533,6 @@ export function OverviewTab({
     }
   }
 
-  const storageLabel =
-    data?.storageStatus.mode === 'gcp'
-      ? data.storageStatus.workflowBackend === 'bigquery'
-        ? 'Cloud Run · BigQuery'
-        : 'Cloud Run · BigQuery + Firestore'
-      : 'Lưu cục bộ SQLite'
-
   const kpis = data?.kpis
   const mentions = data?.mentions ?? []
   const clusters = data?.clusters ?? []
@@ -699,21 +692,11 @@ export function OverviewTab({
   return (
     <div className="gaip-view gaip-sl-overview" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
       <div className="gaip-sl-topbar">
-        <div className="gaip-sl-actions-row">
-          <span className="gaip-sl-storage-pill" data-storage-mode={data?.storageStatus.mode ?? 'local'}>
-            <span
-              className="gaip-live-dot"
-              data-mode={data?.storageStatus.mode === 'gcp' ? 'gcp' : 'local'}
-              aria-hidden="true"
-            />
-            {storageLabel}
+        {data?.generatedAt ? (
+          <span className="gaip-sl-muted" style={{ fontSize: '11.5px' }}>
+            {`Cập nhật: ${formatVnDateTime(data.generatedAt)}`}
           </span>
-          {data?.generatedAt ? (
-            <span className="gaip-sl-muted" style={{ fontSize: '11.5px' }}>
-              {`Cập nhật: ${formatVnDateTime(data.generatedAt)}`}
-            </span>
-          ) : null}
-        </div>
+        ) : null}
 
         <div className="gaip-sl-actions-row">
           <div className="gaip-sl-scan-group">
@@ -854,18 +837,10 @@ export function OverviewTab({
         </div>
       ) : null}
 
-      {highCrisisMentions > 0 ? (
-        <div className="gaip-sl-critical-summary" role="status">
-          <strong>{`${formatNumber(highCrisisMentions)} bài Cấp 2–3 trong bộ lọc hiện tại`}</strong>
-          <button type="button" className="gaip-sl-btn gaip-sl-btn-sm" onClick={() => { setMinCrisisLevel(2); setQuickGroup("all"); detailFeedRef.current?.scrollIntoView({ behavior: "smooth" }) }}>Xem luồng tin</button>
-        </div>
-      ) : null}
-
       {loading && !data ? (
         <DashboardSkeleton />
       ) : (
-        <details className="gaip-sl-analytics">
-          <summary>Tổng quan phân tích</summary>
+        <section className="gaip-sl-analytics" aria-label="Tổng quan phân tích">
           <div className="gaip-sl-kpi-grid">
             <div className="gaip-sl-card">
               <div className="gaip-sl-kpi-label">Tổng tin đề cập trong kỳ</div>
@@ -943,7 +918,7 @@ export function OverviewTab({
               crisisCount={highCrisisMentions}
             />
           </div>
-        </details>
+        </section>
       )}
 
       <div className="gaip-sl-filter-bar">
