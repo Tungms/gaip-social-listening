@@ -301,6 +301,12 @@ html[data-sg-style-dark] .gaip-sl-root,
   border-bottom-color: transparent;
 }
 
+@media (max-width: 640px) {
+  .gaip-sl-tabs { flex-wrap: wrap; overflow: visible; }
+  .gaip-sl-tabs .gaip-tab-indicator { display: none; }
+  .gaip-sl-tabs[data-has-indicator='true'] .gaip-sl-tab[data-active='true'] { border-bottom-color: var(--sl-accent); }
+}
+
 .gaip-sl-subtabs {
   display: inline-flex;
   gap: 6px;
