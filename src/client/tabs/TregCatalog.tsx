@@ -14,7 +14,7 @@ function Endpoint({ endpoint }: { endpoint: TregEndpoint }): React.ReactElement 
 
 function PlatformLogo({ slug }: { slug: string }): React.ReactElement {
   const [failed, setFailed] = useState(false)
-  const src = platformLogos[slug]
+  const src = Object.hasOwn(platformLogos, slug) ? platformLogos[slug] : undefined
   if (src && !failed) return <img className="gaip-sl-catalog-logo" src={src} alt="" onError={() => setFailed(true)} />
   return <svg className="gaip-sl-catalog-logo" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" strokeWidth="1.5" /><path d="M3 12h18M12 3c-4 4-4 14 0 18M12 3c4 4 4 14 0 18" fill="none" stroke="currentColor" strokeWidth="1.5" /></svg>
 }

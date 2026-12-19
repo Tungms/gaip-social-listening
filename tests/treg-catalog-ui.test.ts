@@ -13,7 +13,7 @@ it('opens the catalog, filters platforms, loads details and retries errors', asy
       if (++attempts === 1) return Response.json({ ok: false, error: { message: 'unavailable' } }, { status: 502 })
       return Response.json({ ok: true, data: { platform: { slug: 'tiktok', label: 'TikTok', category: 'Social' }, capabilities: [{ id: 'search', description: 'Search posts', endpoints: [{ id: 'one', name: 'Keyword search', provider_display: 'Example provider', cost: { value: 0.01, currency: 'USD', unit: 'call' }, input: { queryParams: { keyword: { required: true } } } }] }], extended: [] } })
     }
-    if (target.includes('treg-catalog')) return Response.json({ ok: true, data: { platforms: [{ slug: 'douyin', label: 'Douyin', category: 'Social', endpoints: 1, capabilities: 1, providers: [] }, { slug: 'tiktok', label: 'TikTok', category: 'Social', endpoints: 1, capabilities: 1, providers: ['example'] }, { slug: 'web', label: 'Web search', category: 'SEO', endpoints: 1, capabilities: 1, providers: [] }, { slug: 'unknown-platform', label: 'Unknown platform', category: 'SEO', endpoints: 1, capabilities: 1, providers: [] }] } })
+    if (target.includes('treg-catalog')) return Response.json({ ok: true, data: { platforms: [{ slug: 'douyin', label: 'Douyin', category: 'Social', endpoints: 1, capabilities: 1, providers: [] }, { slug: 'tiktok', label: 'TikTok', category: 'Social', endpoints: 1, capabilities: 1, providers: ['example'] }, { slug: 'web', label: 'Web search', category: 'SEO', endpoints: 1, capabilities: 1, providers: [] }, { slug: 'unknown-platform', label: 'Unknown platform', category: 'SEO', endpoints: 1, capabilities: 1, providers: [] }, { slug: 'constructor', label: 'Constructor platform', category: 'SEO', endpoints: 1, capabilities: 1, providers: [] }] } })
     return Response.json({ ok: false, error: { message: 'Unavailable' } }, { status: 503 })
   })
   vi.stubGlobal('fetch', fetchMock)
@@ -36,6 +36,7 @@ it('opens the catalog, filters platforms, loads details and retries errors', asy
     expect(container.textContent).toContain('Web search')
     expect(button('Web search').querySelector('img')).not.toBeNull()
     expect(button('Unknown platform').querySelector('svg circle')).not.toBeNull()
+    expect(button('Constructor platform').querySelector('svg circle')).not.toBeNull()
     const input = container.querySelector('.gaip-sl-catalog-search input')!
     await act(async () => { const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!; setter.call(input, 'web'); input.dispatchEvent(new Event('input', { bubbles: true })) })
     expect(container.textContent).not.toContain('TikTok')
