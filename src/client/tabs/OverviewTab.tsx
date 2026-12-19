@@ -697,7 +697,7 @@ export function OverviewTab({
   }
 
   return (
-    <div className="gaip-view" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+    <div className="gaip-view gaip-sl-overview" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
       <div className="gaip-sl-topbar">
         <div className="gaip-sl-actions-row">
           <span className="gaip-sl-storage-pill" data-storage-mode={data?.storageStatus.mode ?? 'local'}>

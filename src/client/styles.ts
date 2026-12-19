@@ -904,17 +904,16 @@ html[data-sg-style-dark] .gaip-sl-root,
 .gaip-sl-list {
   display: flex;
   flex-direction: column;
-  gap: 0;
+  gap: 10px;
 }
 
 .gaip-sl-item {
-  border: 0;
-  border-bottom: 1px solid var(--sl-border);
-  border-radius: 0;
-  padding: 10px 2px;
+  border: 1px solid var(--sl-border);
+  border-radius: 10px;
+  padding: 12px 14px;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 8px;
   background: transparent;
   overflow-wrap: anywhere;
   transition:
@@ -922,6 +921,15 @@ html[data-sg-style-dark] .gaip-sl-root,
     border-color 150ms ease,
     background-color 150ms ease,
     box-shadow 150ms ease;
+}
+
+.gaip-sl-overview .gaip-sl-list { gap: 0; }
+.gaip-sl-overview .gaip-sl-item {
+  border: 0;
+  border-bottom: 1px solid var(--sl-border);
+  border-radius: 0;
+  padding: 10px 2px;
+  gap: 5px;
 }
 
 .gaip-sl-item:hover {
