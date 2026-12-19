@@ -29,6 +29,7 @@ import {
   toVietnamIso,
 } from '../pipeline/normalize.ts'
 import type { ListeningRuntime } from '../runtime.ts'
+import { runPollerCycle } from '../scheduler/poller.ts'
 import { buildDailyPressReportFromMentions } from '../storage/bigquery-repo.ts'
 import { applyOverride } from '../storage/hybrid-factory.ts'
 import type { DailyPressReport, WorkflowStateStore } from '../storage/repository.ts'
@@ -883,6 +884,11 @@ export function createFetchHandler(runtime: ListeningRuntime) {
         if (slot && !(await runtime.scanCoordinator.claimSlot(slot))) {
           safeRelease = true
           return jsonOk({ skipped: true })
+        }
+        if (slot) {
+          const result = await runPollerCycle(runtime, req.signal)
+          safeRelease = result.failedSources.length === 0
+          return jsonOk(result)
         }
       }
       const sinceHours = args.sinceHours ?? 48

@@ -342,7 +342,11 @@ describe('Host API Routes (/api/social-listening/*)', () => {
       return new Response(null, { status: 204 })
     }
     const harness = await createTestHarness({ scanCloud: true })
-    const fetchSpy = vi.spyOn(harness.runtime.adapters.rss_news, 'fetch')
+    const fetchSpy = vi.spyOn(harness.runtime.adapters.rss_news, 'fetch').mockResolvedValue({
+      source: 'rss_news', items: [{ source: 'rss_news', channelType: 'press', publisher: 'VnExpress',
+        url: 'https://vnexpress.net/risk', title: 'Khủng hoảng tại Phú Quốc', content: 'Tin mới',
+        publishedAtRaw: new Date().toISOString() }],
+    })
     let current = new Date('2026-12-18T04:00:00Z')
     let dispose: (() => void) | undefined
     const runtime: ListeningRuntime = {
@@ -360,6 +364,7 @@ describe('Host API Routes (/api/social-listening/*)', () => {
       startHourlyScan(runtime, { now: () => current, intervalMs: 10 })
       await waitUntil(() => objects.has('social-listening/scan-slots/5m-2026-12-18T04:00:00.000Z.json') && !objects.has('social-listening/scan-lock.json'))
       expect(fetchSpy).toHaveBeenCalledTimes(1)
+      expect(await harness.runtime.workflow!.listAlerts()).toHaveLength(1)
       dispose?.()
       startHourlyScan(runtime, { now: () => current, intervalMs: 10 })
       await new Promise(resolve => setTimeout(resolve, 60))
