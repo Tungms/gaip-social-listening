@@ -2,7 +2,9 @@
 
 ## Chạy Apify thủ công
 
-Apify mặc định tắt. Đặt `apifyManualEnabled: true` trong cấu hình plugin cùng `apifyMaxChargeUsd`, `apifyTimeoutSecs` và `apifyMaxItems`; mặc định lần lượt là 0,25 USD, 30 giây và 10 kết quả. Cấu hình tối đa một Actor trong `apifyActorIds`; để trống dùng Google Search Scraper. Lưu `APIFY_API_TOKEN` ở server bằng GCP Secret Manager, không đặt token trong cấu hình plugin, chat hoặc log.
+Apify mặc định tắt. Trong GenAI Platform, mở **Lắng nghe dư luận → Từ khóa & cảnh báo → Cảnh báo Webhook & Khóa API**, dán token vào ô **Apify API Token** rồi chọn **Lưu**. Đây là giá trị token, không phải tên biến; ứng dụng gửi token tới kho thông tin xác thực phía máy chủ dưới reference `APIFY_API_TOKEN`. Không đưa token vào cấu hình plugin, chat hoặc log.
+
+Quản trị viên đặt `apifyManualEnabled: true` trong cấu hình plugin cùng `apifyMaxChargeUsd`, `apifyTimeoutSecs` và `apifyMaxItems`; mặc định lần lượt là 0,25 USD, 30 giây và 10 kết quả. Cấu hình tối đa một Actor trong `apifyActorIds`; để trống dùng Google Search Scraper. Các bước trong giao diện dùng reference mặc định `APIFY_API_TOKEN`; nếu đổi `apifyTokenEnv`, cần lưu token vào reference tương ứng bằng cấu hình quản trị của ứng dụng.
 
 Gửi yêu cầu thủ công tới `POST /api/social-listening/fetch` với JSON chứa `"sources":["apify"]`, `"apifyManual":true` và `"keywords":["Sun Group"]`. Plugin kiểm tra gói Free của tài khoản tương ứng token qua API Apify và loại giá Actor trước khi chạy; thiếu thông tin hoặc loại giá không hỗ trợ sẽ không chạy. Các lượt quét nền và công cụ chat không tự chạy Apify. Gói Free dừng dịch vụ khi hết hạn mức theo [Apify](https://docs.apify.com/account/subscriptions); giới hạn từng lượt không bao gồm toàn bộ chi phí tài nguyên và không thay thế trần tài khoản. Nếu kết nối bị gián đoạn, kiểm tra trạng thái trên Apify trước khi thử lại vì Actor có thể vẫn chạy.
 

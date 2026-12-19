@@ -416,6 +416,7 @@ describe('lib/client.js bundle & slot registration tests', () => {
     let failSet = false
     let failUnset = false
     let configuredState = true
+    const writes: Array<[string, string]> = []
 
     const { plugin } = loadBuiltClientBundle(mockReact, mockJsx)
     const { registered } = makeMockCtxAndApply(plugin, {
@@ -427,7 +428,8 @@ describe('lib/client.js bundle & slot registration tests', () => {
             : { configured: false, writable: true },
         },
       }),
-      set: async () => {
+      set: async (ref, value) => {
+        writes.push([ref, value])
         if (failSet) return { ok: false, error: { message: 'Keychain bị khóa' } }
         configuredState = true
         return { ok: true, value: undefined }
@@ -495,6 +497,7 @@ describe('lib/client.js bundle & slot registration tests', () => {
     const treeAfterSave = renderEditor()
     expect(flattenText(treeAfterSave)).toContain('Đã lưu an toàn khóa APIFY_API_TOKEN')
     expect(collectNodes(treeAfterSave, (n) => n.type === 'input')[0]?.props?.value).toBe('')
+    expect(writes.at(-1)).toEqual(['APIFY_API_TOKEN', 'apify_secret_draft'])
   })
 
   it('prevents XSS in javascript:/data: URLs, obeys Rules of Hooks across summary->page, and avoids null/undefined leaks', () => {

@@ -341,6 +341,30 @@ describe('Apify, SMCC & SocialHeat adapters', () => {
     expect(url.searchParams.get('maxTotalChargeUsd')).toBe(pricingModel === 'FREE' ? null : '0.25')
   })
 
+  it('reads the saved credential reference for a manual run', async () => {
+    const ctx = new Context()
+    const stored = new Map<string, string>()
+    const credentials = {
+      async set(ref: string, value: string) { stored.set(ref, value) },
+      async resolve(ref: string) { const value = stored.get(ref); return value ? { value, source: 'memory' } : undefined },
+    }
+    ctx.provide('credentials', credentials as never)
+    await credentials.set('APIFY_API_TOKEN', 'fake-token-from-ui')
+    const authorizations: string[] = []
+    const mockFetch: typeof fetch = async (input, init) => {
+      authorizations.push(new Headers(init?.headers).get('authorization') ?? '')
+      if (String(input).endsWith('/users/me')) return Response.json({ data: { plan: { tier: 'FREE', monthlyBasePriceUsd: 0 }, isPaying: false } })
+      if (init?.method !== 'POST') return Response.json({ data: { pricingInfos: [{ startedAt: '2020-01-01T00:00:00Z', pricingModel: 'FREE' }] } })
+      return Response.json([])
+    }
+    const adapter = new ApifyAdapter(ctx, { apifyTokenEnv: 'APIFY_API_TOKEN', apifyActorIds: ['a/b'], apifyManualEnabled: true, apifyMaxChargeUsd: 0.25, apifyTimeoutSecs: 30, apifyMaxItems: 4 }, mockFetch)
+    const result = await adapter.fetch({ keywords: ['Sun'], sinceHours: 24, limit: 10, apifyManual: true })
+    expect(result.skipped).toBeUndefined()
+    expect(authorizations).toEqual(Array(3).fill('Bearer fake-token-from-ui'))
+    expect(JSON.stringify(result)).not.toContain('fake-token-from-ui')
+    await ctx.fiber.dispose()
+  })
+
   it.each(['paid', 'missing', 'failure', 'unknown-price'])('does not start an Actor when verification is %s', async (caseName) => {
     process.env.TEST_APIFY_TOKEN = 'test-token'
     let started = false
