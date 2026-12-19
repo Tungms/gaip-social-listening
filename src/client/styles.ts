@@ -859,18 +859,6 @@ html[data-sg-style-dark] .gaip-sl-root,
   white-space: nowrap;
 }
 
-.gaip-sl-storage-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  border-radius: 999px;
-  font-size: 11.5px;
-  font-weight: 600;
-  border: 1px solid var(--sl-border);
-  background: var(--sl-surface);
-}
-
 .gaip-sl-notice {
   padding: 9px 12px;
   border-radius: var(--sl-radius-sm);
@@ -1347,33 +1335,6 @@ html[data-sg-style-dark] .gaip-sl-root,
 
 /* === Motion Design System === */
 
-@keyframes gaip-pulse-ring {
-  0% {
-    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.52);
-  }
-  70% {
-    box-shadow: 0 0 0 6px rgba(16, 185, 129, 0);
-  }
-  100% {
-    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0);
-  }
-}
-
-.gaip-live-dot {
-  display: inline-block;
-  width: 8px;
-  height: 8px;
-  border-radius: 999px;
-  background: #10b981;
-  animation: gaip-pulse-ring 2.2s var(--gaip-ease-out) infinite;
-  flex-shrink: 0;
-}
-
-.gaip-live-dot[data-mode='local'] {
-  background: #3b82f6;
-  animation: none;
-}
-
 @keyframes gaip-crisis-beacon {
   0% {
     box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.5);
@@ -1749,7 +1710,6 @@ svg.gaip-sl-catalog-logo { color: #303030; }
 @media (max-width: 640px) { .gaip-sl-catalog-layout { grid-template-columns: minmax(0, 1fr); gap: 12px; } .gaip-sl-catalog-groups { flex-direction: row; flex-wrap: wrap; } .gaip-sl-catalog-row { flex-wrap: wrap; } }
 
 @media (prefers-reduced-motion: reduce) {
-  .gaip-live-dot,
   .gaip-crisis-beacon,
   .gaip-tab-panel,
   .gaip-stagger-item,

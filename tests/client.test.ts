@@ -679,7 +679,8 @@ describe('lib/client.js bundle & slot registration tests', () => {
 
     // 1. OverviewTab: populated, empty, error
     const ovDataHtml = renderToStaticMarkup(h(OverviewTab, { initialData: SAMPLE_OVERVIEW }))
-    expect(ovDataHtml).toContain('Cloud Run · BigQuery + Firestore')
+    expect(ovDataHtml).not.toContain('Cloud Run · BigQuery')
+    expect(ovDataHtml).toContain('Cập nhật:')
     expect(ovDataHtml).toContain('Phú Quốc đẩy nhanh hạ tầng đón APEC 2027')
     expect(ovDataHtml).toContain('Đã kiểm duyệt')
     expect(ovDataHtml).toContain('<svg')
@@ -699,7 +700,7 @@ describe('lib/client.js bundle & slot registration tests', () => {
         },
       }),
     )
-    expect(ovBqOnlyHtml).toContain('Cloud Run · BigQuery')
+    expect(ovBqOnlyHtml).not.toContain('Cloud Run · BigQuery')
     expect(ovBqOnlyHtml).not.toContain('Cloud Run · BigQuery + Firestore')
 
     const ovEmptyHtml = renderToStaticMarkup(
@@ -713,7 +714,7 @@ describe('lib/client.js bundle & slot registration tests', () => {
         },
       }),
     )
-    expect(ovEmptyHtml).toContain('Lưu cục bộ SQLite')
+    expect(ovEmptyHtml).not.toContain('Lưu cục bộ SQLite')
     expect(ovEmptyHtml).toContain('Chưa có bài viết nào khớp điều kiện lọc')
 
     const ovErrHtml = renderToStaticMarkup(
@@ -1221,7 +1222,6 @@ describe('lib/client.js bundle & slot registration tests', () => {
   it('ships v0.4.0 Motion Design System CSS keyframes, prefers-reduced-motion, and SSR-safe motion components across all tabs and slots', () => {
     // 1. Verify core motion keyframes & reduced-motion accessibility rule in styles.ts
     for (const token of [
-      '@keyframes gaip-pulse-ring',
       '@keyframes gaip-crisis-beacon',
       '@keyframes gaip-tab-enter',
       '@keyframes gaip-stagger-in',
@@ -1274,7 +1274,7 @@ describe('lib/client.js bundle & slot registration tests', () => {
     expect(ovLoadingHtml).toContain('data-gaip-skeleton="dashboard"')
 
     const ovPopulatedHtml = renderToStaticMarkup(h(OverviewTab, { initialData: SAMPLE_OVERVIEW }))
-    expect(ovPopulatedHtml).toContain('gaip-live-dot')
+    expect(ovPopulatedHtml).not.toContain('gaip-live-dot')
     expect(ovPopulatedHtml).toContain('gaip-chart-bar')
     expect(ovPopulatedHtml).toContain('gaip-chart-line')
     expect(ovPopulatedHtml).toContain('gaip-sentiment-seg')

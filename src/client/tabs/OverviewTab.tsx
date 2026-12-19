@@ -533,13 +533,6 @@ export function OverviewTab({
     }
   }
 
-  const storageLabel =
-    data?.storageStatus.mode === 'gcp'
-      ? data.storageStatus.workflowBackend === 'bigquery'
-        ? 'Cloud Run · BigQuery'
-        : 'Cloud Run · BigQuery + Firestore'
-      : 'Lưu cục bộ SQLite'
-
   const kpis = data?.kpis
   const mentions = data?.mentions ?? []
   const clusters = data?.clusters ?? []
@@ -699,21 +692,11 @@ export function OverviewTab({
   return (
     <div className="gaip-view gaip-sl-overview" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
       <div className="gaip-sl-topbar">
-        <div className="gaip-sl-actions-row">
-          <span className="gaip-sl-storage-pill" data-storage-mode={data?.storageStatus.mode ?? 'local'}>
-            <span
-              className="gaip-live-dot"
-              data-mode={data?.storageStatus.mode === 'gcp' ? 'gcp' : 'local'}
-              aria-hidden="true"
-            />
-            {storageLabel}
+        {data?.generatedAt ? (
+          <span className="gaip-sl-muted" style={{ fontSize: '11.5px' }}>
+            {`Cập nhật: ${formatVnDateTime(data.generatedAt)}`}
           </span>
-          {data?.generatedAt ? (
-            <span className="gaip-sl-muted" style={{ fontSize: '11.5px' }}>
-              {`Cập nhật: ${formatVnDateTime(data.generatedAt)}`}
-            </span>
-          ) : null}
-        </div>
+        ) : null}
 
         <div className="gaip-sl-actions-row">
           <div className="gaip-sl-scan-group">
