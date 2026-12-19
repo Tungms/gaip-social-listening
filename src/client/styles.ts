@@ -909,6 +909,7 @@ html[data-sg-style-dark] .gaip-sl-root,
 }
 
 .gaip-sl-overview .gaip-sl-list { gap: 0; }
+.gaip-sl-overview .gaip-sl-hotspot-list { gap: 10px; }
 .gaip-sl-overview .gaip-sl-item {
   border: 0;
   border-bottom: 1px solid var(--sl-border);
