@@ -1,6 +1,6 @@
 {
   "name": "@sungroup/gaip-social-listening",
-  "version": "0.8.11",
+  "version": "0.8.13",
   "description": "Plugin Lắng nghe dư luận cho GenAI Platform — tổng hợp, lọc nhiễu, báo cáo và cảnh báo dư luận Sun Group (toàn Tập đoàn, Phú Quốc & APEC).",
   "type": "module",
   "main": "lib/index.js",

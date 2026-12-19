@@ -521,6 +521,10 @@ html[data-sg-style-dark] .gaip-sl-root,
   }
 }
 
+.gaip-sl-critical-summary { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 12px 14px; border: 1px solid var(--sl-danger-border); border-radius: var(--sl-radius-sm); background: var(--sl-danger-bg); color: var(--sl-danger); }
+.gaip-sl-analytics > summary { cursor: pointer; padding: 10px 12px; border: 1px solid var(--sl-border); border-radius: var(--sl-radius-sm); font-weight: 500; }
+.gaip-sl-analytics > summary:focus-visible { outline: 2px solid var(--sl-accent); outline-offset: 2px; }
+.gaip-sl-analytics[open] > summary { margin-bottom: 12px; }
 .gaip-sl-filter-bar {
   display: flex;
   gap: 8px;
@@ -917,6 +921,15 @@ html[data-sg-style-dark] .gaip-sl-root,
     border-color 150ms ease,
     background-color 150ms ease,
     box-shadow 150ms ease;
+}
+
+.gaip-sl-overview .gaip-sl-list { gap: 0; }
+.gaip-sl-overview .gaip-sl-item {
+  border: 0;
+  border-bottom: 1px solid var(--sl-border);
+  border-radius: 0;
+  padding: 10px 2px;
+  gap: 5px;
 }
 
 .gaip-sl-item:hover {

@@ -832,6 +832,9 @@ describe('lib/client.js bundle & slot registration tests', () => {
       ],
     }
     const html = renderToStaticMarkup(h(OverviewTab, { initialData: crisisOverview }))
+    expect(html).toContain('1 bài Cấp 2–3 trong bộ lọc hiện tại')
+    expect(html).toContain('Xem luồng tin')
+    expect(html).toContain('<summary>Tổng quan phân tích</summary>')
     expect(html).toContain('Xem nhanh')
     expect(html).toContain('Mở trong Chat')
     expect(html).toContain('Chỉnh nhãn AI')
