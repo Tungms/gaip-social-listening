@@ -7,13 +7,17 @@ import { SocialListeningDashboard } from '../src/client/index.tsx'
 it('opens the catalog, filters platforms, loads details and retries errors', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   let attempts = 0
-  const fetchMock = vi.fn<typeof fetch>(async (url) => {
+  const fetchMock = vi.fn<typeof fetch>(async (url, options) => {
     const target = String(url)
     if (target.includes('platform=tiktok')) {
       if (++attempts === 1) return Response.json({ ok: false, error: { message: 'unavailable' } }, { status: 502 })
       return Response.json({ ok: true, data: { platform: { slug: 'tiktok', label: 'TikTok', category: 'Social' }, capabilities: [{ id: 'search', description: 'Search posts', endpoints: [{ id: 'one', name: 'Keyword search', provider_display: 'Example provider', cost: { value: 0.01, currency: 'USD', unit: 'call' }, input: { queryParams: { keyword: { required: true } } } }] }], extended: [] } })
     }
     if (target.includes('treg-catalog')) return Response.json({ ok: true, data: { platforms: [{ slug: 'douyin', label: 'Douyin', category: 'Social', endpoints: 1, capabilities: 1, providers: [] }, { slug: 'tiktok', label: 'TikTok', category: 'Social', endpoints: 1, capabilities: 1, providers: ['example'] }, { slug: 'web', label: 'Web search', category: 'SEO', endpoints: 1, capabilities: 1, providers: [] }, { slug: 'unknown-platform', label: 'Unknown platform', category: 'SEO', endpoints: 1, capabilities: 1, providers: [] }, { slug: 'constructor', label: 'Constructor platform', category: 'SEO', endpoints: 1, capabilities: 1, providers: [] }] } })
+    if (target.includes('watchlists')) {
+      const enabledSources = options?.method === 'POST' ? JSON.parse(String(options.body)).enabledSources : ['rss_news', 'apify']
+      return Response.json({ ok: true, data: { watchlists: [], enabledSources } })
+    }
     return Response.json({ ok: false, error: { message: 'Unavailable' } }, { status: 503 })
   })
   vi.stubGlobal('fetch', fetchMock)
@@ -28,7 +32,14 @@ it('opens the catalog, filters platforms, loads details and retries errors', asy
     expect(container.textContent).toContain('TikTok')
     await act(async () => button('Từ khóa & cảnh báo').click())
     expect(container.querySelector('.gaip-sl-tabs [aria-current="page"]')?.textContent).toContain('Từ khóa & cảnh báo')
-    await act(async () => button('Xem catalog treg').click())
+    expect(container.textContent).not.toContain('Xem catalog treg')
+    expect(container.textContent).toContain('Nguồn thu thập dữ liệu')
+    const sourceOptions = container.querySelectorAll('.gaip-sl-item input[type="checkbox"]')
+    expect(sourceOptions).toHaveLength(4)
+    await act(async () => (sourceOptions[1] as HTMLInputElement).click())
+    expect(fetchMock).toHaveBeenCalledWith('api/social-listening/watchlists', expect.objectContaining({ method: 'POST', body: JSON.stringify({ action: 'toggle_source', enabledSources: ['rss_news'] }) }))
+    expect((sourceOptions[1] as HTMLInputElement).checked).toBe(false)
+    await act(async () => button('Catalog treg').click())
     expect(container.textContent).toContain('TikTok')
     expect(button('TikTok').querySelector('img')?.getAttribute('src')).toMatch(/^data:image\/svg\+xml;base64,/)
     const douyin = button('Douyin')

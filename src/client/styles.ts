@@ -1727,7 +1727,6 @@ html[data-sg-style-dark] .gaip-sl-root,
   animation: gaip-toast-in 220ms var(--gaip-ease-out) both;
 }
 
- .gaip-sl-catalog-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
 .gaip-sl-catalog { min-width: 0; padding: 16px 0; }
 .gaip-sl-catalog h2, .gaip-sl-catalog h3 { margin: 12px 0 4px; }
 .gaip-sl-catalog-back { border: 0; background: transparent; color: inherit; cursor: pointer; padding: 0; text-decoration: underline; }

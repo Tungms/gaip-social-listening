@@ -149,7 +149,7 @@ export function SocialListeningDashboard({
 
           {activeTab === 'report' ? <ReportTab ctx={ctx} /> : null}
 
-          {activeTab === 'sources' ? <SourcesTab ctx={ctx} onOpenCatalog={() => setCatalogOpen(true)} /> : null}
+          {activeTab === 'sources' ? <SourcesTab ctx={ctx} /> : null}
         </div>}
       </div>
     </div>
