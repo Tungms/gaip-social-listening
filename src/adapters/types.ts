@@ -6,6 +6,7 @@ export interface AdapterFetchRequest {
   sinceHours: number
   limit: number
   signal?: AbortSignal
+  apifyManual?: boolean
 }
 
 export interface AdapterFetchResult {

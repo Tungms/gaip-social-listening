@@ -8,7 +8,7 @@ export const DEFAULT_APIFY_ACTORS: readonly string[] = [
   'apify~google-search-scraper',
 ]
 
-const APIFY_REQUEST_TIMEOUT_MS = 25_000
+const APIFY_PREFLIGHT_TIMEOUT_MS = 10_000
 
 function asString(value: unknown): string {
   return typeof value === 'string' ? value.trim() : ''
@@ -222,11 +222,17 @@ export class ApifyAdapter implements MentionSourceAdapter {
 
   constructor(
     private readonly ctx: Context,
-    private readonly config: Pick<PluginConfig, 'apifyTokenEnv' | 'apifyActorIds'>,
+    private readonly config: Pick<PluginConfig, 'apifyTokenEnv' | 'apifyActorIds' | 'apifyManualEnabled' | 'apifyMaxChargeUsd' | 'apifyTimeoutSecs' | 'apifyMaxItems'>,
     private readonly fetchImpl: typeof fetch = fetch,
   ) {}
 
   async fetch(req: AdapterFetchRequest): Promise<AdapterFetchResult> {
+    const skip = (warning: string): AdapterFetchResult => ({ source: this.source, items: [], skipped: true, warning })
+    if (!this.config.apifyManualEnabled || req.apifyManual !== true) return skip('Apify chỉ chạy thủ công khi quản trị viên đã bật và yêu cầu xác nhận rõ nguồn Apify.')
+    const maxCharge = this.config.apifyMaxChargeUsd
+    const timeout = this.config.apifyTimeoutSecs
+    const maxItems = this.config.apifyMaxItems
+    if (typeof maxCharge !== 'number' || !Number.isFinite(maxCharge) || maxCharge <= 0 || maxCharge > 5 || !Number.isInteger(timeout) || timeout! < 1 || timeout! > 120 || !Number.isInteger(maxItems) || maxItems! < 1 || maxItems! > 100) return skip('Chưa cấu hình giới hạn Apify hợp lệ.')
     const token = await resolveCredentialRef(this.ctx, credentialRef(this.config.apifyTokenEnv))
     if (!token) {
       return {
@@ -241,19 +247,45 @@ export class ApifyAdapter implements MentionSourceAdapter {
       ? this.config.apifyActorIds
       : [...DEFAULT_APIFY_ACTORS]
 
+    if (actorIds.length !== 1 || !/^[\w-]+[~/][\w-]+$/.test(actorIds[0]!)) return skip('Cấu hình đúng một Apify Actor trước khi chạy.')
+    const actorId = normalizeActorId(actorIds[0]!)
+    const headers = { authorization: `Bearer ${token}` }
+    const preflightSignal = req.signal ? AbortSignal.any([req.signal, AbortSignal.timeout(APIFY_PREFLIGHT_TIMEOUT_MS)]) : AbortSignal.timeout(APIFY_PREFLIGHT_TIMEOUT_MS)
+    let pricingModel: string
+    try {
+      const account = await this.fetchImpl('https://api.apify.com/v2/users/me', { headers, signal: preflightSignal })
+      if (!account.ok) return skip('Không xác minh được gói Apify Free.')
+      const user = await account.json() as { data?: { plan?: { tier?: unknown; monthlyBasePriceUsd?: unknown }; isPaying?: unknown } }
+      if (user.data?.plan?.tier !== 'FREE' || user.data.plan.monthlyBasePriceUsd !== 0 || user.data.isPaying !== false) return skip('Tài khoản Apify không được xác nhận là gói Free.')
+      const actor = await this.fetchImpl(`https://api.apify.com/v2/acts/${encodeURIComponent(actorId)}`, { headers, signal: preflightSignal })
+      if (!actor.ok) return skip('Không xác minh được giá Apify Actor.')
+      const info = await actor.json() as { data?: { pricingInfos?: Array<{ startedAt?: unknown; pricingModel?: unknown }> } }
+      const records = info.data?.pricingInfos
+      if (!Array.isArray(records) || records.length === 0 || records.some(p => typeof p.startedAt !== 'string' || !Number.isFinite(Date.parse(p.startedAt)))) return skip('Không xác minh được giá Apify Actor.')
+      const active = records.filter(p => Date.parse(p.startedAt as string) <= Date.now()).sort((a, b) => Date.parse(b.startedAt as string) - Date.parse(a.startedAt as string))
+      if (active.length === 0 || (active.length > 1 && active[0]!.startedAt === active[1]!.startedAt) || typeof active[0]!.pricingModel !== 'string') return skip('Không xác minh được giá Apify Actor.')
+      pricingModel = active[0]!.pricingModel
+      if (!['FREE', 'PAY_PER_EVENT', 'PRICE_PER_DATASET_ITEM'].includes(pricingModel)) return skip('Loại giá Apify Actor chưa được hỗ trợ.')
+    } catch {
+      return skip('Không xác minh được tài khoản hoặc giá Apify Actor.')
+    }
+
     const now = new Date()
     const cutoffMs = now.getTime() - req.sinceHours * 3600 * 1000
     const exclude = req.excludeKeywords ?? []
     const items: RawMentionInput[] = []
     const warnings: string[] = []
-    const perActorLimit = Math.max(5, Math.ceil(req.limit / actorIds.length))
+    const perActorLimit = Math.min(req.limit, maxItems!)
 
     for (const rawActorId of actorIds) {
       if (req.signal?.aborted) break
       const actorId = normalizeActorId(rawActorId)
-      const endpoint = `https://api.apify.com/v2/acts/${encodeURIComponent(actorId)}/run-sync-get-dataset-items?limit=${perActorLimit}`
+      const params = new URLSearchParams({ limit: String(perActorLimit), timeout: String(timeout), restartOnError: 'false' })
+      if (pricingModel === 'PAY_PER_EVENT' || pricingModel === 'PRICE_PER_DATASET_ITEM') params.set('maxTotalChargeUsd', String(maxCharge))
+      if (pricingModel === 'PRICE_PER_DATASET_ITEM') params.set('maxItems', String(perActorLimit))
+      const endpoint = `https://api.apify.com/v2/acts/${encodeURIComponent(actorId)}/run-sync-get-dataset-items?${params}`
       const timeoutController = new AbortController()
-      const timer = setTimeout(() => timeoutController.abort(), APIFY_REQUEST_TIMEOUT_MS)
+      const timer = setTimeout(() => timeoutController.abort(), (timeout! + 15) * 1000)
       const signal = req.signal
         ? AbortSignal.any([req.signal, timeoutController.signal])
         : timeoutController.signal
@@ -291,7 +323,7 @@ export class ApifyAdapter implements MentionSourceAdapter {
         }
       } catch (error) {
         if (req.signal?.aborted) throw error
-        warnings.push(`Apify actor ${actorId}: ${error instanceof Error ? error.message : String(error)}`)
+        warnings.push(`Apify actor ${actorId}: không xác định được kết quả; kiểm tra Apify trước khi chạy lại.`)
       } finally {
         clearTimeout(timer)
       }

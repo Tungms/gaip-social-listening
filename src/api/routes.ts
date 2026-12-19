@@ -130,6 +130,7 @@ const MAX_FETCH_AUTO_TRIAGE = 60
 const isoDateStringSchema = z.string().regex(ISO_DATE_RE, 'Yêu cầu định dạng ngày YYYY-MM-DD')
 
 const fetchRequestSchema = z.object({
+  apifyManual: z.boolean().optional(),
   watchlistId: z.string().min(1).optional(),
   keywords: z.array(z.string().min(1)).optional(),
   sources: z.array(mentionSourceSchema).optional(),
@@ -966,6 +967,7 @@ export function createFetchHandler(runtime: ListeningRuntime) {
             excludeKeywords,
             sinceHours,
             limit,
+            apifyManual: args.apifyManual === true && args.sources?.includes('apify') === true,
             signal: req.signal,
           })
           if (result.warning) warnings.push(result.warning)

@@ -1,5 +1,11 @@
 # @sungroup/gaip-social-listening
 
+## Chạy Apify thủ công
+
+Apify mặc định tắt. Đặt `apifyManualEnabled: true` trong cấu hình plugin cùng `apifyMaxChargeUsd`, `apifyTimeoutSecs` và `apifyMaxItems`; mặc định lần lượt là 0,25 USD, 30 giây và 10 kết quả. Cấu hình tối đa một Actor trong `apifyActorIds`; để trống dùng Google Search Scraper. Lưu `APIFY_API_TOKEN` ở server bằng GCP Secret Manager, không đặt token trong cấu hình plugin, chat hoặc log.
+
+Gửi yêu cầu thủ công tới `POST /api/social-listening/fetch` với JSON chứa `"sources":["apify"]`, `"apifyManual":true` và `"keywords":["Sun Group"]`. Plugin kiểm tra gói Free của tài khoản tương ứng token qua API Apify và loại giá Actor trước khi chạy; thiếu thông tin hoặc loại giá không hỗ trợ sẽ không chạy. Các lượt quét nền và công cụ chat không tự chạy Apify. Gói Free dừng dịch vụ khi hết hạn mức theo [Apify](https://docs.apify.com/account/subscriptions); giới hạn từng lượt không bao gồm toàn bộ chi phí tài nguyên và không thay thế trần tài khoản. Nếu kết nối bị gián đoạn, kiểm tra trạng thái trên Apify trước khi thử lại vì Actor có thể vẫn chạy.
+
 Plugin **Lắng nghe dư luận** dành cho **GenAI Platform** — tổng hợp, lọc nhiễu, báo cáo và cảnh báo dư luận **Sun Group** (toàn Tập đoàn, Sun World, Sun Property, Sun Hospitality, Sun PhuQuoc Airways, Phú Quốc & APEC 2027) với bản tin nhanh 1 bước trong Chat, Dashboard 3 tab, khung xem nhanh cụm sự vụ (chỉ đọc) và báo cáo lãnh đạo theo ngày đăng gốc.
 
 ## Cài đặt vào GenAI Platform

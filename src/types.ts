@@ -114,6 +114,10 @@ export interface PluginConfig {
   crisisSpikeMultiplier: number
   enabledSources: MentionSource[]
   apifyActorIds: string[]
+  apifyManualEnabled?: boolean
+  apifyMaxChargeUsd?: number
+  apifyTimeoutSecs?: number
+  apifyMaxItems?: number
   smccBaseUrl: string
   socialheatBaseUrl: string
   dataDir: string

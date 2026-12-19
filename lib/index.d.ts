@@ -91,6 +91,10 @@ interface PluginConfig {
   crisisSpikeMultiplier: number;
   enabledSources: MentionSource[];
   apifyActorIds: string[];
+  apifyManualEnabled?: boolean;
+  apifyMaxChargeUsd?: number;
+  apifyTimeoutSecs?: number;
+  apifyMaxItems?: number;
   smccBaseUrl: string;
   socialheatBaseUrl: string;
   dataDir: string;
@@ -526,6 +530,10 @@ declare const Config: Schema<Schemastery.ObjectS<NoInfer<{
   crisisSpikeMultiplier: Schema<number, number, "defined">;
   enabledSources: Schema<MentionSource[], MentionSource[], "defined">;
   apifyActorIds: Schema<string[], string[], "defined">;
+  apifyManualEnabled: Schema<boolean, boolean, "defined">;
+  apifyMaxChargeUsd: Schema<number, number, "defined">;
+  apifyTimeoutSecs: Schema<number, number, "defined">;
+  apifyMaxItems: Schema<number, number, "defined">;
   smccBaseUrl: Schema<string, string, "defined">;
   socialheatBaseUrl: Schema<string, string, "defined">;
   dataDir: Schema<string, string, "defined">;
@@ -546,6 +554,10 @@ declare const Config: Schema<Schemastery.ObjectS<NoInfer<{
   crisisSpikeMultiplier: Schema<number, number, "defined">;
   enabledSources: Schema<MentionSource[], MentionSource[], "defined">;
   apifyActorIds: Schema<string[], string[], "defined">;
+  apifyManualEnabled: Schema<boolean, boolean, "defined">;
+  apifyMaxChargeUsd: Schema<number, number, "defined">;
+  apifyTimeoutSecs: Schema<number, number, "defined">;
+  apifyMaxItems: Schema<number, number, "defined">;
   smccBaseUrl: Schema<string, string, "defined">;
   socialheatBaseUrl: Schema<string, string, "defined">;
   dataDir: Schema<string, string, "defined">;

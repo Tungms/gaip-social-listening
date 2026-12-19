@@ -226,8 +226,8 @@ describe('Apify, SMCC & SocialHeat adapters', () => {
 
   it('skips Apify gracefully when APIFY_API_TOKEN is missing', async () => {
     const ctx = new Context()
-    const adapter = new ApifyAdapter(ctx, { apifyTokenEnv: 'APIFY_API_TOKEN_MISSING_TEST', apifyActorIds: [] })
-    const res = await adapter.fetch({ keywords: ['Phú Quốc'], sinceHours: 24, limit: 10 })
+    const adapter = new ApifyAdapter(ctx, { apifyTokenEnv: 'APIFY_API_TOKEN_MISSING_TEST', apifyActorIds: [], apifyManualEnabled: true, apifyMaxChargeUsd: 0.25, apifyTimeoutSecs: 30, apifyMaxItems: 10 })
+    const res = await adapter.fetch({ keywords: ['Phú Quốc'], sinceHours: 24, limit: 10, apifyManual: true })
     expect(res.skipped).toBe(true)
     expect(res.items).toHaveLength(0)
     expect(res.warning).toContain('APIFY_API_TOKEN_MISSING_TEST')
@@ -281,7 +281,7 @@ describe('Apify, SMCC & SocialHeat adapters', () => {
     expect(organic[1]?.publisher).toBe('tuoitre.vn')
   })
 
-  it('sends Authorization: Bearer header in ApifyAdapter without token in query string', async () => {
+  it('blocks concurrent requests even with an Apify token configured', async () => {
     process.env.TEST_APIFY_TOKEN = 'apify_secret_xyz'
     const ctx = new Context()
     let capturedUrl = ''
@@ -308,11 +308,70 @@ describe('Apify, SMCC & SocialHeat adapters', () => {
       { apifyTokenEnv: 'TEST_APIFY_TOKEN', apifyActorIds: ['apify/google-search-scraper'] },
       mockFetch,
     )
-    const res = await adapter.fetch({ keywords: ['Phú Quốc'], sinceHours: 24, limit: 10 })
-    expect(capturedAuth).toBe('Bearer apify_secret_xyz')
-    expect(capturedUrl).not.toContain('apify_secret_xyz')
-    expect(capturedUrl).toContain('apify~google-search-scraper')
+    const [res, second] = await Promise.all([
+      adapter.fetch({ keywords: ['Phú Quốc'], sinceHours: 24, limit: 10 }),
+      adapter.fetch({ keywords: ['Phú Quốc'], sinceHours: 24, limit: 10 }),
+    ])
+    expect(capturedAuth).toBe('')
+    expect(capturedUrl).toBe('')
+    expect(res.skipped).toBe(true)
+    expect(second.skipped).toBe(true)
+    expect(res.items).toHaveLength(0)
+  })
+
+  it.each(['PAY_PER_EVENT', 'PRICE_PER_DATASET_ITEM', 'FREE'])('verifies Free account and applies limits for %s', async (pricingModel) => {
+    process.env.TEST_APIFY_TOKEN = 'test-token'
+    const calls: Array<{ url: string; auth: string }> = []
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = String(input)
+      calls.push({ url, auth: new Headers(init?.headers).get('authorization') ?? '' })
+      if (url.endsWith('/users/me')) return Response.json({ data: { plan: { tier: 'FREE', monthlyBasePriceUsd: 0 }, isPaying: false } })
+      if (init?.method !== 'POST') return Response.json({ data: { pricingInfos: [{ startedAt: '2020-01-01T00:00:00Z', pricingModel }] } })
+      return Response.json([{ url: 'https://example.com/post', text: 'Sun Group' }])
+    }
+    const adapter = new ApifyAdapter(new Context(), { apifyTokenEnv: 'TEST_APIFY_TOKEN', apifyActorIds: ['a/b'], apifyManualEnabled: true, apifyMaxChargeUsd: 0.25, apifyTimeoutSecs: 30, apifyMaxItems: 4 }, mockFetch)
+    const res = await adapter.fetch({ keywords: ['Sun'], sinceHours: 24, limit: 50, apifyManual: true })
     expect(res.items).toHaveLength(1)
+    expect(calls).toHaveLength(3)
+    expect(calls.every(c => c.auth === 'Bearer test-token' && !c.url.includes('test-token'))).toBe(true)
+    const url = new URL(calls[2]!.url)
+    expect(url.searchParams.get('timeout')).toBe('30')
+    expect(url.searchParams.get('limit')).toBe('4')
+    expect(url.searchParams.get('maxItems')).toBe(pricingModel === 'PRICE_PER_DATASET_ITEM' ? '4' : null)
+    expect(url.searchParams.get('maxTotalChargeUsd')).toBe(pricingModel === 'FREE' ? null : '0.25')
+  })
+
+  it.each(['paid', 'missing', 'failure', 'unknown-price'])('does not start an Actor when verification is %s', async (caseName) => {
+    process.env.TEST_APIFY_TOKEN = 'test-token'
+    let started = false
+    const mockFetch: typeof fetch = async (input, init) => {
+      if (init?.method === 'POST') { started = true; return Response.json([]) }
+      if (caseName === 'failure') throw new Error('test-token')
+      if (String(input).endsWith('/users/me')) return Response.json(caseName === 'missing' ? {} : { data: { plan: { tier: caseName === 'paid' ? 'PERSONAL' : 'FREE', monthlyBasePriceUsd: 0 }, isPaying: false } })
+      return Response.json({ data: { pricingInfos: [{ startedAt: '2020-01-01T00:00:00Z', pricingModel: 'UNKNOWN' }] } })
+    }
+    const adapter = new ApifyAdapter(new Context(), { apifyTokenEnv: 'TEST_APIFY_TOKEN', apifyActorIds: ['a/b'], apifyManualEnabled: true, apifyMaxChargeUsd: 0.25, apifyTimeoutSecs: 30, apifyMaxItems: 4 }, mockFetch)
+    const res = await adapter.fetch({ keywords: ['Sun'], sinceHours: 24, limit: 10, apifyManual: true })
+    expect(res.skipped).toBe(true)
+    expect(res.warning).not.toContain('test-token')
+    expect(started).toBe(false)
+  })
+
+  it('checks the Free account and pricing separately for concurrent manual runs', async () => {
+    process.env.TEST_APIFY_TOKEN = 'test-token'
+    let accounts = 0
+    let prices = 0
+    let starts = 0
+    const mockFetch: typeof fetch = async (input, init) => {
+      if (String(input).endsWith('/users/me')) { accounts++; return Response.json({ data: { plan: { tier: 'FREE', monthlyBasePriceUsd: 0 }, isPaying: false } }) }
+      if (init?.method !== 'POST') { prices++; return Response.json({ data: { pricingInfos: [{ startedAt: '2020-01-01T00:00:00Z', pricingModel: 'PAY_PER_EVENT' }] } }) }
+      starts++
+      return Response.json([])
+    }
+    const adapter = new ApifyAdapter(new Context(), { apifyTokenEnv: 'TEST_APIFY_TOKEN', apifyActorIds: ['a/b'], apifyManualEnabled: true, apifyMaxChargeUsd: 0.25, apifyTimeoutSecs: 30, apifyMaxItems: 4 }, mockFetch)
+    const req = { keywords: ['Sun'], sinceHours: 24, limit: 10, apifyManual: true }
+    await Promise.all([adapter.fetch(req), adapter.fetch(req)])
+    expect([accounts, prices, starts]).toEqual([2, 2, 2])
   })
 
   it('reports unconfigured status, preserves baseUrl path prefix, and wraps network/JSON errors for SMCC and SocialHeat', async () => {
