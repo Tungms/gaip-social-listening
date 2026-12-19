@@ -11,7 +11,6 @@ import { downloadTextFile, formatNumber, safeText, SOURCE_LABEL } from '../utils
 
 export interface SourcesTabProps {
   ctx?: ClientContext
-  /** @deprecated Open the catalog through the dashboard navigation. */
   onOpenCatalog?: () => void
   initialWatchlists?: WatchlistRecord[]
   initialEnabledSources?: MentionSource[]
@@ -22,6 +21,7 @@ const ALL_SOURCES: readonly MentionSource[] = ['rss_news', 'apify', 'smcc', 'soc
 
 export function SourcesTab({
   ctx,
+  onOpenCatalog,
   initialWatchlists,
   initialEnabledSources,
   initialError,
@@ -347,6 +347,7 @@ export function SourcesTab({
 
       <div className="gaip-sl-card">
         <strong>Nguồn thu thập dữ liệu</strong>
+        {onOpenCatalog ? <div><button type="button" className="gaip-sl-btn gaip-sl-btn-sm" onClick={onOpenCatalog}>Xem catalog treg</button></div> : null}
         {awaiting && !loaded ? (
           <SourceGridSkeleton />
         ) : (

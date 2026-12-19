@@ -133,24 +133,24 @@ export function SocialListeningDashboard({
               key={tab.id}
               type="button"
               className="gaip-sl-tab"
-              aria-current={!catalogOpen && activeTab === tab.id ? "page" : undefined}
-              data-active={!catalogOpen && activeTab === tab.id}
+              aria-current={activeTab === tab.id ? "page" : undefined}
+              data-active={activeTab === tab.id}
               onClick={() => selectTab(tab.id)}
             >
               <span>{tab.label}</span>
             </button>
           ))}
-          <button type="button" className="gaip-sl-tab" aria-current={catalogOpen ? "page" : undefined} data-active={catalogOpen} onClick={() => setCatalogOpen(true)}>Catalog treg</button>
           <SlideIndicator variant="line" />
         </div>
 
-        {catalogOpen ? <TregCatalog onClose={() => setCatalogOpen(false)} /> : <div key={activeTab} className="gaip-tab-panel" data-dir={direction}>
+        {catalogOpen ? <TregCatalog onClose={() => setCatalogOpen(false)} /> : null}
+        <div key={activeTab} className="gaip-tab-panel" data-dir={direction} hidden={catalogOpen}>
           {activeTab === 'overview' ? <OverviewTab ctx={ctx} /> : null}
 
           {activeTab === 'report' ? <ReportTab ctx={ctx} /> : null}
 
-          {activeTab === 'sources' ? <SourcesTab ctx={ctx} /> : null}
-        </div>}
+          {activeTab === 'sources' ? <SourcesTab ctx={ctx} onOpenCatalog={() => setCatalogOpen(true)} /> : null}
+        </div>
       </div>
     </div>
   )
