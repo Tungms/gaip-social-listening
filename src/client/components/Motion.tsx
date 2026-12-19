@@ -116,7 +116,7 @@ export function DashboardSkeleton(): React.ReactElement {
     <div
       style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}
       role="status"
-      aria-label="Đang tải dữ liệu Lắng nghe MXH & Báo chí"
+      aria-label="Đang tải dữ liệu Lắng nghe dư luận"
       data-gaip-skeleton="dashboard"
     >
       <div className="gaip-sl-kpi-grid">

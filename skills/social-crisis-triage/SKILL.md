@@ -13,7 +13,7 @@ Sử dụng quy trình này khi người dùng yêu cầu kiểm tra rủi ro tr
 2. Khi cần chạy đợt thu thập & sàng lọc đầy đủ theo lô, gọi `listening_fetch_mentions` để kéo tin mới từ các nguồn đã bật (mặc định phủ các watchlist `sun-group`, `phu-quoc` và `apec-phu-quoc`).
 3. Với các bài chỉ có tiêu đề hoặc trích đoạn quá ngắn (< 100 ký tự) nhưng có dấu hiệu nhạy cảm, gọi `listening_enrich_article` để lấy toàn văn bài báo trước khi chấm điểm.
 4. Đọc theo lô 10–15 bài `pending` và chấm từng bài theo bộ tiêu chí ở Mục 2 & Mục 3.
-5. Gọi `listening_save_analysis` để lưu toàn bộ kết quả vào kho dữ liệu Lắng nghe MXH (`isRelevant`, `isOldRecycled`, `sentiment`, `crisisLevel`, `topic`, `summary`).
+5. Gọi `listening_save_analysis` để lưu toàn bộ kết quả vào kho dữ liệu Lắng nghe dư luận (`isRelevant`, `isOldRecycled`, `sentiment`, `crisisLevel`, `topic`, `summary`).
 6. Sau khi phân loại, tổng hợp kết quả cho người dùng (điểm nóng Cấp 2–3, nhóm phản hồi khách, nhóm tin tích cực) rồi xử lý theo nhu cầu:
    - **Điểm nóng Cấp 2 hoặc Cấp 3:** gọi `listening_send_alert` (dùng `dryRun: true` trước nếu cần người dùng duyệt nội dung, hoặc gửi trực tiếp khi người dùng đã yêu cầu cảnh báo ngay). Khi người dùng nhờ soạn phát ngôn, gọi `listening_generate_action` (`kind: "crisis_pack"`) để sinh Holding Statement, Q&A và Lưu ý Người phát ngôn.
    - **Phản ánh khách hàng / nghi seeding / tin đồn trên MXH:** gọi `listening_generate_action` (`kind: "social_care_reply"`, truyền `mentionIds` và `channel`) khi người dùng nhờ soạn phản hồi.

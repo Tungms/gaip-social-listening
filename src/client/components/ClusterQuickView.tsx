@@ -130,7 +130,7 @@ export function buildQuickViewChatPrompt(model: ClusterQuickViewModel): string {
   const sentiment = SENTIMENT_BADGE[model.sentiment ?? 'pending']
   const articles = model.articles.slice(0, MAX_PROMPT_ARTICLES).map(articleLine)
   return [
-    `Ngữ cảnh cụm tin từ Lắng nghe MXH & Báo chí: "${model.title}"`,
+    `Ngữ cảnh cụm tin từ Lắng nghe dư luận: "${model.title}"`,
     `- Mức độ: ${level.label} | Sắc thái: ${sentiment.label} | ${formatNumber(model.articleCount)} bài | ${formatRange(model)}`,
     model.publishers.length > 0 ? `- Nguồn tiêu biểu: ${model.publishers.join(', ')}` : '',
     `- Tóm tắt: ${model.summary}`,

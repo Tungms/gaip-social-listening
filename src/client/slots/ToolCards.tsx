@@ -92,7 +92,7 @@ function getSentimentBadge(sentiment: unknown) {
 
 export function QueryMentionsCard({ phase, block }: ToolCardProps): React.ReactElement {
   if (phase === 'preparing' || phase === 'start') {
-    return renderStatusCard('Lắng nghe MXH & Báo chí', 'Đang truy vấn kho tin...', false)
+    return renderStatusCard('Lắng nghe dư luận', 'Đang truy vấn kho tin...', false)
   }
   if (block && block.isError) {
     const errText = extractFallbackText(block) || 'Không thể truy vấn kho tin trên GenAI Platform.'
@@ -100,7 +100,7 @@ export function QueryMentionsCard({ phase, block }: ToolCardProps): React.ReactE
   }
   if (phase !== 'result' || !block || !block.meta || typeof block.meta !== 'object') {
     const fallbackText = extractFallbackText(block) || 'Đã hoàn tất truy vấn kho tin.'
-    return renderStatusCard('Kết quả Lắng nghe MXH & Báo chí', fallbackText, false)
+    return renderStatusCard('Kết quả Lắng nghe dư luận', fallbackText, false)
   }
   const meta = block.meta as {
     kind?: string
@@ -127,7 +127,7 @@ export function QueryMentionsCard({ phase, block }: ToolCardProps): React.ReactE
 
   if (meta.kind !== 'query_mentions' || !Array.isArray(meta.items)) {
     const fallbackText = extractFallbackText(block) || 'Đã hoàn tất truy vấn kho tin.'
-    return renderStatusCard('Kết quả Lắng nghe MXH & Báo chí', fallbackText, false)
+    return renderStatusCard('Kết quả Lắng nghe dư luận', fallbackText, false)
   }
 
   const stats = meta.stats ?? {}
@@ -157,7 +157,7 @@ export function QueryMentionsCard({ phase, block }: ToolCardProps): React.ReactE
         }}
       >
         <strong>
-          Kết quả Lắng nghe MXH &amp; Báo chí ({formatNumber(stats.totalMatched)} bài)
+          Kết quả Lắng nghe dư luận ({formatNumber(stats.totalMatched)} bài)
         </strong>
         <span
           style={{
@@ -453,7 +453,7 @@ export function DailyPressReportCard({ phase, block }: ToolCardProps): React.Rea
 
 export function QuickBriefCard({ phase, block }: ToolCardProps): React.ReactElement {
   if (phase === 'preparing' || phase === 'start') {
-    return renderStatusCard('Bản tin nhanh Lắng nghe MXH', 'Đang quét tin mới và tổng hợp bản tin nhanh...', false)
+    return renderStatusCard('Bản tin nhanh Lắng nghe dư luận', 'Đang quét tin mới và tổng hợp bản tin nhanh...', false)
   }
   if (block && block.isError) {
     const errText = extractFallbackText(block) || 'Không thể tổng hợp bản tin nhanh trên GenAI Platform.'
@@ -461,7 +461,7 @@ export function QuickBriefCard({ phase, block }: ToolCardProps): React.ReactElem
   }
   if (phase !== 'result' || !block || !block.meta || typeof block.meta !== 'object') {
     const fallbackText = extractFallbackText(block) || 'Đã hoàn tất tổng hợp bản tin nhanh.'
-    return renderStatusCard('Bản tin nhanh Lắng nghe MXH', fallbackText, false)
+    return renderStatusCard('Bản tin nhanh Lắng nghe dư luận', fallbackText, false)
   }
 
   const meta = block.meta as {
@@ -505,7 +505,7 @@ export function QuickBriefCard({ phase, block }: ToolCardProps): React.ReactElem
 
   if (meta.kind !== 'quick_brief' || !Array.isArray(meta.highlights)) {
     const fallbackText = extractFallbackText(block) || 'Đã hoàn tất tổng hợp bản tin nhanh.'
-    return renderStatusCard('Bản tin nhanh Lắng nghe MXH', fallbackText, false)
+    return renderStatusCard('Bản tin nhanh Lắng nghe dư luận', fallbackText, false)
   }
 
   const stats = meta.stats ?? {}
@@ -543,7 +543,7 @@ export function QuickBriefCard({ phase, block }: ToolCardProps): React.ReactElem
         }}
       >
         <strong>
-          {`Bản tin nhanh Lắng nghe MXH · ${scopeTitle} (${formatNumber(stats.totalMatched)} bài / ${formatNumber(stats.clusterCount)} cụm)`}
+          {`Bản tin nhanh Lắng nghe dư luận · ${scopeTitle} (${formatNumber(stats.totalMatched)} bài / ${formatNumber(stats.clusterCount)} cụm)`}
         </strong>
         <span
           style={{

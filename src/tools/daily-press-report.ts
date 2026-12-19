@@ -61,7 +61,7 @@ export function createDailyPressReportTool(runtime: ListeningRuntime): ToolDefin
   return defineTool({
     name: 'listening_daily_press_report',
     description:
-      'Tổng hợp Báo cáo báo chí lãnh đạo (điểm báo hôm nay, theo ngày, theo tuần) về Sun Group (Tập đoàn Sun Group, Sun World, Sun Property, Sun Hospitality, Sun PhuQuoc Airways, Phú Quốc, APEC 2027) từ kho dữ liệu Lắng nghe MXH, gom theo ngày đăng gốc (published_date, +07:00) trên tập bài đúng chủ đề và không phải tin cũ đào lại (is_relevant = 1 AND is_old_recycled = 0). Hiển thị minh bạch nguồn chỉ số lượt đọc/tương tác và phân bổ hạng đầu báo Tier 1/2/3. Dùng cho yêu cầu điểm báo có bảng số liệu; với câu hỏi nhanh ad-hoc, dùng listening_quick_brief.',
+      'Tổng hợp Báo cáo báo chí lãnh đạo (điểm báo hôm nay, theo ngày, theo tuần) về Sun Group (Tập đoàn Sun Group, Sun World, Sun Property, Sun Hospitality, Sun PhuQuoc Airways, Phú Quốc, APEC 2027) từ kho dữ liệu Lắng nghe dư luận, gom theo ngày đăng gốc (published_date, +07:00) trên tập bài đúng chủ đề và không phải tin cũ đào lại (is_relevant = 1 AND is_old_recycled = 0). Hiển thị minh bạch nguồn chỉ số lượt đọc/tương tác và phân bổ hạng đầu báo Tier 1/2/3. Dùng cho yêu cầu điểm báo có bảng số liệu; với câu hỏi nhanh ad-hoc, dùng listening_quick_brief.',
     environment: 'independent',
     isConcurrencySafe: () => true,
     parameters: {

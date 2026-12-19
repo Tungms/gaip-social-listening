@@ -118,7 +118,7 @@ export function createSendAlertTool(runtime: ListeningRuntime): ToolDefinition {
         type: 'array',
         items: { type: 'string' },
         required: true,
-        description: 'Danh sách ID bài viết liên quan trong kho dữ liệu Lắng nghe MXH.',
+        description: 'Danh sách ID bài viết liên quan trong kho dữ liệu Lắng nghe dư luận.',
       },
       clusterId: {
         type: 'string',

@@ -13,7 +13,7 @@ export function createEnrichArticleTool(runtime: ListeningRuntime): ToolDefiniti
         type: 'array',
         items: { type: 'string' },
         required: true,
-        description: 'Danh sách ID bài viết trong kho dữ liệu Lắng nghe MXH cần làm giàu nội dung (tối đa 10 bài/lượt).',
+        description: 'Danh sách ID bài viết trong kho dữ liệu Lắng nghe dư luận cần làm giàu nội dung (tối đa 10 bài/lượt).',
       },
       fetchFullText: {
         type: 'boolean',

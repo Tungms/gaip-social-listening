@@ -29,7 +29,7 @@ export function createQueryMentionsTool(runtime: ListeningRuntime): ToolDefiniti
   return defineTool({
     name: 'listening_query_mentions',
     description:
-      'Truy vấn và lọc linh hoạt các bài báo, bài đăng MXH về Sun Group (Tập đoàn Sun Group, Sun World, Sun Property, Sun Hospitality, Sun PhuQuoc Airways, Phú Quốc, APEC 2027) đã lưu trong kho dữ liệu Lắng nghe MXH theo ngày đăng gốc (+07:00), kênh, sắc thái, mức khủng hoảng, chủ đề hoặc từ khóa. Dùng khi cần lọc sâu dữ liệu đã lưu; nếu người dùng hỏi "hôm nay có thông tin/tin tức gì mới về Sun Group", hãy ưu tiên gọi listening_quick_brief để quét tin mới nhất trước.',
+      'Truy vấn và lọc linh hoạt các bài báo, bài đăng MXH về Sun Group (Tập đoàn Sun Group, Sun World, Sun Property, Sun Hospitality, Sun PhuQuoc Airways, Phú Quốc, APEC 2027) đã lưu trong kho dữ liệu Lắng nghe dư luận theo ngày đăng gốc (+07:00), kênh, sắc thái, mức khủng hoảng, chủ đề hoặc từ khóa. Dùng khi cần lọc sâu dữ liệu đã lưu; nếu người dùng hỏi "hôm nay có thông tin/tin tức gì mới về Sun Group", hãy ưu tiên gọi listening_quick_brief để quét tin mới nhất trước.',
     environment: 'independent',
     isConcurrencySafe: () => true,
     parameters: {
@@ -44,7 +44,7 @@ export function createQueryMentionsTool(runtime: ListeningRuntime): ToolDefiniti
       search: {
         type: 'string',
         description:
-          'Từ khóa tìm kiếm toàn văn trong kho dữ liệu Lắng nghe MXH (vd: "Sun Group", "Sun World", "Sun PhuQuoc Airways", "APEC 2027").',
+          'Từ khóa tìm kiếm toàn văn trong kho dữ liệu Lắng nghe dư luận (vd: "Sun Group", "Sun World", "Sun PhuQuoc Airways", "APEC 2027").',
       },
       limit: { type: 'integer', description: 'Số bài tối đa trả về (mặc định 30, tối đa 200).' },
     },

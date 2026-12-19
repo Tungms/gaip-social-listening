@@ -1,6 +1,6 @@
 # @sungroup/gaip-social-listening
 
-Plugin **Trung tâm Lắng nghe Mạng xã hội & Báo chí** dành cho **GenAI Platform** — tổng hợp, lọc nhiễu, báo cáo và cảnh báo dư luận **Sun Group** (toàn Tập đoàn, Sun World, Sun Property, Sun Hospitality, Sun PhuQuoc Airways, Phú Quốc & APEC 2027) với bản tin nhanh 1 bước trong Chat, Dashboard 3 tab, khung xem nhanh cụm sự vụ (chỉ đọc) và báo cáo lãnh đạo theo ngày đăng gốc.
+Plugin **Lắng nghe dư luận** dành cho **GenAI Platform** — tổng hợp, lọc nhiễu, báo cáo và cảnh báo dư luận **Sun Group** (toàn Tập đoàn, Sun World, Sun Property, Sun Hospitality, Sun PhuQuoc Airways, Phú Quốc & APEC 2027) với bản tin nhanh 1 bước trong Chat, Dashboard 3 tab, khung xem nhanh cụm sự vụ (chỉ đọc) và báo cáo lãnh đạo theo ngày đăng gốc.
 
 ## Cài đặt vào GenAI Platform
 
@@ -12,7 +12,7 @@ Plugin **Trung tâm Lắng nghe Mạng xã hội & Báo chí** dành cho **GenAI
    ```
 2. Mở **GenAI Platform** → mục **Plugin** → **Thêm plugin**.
 3. Nhập đường dẫn thư mục tuyệt đối của plugin hoặc URL kho GitHub.
-4. Mở mục **Lắng nghe MXH** trên thanh bên trái hoặc trang chi tiết plugin để cấu hình tùy chọn `APIFY_API_TOKEN`, `SMCC_API_KEY`, `SOCIALHEAT_API_KEY` và `CRISIS_WEBHOOK_URL`.
+4. Mở mục **Lắng nghe dư luận** trên thanh bên trái hoặc trang chi tiết plugin để cấu hình tùy chọn `APIFY_API_TOKEN`, `SMCC_API_KEY`, `SOCIALHEAT_API_KEY` và `CRISIS_WEBHOOK_URL`.
 
 ### Cách 2: Cập nhật phiên bản mới
 1. Trên **GenAI Platform**, mở mục **Plugin**, gỡ phiên bản cũ của `@sungroup/gaip-social-listening`.
@@ -37,7 +37,7 @@ pnpm pack --dry-run
 
 Catalog treg mở từ mục Nguồn thu thập dữ liệu trong tab Từ khóa, Nguồn & Cảnh báo, cho phép duyệt các nhóm và nền tảng công khai, tìm kiếm và xem chi tiết năng lực, nhà cung cấp và giá tham khảo. Catalog chỉ đọc metadata, không cần tài khoản và không gọi API tính phí.
 
-Catalog platform marks are bundled from [Simple Icons](https://github.com/simple-icons/simple-icons) (CC0-1.0; trademarks remain with their owners) and the official Douyin site favicon. Platforms without a verified mark use a generic icon.
+Catalog treg dùng các hình SVG từ [catalog treg](https://treg.to/catalog), lưu trong client để giữ màu và hoạt động khi không tải được ảnh từ treg. Các nền tảng mới chưa có hình dùng biểu tượng dự phòng.
 
 ## Quét tin theo giờ trên Cloud Run
 

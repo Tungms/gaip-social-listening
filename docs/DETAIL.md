@@ -1,4 +1,4 @@
-# Trung tâm Lắng nghe Mạng xã hội & Báo chí
+# Lắng nghe dư luận
 
 Plugin dành cho **GenAI Platform** giúp đội ngũ truyền thông và Ban Lãnh đạo tổng hợp, lọc nhiễu, báo cáo và nhận cảnh báo dư luận từ báo chí Việt Nam cùng mạng xã hội cho **Sun Group** (toàn Tập đoàn, Sun World, Sun Property, Sun Hospitality, Sun PhuQuoc Airways, Phú Quốc & APEC 2027), hỗ trợ bản tin nhanh 1 bước trong Chat và báo cáo lãnh đạo theo ngày đăng gốc.
 
@@ -14,7 +14,7 @@ Plugin dành cho **GenAI Platform** giúp đội ngũ truyền thông và Ban L�
 
 ## Hướng dẫn bắt đầu nhanh
 
-1. Mở mục **Lắng nghe MXH** trên thanh điều hướng bên trái của **GenAI Platform**.
+1. Mở mục **Lắng nghe dư luận** trên thanh điều hướng bên trái của **GenAI Platform**.
 2. Nhấn **Quét tin ngay** để thu thập tin mới nhất và nhấn **Phân tích AI bài mới** để chấm sắc thái, lọc tin cũ đào lại và xếp cấp khủng hoảng.
 3. Ở khối **Điểm nóng & Cụm sự vụ nổi bật**, bấm **Xem nhanh** để đọc tóm tắt cụm tin, rồi **Mở trong Chat** hoặc **Gửi cảnh báo Webhook** khi cần.
 4. Vào tab **Từ khóa, Nguồn & Cảnh báo** (hoặc trang chi tiết plugin) để cấu hình tùy chọn `APIFY_API_TOKEN`, `SMCC_API_KEY`, `SOCIALHEAT_API_KEY` và `CRISIS_WEBHOOK_URL`.

@@ -86,7 +86,7 @@ async function requestJson<T>(
       throw new ClientApiError('Yêu cầu đã bị hủy.', 'ABORTED')
     }
     const detail = err instanceof Error && err.message ? err.message : String(err)
-    throw new ClientApiError(`Không thể kết nối tới dịch vụ Lắng nghe MXH (${detail}).`, 'NETWORK_ERROR')
+    throw new ClientApiError(`Không thể kết nối tới dịch vụ Lắng nghe dư luận (${detail}).`, 'NETWORK_ERROR')
   }
 
   let parsed: unknown = null

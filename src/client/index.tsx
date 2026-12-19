@@ -116,7 +116,7 @@ export function SocialListeningDashboard({
       <div className="gaip-sl-container">
         <div className="gaip-sl-topbar">
           <div className="gaip-sl-title-group">
-            <h1 className="gaip-sl-title">Trung tâm Lắng nghe Mạng xã hội &amp; Báo chí</h1>
+            <h1 className="gaip-sl-title">Lắng nghe dư luận</h1>
             <span className="gaip-sl-subtitle">
               Tổng hợp, lọc nhiễu, báo cáo &amp; cảnh báo dư luận Sun Group (toàn Tập đoàn, Phú Quốc &amp; APEC) trên báo chí và mạng xã hội
             </span>
@@ -126,7 +126,7 @@ export function SocialListeningDashboard({
         <div
           className="gaip-sl-tabs"
           role="tablist"
-          aria-label="Điều hướng Trung tâm Lắng nghe MXH"
+          aria-label="Điều hướng Trung tâm Lắng nghe dư luận"
         >
           {tabs.map((tab) => (
             <button
@@ -183,7 +183,7 @@ export function apply(ctx: ClientContext): void {
         name: 'sidebar.panellist',
         id: PANEL_ID,
         order: 26,
-        label: () => (isEnglishLocale(ctx) ? 'Social Listening' : 'Lắng nghe MXH'),
+        label: () => (isEnglishLocale(ctx) ? 'Social Listening' : 'Lắng nghe dư luận'),
       },
       RadarNavIcon,
     ),

@@ -500,7 +500,7 @@ describe('listening_quick_brief 1-step tool', () => {
     expect(result.highlights.every((h) => h.publishedAt.endsWith('+07:00'))).toBe(true)
 
     const rendered = quickBrief.output.render({}, result)[0] as { text: string }
-    expect(rendered.text).toContain('BẢN TIN NHANH LẮNG NGHE MXH')
+    expect(rendered.text).toContain('BẢN TIN NHANH LẮNG NGHE DƯ LUẬN')
     expect(rendered.text).toContain('CẢNH BÁO KHỦNG HOẢNG CẤP 2–3')
     expect(rendered.text).toMatch(/\d{2}\/\d{2}\/\d{4}/)
     expect(quickBrief.output.presentationMeta?.({}, result)).toMatchObject({ kind: 'quick_brief' })
