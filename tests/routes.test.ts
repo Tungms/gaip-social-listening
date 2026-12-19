@@ -240,6 +240,19 @@ const crisisPackJson = JSON.stringify({
 })
 
 describe('Host API Routes (/api/social-listening/*)', () => {
+  it('forwards Apify manual permission only with an explicitly selected source', async () => {
+    const harness = await createTestHarness()
+    const seen: boolean[] = []
+    const runtime: ListeningRuntime = { ...harness.runtime, adapters: { ...harness.runtime.adapters, apify: { source: 'apify', async fetch(req) { seen.push(req.apifyManual === true); return { source: 'apify', items: [] } } } } }
+    const handler = createFetchHandler(runtime)
+    const request = (apifyManual: boolean) => new Request('http://localhost/api/social-listening/fetch', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ keywords: ['Sun'], sources: ['apify'], apifyManual }) })
+    await handler(request(false))
+    await handler(request(true))
+    expect(seen).toEqual([false, true])
+    await harness.dispose()
+    await harness.storage.close()
+  })
+
   it('registers all 10 exact-path routes and disposes them cleanly', async () => {
     const harness = await createTestHarness()
     expect(harness.routeMap.size).toBe(10)
