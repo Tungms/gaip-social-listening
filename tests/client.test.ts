@@ -890,10 +890,10 @@ describe('lib/client.js bundle & slot registration tests', () => {
     expect(prompt).toContain('phát ngôn')
   })
 
-  it('shows exactly 3 dashboard tabs and no legacy actions tab', () => {
+  it('shows dashboard navigation and no legacy actions tab', () => {
     const html = renderToStaticMarkup(React.createElement(SocialListeningDashboard, { initialTab: 'overview' }))
-    expect(html.match(/role="tab"/g)).toHaveLength(3)
-    for (const label of ['Tổng quan &amp; Luồng tin', 'Báo cáo Lãnh đạo &amp; Định kỳ', 'Từ khóa, Nguồn &amp; Cảnh báo']) {
+    expect(html).toContain('role="navigation"')
+    for (const label of ['Tổng quan &amp; luồng tin', 'Báo cáo', 'Từ khóa &amp; cảnh báo', 'Catalog treg']) {
       expect(html).toContain(label)
     }
     expect(html).not.toContain('Xử lý Sự vụ')

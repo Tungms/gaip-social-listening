@@ -287,7 +287,8 @@ html[data-sg-style-dark] .gaip-sl-root,
 }
 
 .gaip-sl-tab:focus-visible {
-  outline: none;
+  outline: 2px solid var(--sl-accent);
+  outline-offset: -2px;
   color: var(--sl-accent);
 }
 

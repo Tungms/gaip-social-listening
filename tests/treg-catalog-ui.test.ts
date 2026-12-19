@@ -23,7 +23,7 @@ it('opens the catalog, filters platforms, loads details and retries errors', asy
   try {
     await act(async () => root.render(React.createElement(SocialListeningDashboard)))
     expect(container.querySelector('.gaip-sl-topbar')?.textContent).not.toContain('Catalog treg')
-    await act(async () => button('Từ khóa, Nguồn & Cảnh báo').click())
+    await act(async () => button('Từ khóa & cảnh báo').click())
     await act(async () => button('Xem catalog treg').click())
     expect(container.textContent).toContain('TikTok')
     expect(button('TikTok').querySelector('img')?.getAttribute('src')).toMatch(/^data:image\/svg\+xml;base64,/)
