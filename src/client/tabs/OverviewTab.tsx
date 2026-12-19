@@ -1116,7 +1116,7 @@ export function OverviewTab({
 
           <Reveal open={!hotspotsCollapsed} className="gaip-collapsible">
               {!hotspotsCollapsed ? (
-                <div className="gaip-sl-list">
+                <div className="gaip-sl-list gaip-sl-hotspot-list">
                   {(showAllClusters ? unifiedClusters : unifiedClusters.slice(0, 3)).map((cluster, idx) => {
                     const cBadge = CRISIS_BADGE[cluster.crisisLevel] ?? CRISIS_BADGE[0]
                     const sBadge = SENTIMENT_BADGE[cluster.sentiment ?? 'pending']
