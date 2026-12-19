@@ -45,4 +45,4 @@ Bật `enableBackgroundPoller` và đặt `pollIntervalMinutes` để quét theo
 
 Nếu log báo khóa tồn đọng, kiểm tra nội dung khóa và generation bằng `gcloud storage objects describe gs://BUCKET/social-listening/scan-lock.json` và `gcloud storage cat gs://BUCKET/social-listening/scan-lock.json`. Xác minh revision và tiến trình chủ khóa đã dừng, mọi thao tác quét từ nó đã kết thúc và các job BigQuery liên quan không còn PENDING hoặc RUNNING trước khi xóa khóa; không xóa chỉ vì khóa đã cũ. Sau khi xác minh, dùng `gcloud storage rm --if-generation-match=GENERATION gs://BUCKET/social-listening/scan-lock.json`, thay `GENERATION` bằng giá trị vừa kiểm tra; nếu generation thay đổi, kiểm tra lại thay vì xóa khóa mới. Mốc khoảng quét đã ghi không được xóa để chạy lại tùy tiện; lượt quét bị gián đoạn có thể chạy thủ công sau khi xử lý khóa.
 
-The overview shows the last update time, highlights level 2–3 articles in the current filter, and links to the detailed feed. Expand the analysis section to see the metrics and charts.
+The overview shows the last update time, metrics and charts, followed by filters, risk clusters and the detailed feed.

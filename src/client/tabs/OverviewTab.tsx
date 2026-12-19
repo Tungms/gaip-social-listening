@@ -837,18 +837,10 @@ export function OverviewTab({
         </div>
       ) : null}
 
-      {highCrisisMentions > 0 ? (
-        <div className="gaip-sl-critical-summary" role="status">
-          <strong>{`${formatNumber(highCrisisMentions)} bài Cấp 2–3 trong bộ lọc hiện tại`}</strong>
-          <button type="button" className="gaip-sl-btn gaip-sl-btn-sm" onClick={() => { setMinCrisisLevel(2); setQuickGroup("all"); detailFeedRef.current?.scrollIntoView({ behavior: "smooth" }) }}>Xem luồng tin</button>
-        </div>
-      ) : null}
-
       {loading && !data ? (
         <DashboardSkeleton />
       ) : (
-        <details className="gaip-sl-analytics">
-          <summary>Tổng quan phân tích</summary>
+        <section className="gaip-sl-analytics" aria-label="Tổng quan phân tích">
           <div className="gaip-sl-kpi-grid">
             <div className="gaip-sl-card">
               <div className="gaip-sl-kpi-label">Tổng tin đề cập trong kỳ</div>
@@ -926,7 +918,7 @@ export function OverviewTab({
               crisisCount={highCrisisMentions}
             />
           </div>
-        </details>
+        </section>
       )}
 
       <div className="gaip-sl-filter-bar">
