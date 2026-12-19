@@ -95,9 +95,9 @@ export function SocialListeningDashboard({
   const [direction, setDirection] = useState<SlideDirection>('forward')
 
   const tabs: Array<{ id: DashboardTabId; label: string }> = [
-    { id: 'overview', label: 'Tổng quan & Luồng tin' },
-    { id: 'report', label: 'Báo cáo Lãnh đạo & Định kỳ' },
-    { id: 'sources', label: 'Từ khóa, Nguồn & Cảnh báo' },
+    { id: 'overview', label: 'Tổng quan & luồng tin' },
+    { id: 'report', label: 'Báo cáo' },
+    { id: 'sources', label: 'Từ khóa & cảnh báo' },
   ]
 
   const selectTab = (next: DashboardTabId) => {
@@ -118,29 +118,29 @@ export function SocialListeningDashboard({
           <div className="gaip-sl-title-group">
             <h1 className="gaip-sl-title">Lắng nghe dư luận</h1>
             <span className="gaip-sl-subtitle">
-              Tổng hợp, lọc nhiễu, báo cáo &amp; cảnh báo dư luận Sun Group (toàn Tập đoàn, Phú Quốc &amp; APEC) trên báo chí và mạng xã hội
+              Theo dõi tin tức, phân tích và cảnh báo dư luận Sun Group.
             </span>
           </div>
         </div>
 
         <div
           className="gaip-sl-tabs"
-          role="tablist"
+          role="navigation"
           aria-label="Điều hướng Trung tâm Lắng nghe dư luận"
         >
           {tabs.map((tab) => (
             <button
               key={tab.id}
               type="button"
-              role="tab"
               className="gaip-sl-tab"
-              aria-selected={activeTab === tab.id}
-              data-active={activeTab === tab.id}
+              aria-current={!catalogOpen && activeTab === tab.id ? "page" : undefined}
+              data-active={!catalogOpen && activeTab === tab.id}
               onClick={() => selectTab(tab.id)}
             >
               <span>{tab.label}</span>
             </button>
           ))}
+          <button type="button" className="gaip-sl-tab" aria-current={catalogOpen ? "page" : undefined} data-active={catalogOpen} onClick={() => setCatalogOpen(true)}>Catalog treg</button>
           <SlideIndicator variant="line" />
         </div>
 

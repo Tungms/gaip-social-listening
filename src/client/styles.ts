@@ -287,7 +287,8 @@ html[data-sg-style-dark] .gaip-sl-root,
 }
 
 .gaip-sl-tab:focus-visible {
-  outline: none;
+  outline: 2px solid var(--sl-accent);
+  outline-offset: -2px;
   color: var(--sl-accent);
 }
 
@@ -298,6 +299,12 @@ html[data-sg-style-dark] .gaip-sl-root,
 
 .gaip-sl-tabs[data-has-indicator='true'] .gaip-sl-tab[data-active='true'] {
   border-bottom-color: transparent;
+}
+
+@media (max-width: 640px) {
+  .gaip-sl-tabs { flex-wrap: wrap; overflow: visible; }
+  .gaip-sl-tabs .gaip-tab-indicator { display: none; }
+  .gaip-sl-tabs[data-has-indicator='true'] .gaip-sl-tab[data-active='true'] { border-bottom-color: var(--sl-accent); }
 }
 
 .gaip-sl-subtabs {
